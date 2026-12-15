@@ -5,14 +5,16 @@ plugins {
 
 android {
     namespace = "com.example.streamplayer"
-    compileSdk = 34
+    compileSdk {
+        version = release(36) { minorApiLevel = 1 }
+    }
     defaultConfig {
         applicationId = "com.filorax.player"
         minSdk = 24
         targetSdk = 34
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 7
-        versionName = "1.5"
+        versionCode = 8
+        versionName = "1.6"
     }
     buildTypes {
         release {
@@ -35,7 +37,7 @@ dependencies {
     androidTestImplementation("androidx.test:runner:1.6.2")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
-    implementation("com.google.android.material:material:1.12.0")
+    implementation("com.google.android.material:material:1.14.0")
     implementation("androidx.activity:activity-ktx:1.9.1")
     implementation("androidx.fragment:fragment-ktx:1.8.2")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")

@@ -1,15 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.App" parent="Theme.Material3.DayNight.NoActionBar">
-        <item name="colorPrimary">#A83C17</item>
+    <style name="Theme.App" parent="Theme.Material3Expressive.Light.NoActionBar">
+        <item name="colorPrimary">#944A43</item>
         <item name="colorOnPrimary">#FFFFFF</item>
-        <item name="colorSurface">#FFF8F4</item>
-        <item name="android:windowBackground">#FFF8F4</item>
-        <item name="android:statusBarColor">#FFF8F4</item>
-        <item name="android:navigationBarColor">#FFF8F4</item>
+        <item name="colorPrimaryContainer">#FFDAD4</item>
+        <item name="colorOnPrimaryContainer">#3D0907</item>
+        <item name="colorSecondary">#775651</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSecondaryContainer">#FFDAD4</item>
+        <item name="colorOnSecondaryContainer">#2C1512</item>
+        <item name="colorTertiary">#715B2E</item>
+        <item name="colorOnTertiary">#FFFFFF</item>
+        <item name="colorTertiaryContainer">#FCDEA6</item>
+        <item name="colorOnTertiaryContainer">#251A03</item>
+        <item name="colorSurface">#FFF8F6</item>
+        <item name="colorOnSurface">#221917</item>
+        <item name="colorSurfaceVariant">#F3DEDA</item>
+        <item name="colorOnSurfaceVariant">#51423F</item>
+        <item name="colorOutline">#84736F</item>
+        <item name="colorOutlineVariant">#D6C2BE</item>
+        <item name="colorSurfaceContainerLowest">#FFFFFF</item>
+        <item name="colorSurfaceContainerLow">#FEF1EE</item>
+        <item name="colorSurfaceContainer">#F9ECE9</item>
+        <item name="colorSurfaceContainerHigh">#F3E6E2</item>
+        <item name="colorSurfaceContainerHighest">#ECE0DC</item>
+        <item name="colorSurfaceDim">#E5D7D4</item>
+        <item name="colorSurfaceBright">#FFF8F6</item>
+        <item name="android:windowBackground">#FFF8F6</item>
+        <item name="android:statusBarColor">#FFF8F6</item>
+        <item name="android:navigationBarColor">#FFF8F6</item>
+        <item name="android:colorBackground">#FFF8F6</item>
         <item name="android:windowLightStatusBar">true</item>
-    </style>
-    <style name="StreamTabIndicator" parent="Widget.Material3.BottomNavigationView.ActiveIndicator">
-        <item name="android:color">#F5C84B</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
 </resources>

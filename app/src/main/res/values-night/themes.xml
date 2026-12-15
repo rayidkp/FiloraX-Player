@@ -1,11 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.App" parent="Theme.Material3.Dark.NoActionBar">
-        <item name="colorPrimary">#FF5722</item>
-        <item name="colorOnPrimary">#FFFFFF</item>
-        <item name="colorSurface">#1C1210</item>
-        <item name="android:windowBackground">#1C1210</item>
-        <item name="android:statusBarColor">#1C1210</item>
-        <item name="android:navigationBarColor">#1C1210</item>
+    <style name="Theme.App" parent="Theme.Material3Expressive.Dark.NoActionBar">
+        <item name="colorPrimary">#F6B3A9</item>
+        <item name="colorOnPrimary">#561D19</item>
+        <item name="colorPrimaryContainer">#6C413B</item>
+        <item name="colorOnPrimaryContainer">#FFDAD4</item>
+        <item name="colorSecondary">#E6BDB6</item>
+        <item name="colorOnSecondary">#442925</item>
+        <item name="colorSecondaryContainer">#503631</item>
+        <item name="colorOnSecondaryContainer">#F1C7BF</item>
+        <item name="colorTertiary">#DFC38E</item>
+        <item name="colorOnTertiary">#3F2E08</item>
+        <item name="colorTertiaryContainer">#574419</item>
+        <item name="colorOnTertiaryContainer">#FCDEA6</item>
+        <item name="colorSurface">#231917</item>
+        <item name="colorOnSurface">#F5DFDA</item>
+        <item name="colorSurfaceVariant">#51423F</item>
+        <item name="colorOnSurfaceVariant">#C9AEAA</item>
+        <item name="colorOutline">#9F8781</item>
+        <item name="colorOutlineVariant">#51423F</item>
+        <item name="colorSurfaceContainerLowest">#15100F</item>
+        <item name="colorSurfaceContainerLow">#1C1312</item>
+        <item name="colorSurfaceContainer">#261A18</item>
+        <item name="colorSurfaceContainerHigh">#2B1F1C</item>
+        <item name="colorSurfaceContainerHighest">#382926</item>
+        <item name="colorSurfaceDim">#171010</item>
+        <item name="colorSurfaceBright">#40312D</item>
+        <item name="android:windowBackground">#231917</item>
+        <item name="android:statusBarColor">#231917</item>
+        <item name="android:navigationBarColor">#231917</item>
+        <item name="android:colorBackground">#231917</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
     </style>
 </resources>
