@@ -39,7 +39,7 @@ import java.util.concurrent.Executor
 class PlayerActivity : AppCompatActivity() {
     private lateinit var root: FrameLayout
     private lateinit var playerView: PlayerView
-    private lateinit var optionButton: View
+    private lateinit var chrome: PlayerChrome
     private lateinit var statusView: TextView
     private lateinit var statsView: TextView
     private lateinit var controls: PlayerOptions
@@ -105,6 +105,7 @@ class PlayerActivity : AppCompatActivity() {
     private val playerListener = object : Player.Listener {
         override fun onPlayerError(error: PlaybackException) {
             persistentError = true
+            chrome.forceVisible(true)
             showMessage(error.errorCodeName, persistent = true)
         }
 
@@ -125,15 +126,12 @@ class PlayerActivity : AppCompatActivity() {
         setContentView(R.layout.activity_player)
         root = findViewById(R.id.player_root)
         playerView = findViewById(R.id.player)
-        optionButton = findViewById(R.id.player_options)
         statusView = findViewById(R.id.player_status)
         statsView = findViewById(R.id.player_stats)
         subtitles = ExternalSubtitles(this, playerView)
-        controls = PlayerOptions(this, optionButton, subtitles)
+        chrome = PlayerChrome(this, findViewById(R.id.player_chrome))
+        controls = PlayerOptions(this, chrome.menuAnchor, subtitles)
         gestures = PlaybackGestures(this)
-        optionButton.setOnClickListener {
-            if (locked) setScreenLock(false) else controls.show()
-        }
         root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
             if (r - l != or - ol || b - t != ob - ot) applyAspect()
         }
@@ -169,6 +167,7 @@ class PlayerActivity : AppCompatActivity() {
             }
             controller = c
             playerView.player = c
+            chrome.bind(c)
             c.addListener(playerListener)
             val request = queuedIntent ?: intent.takeIf { c.mediaItemCount == 0 }
             queuedIntent = null
@@ -194,6 +193,7 @@ class PlayerActivity : AppCompatActivity() {
             if (!allowBackground && !isInPictureInPictureMode && !isChangingConfigurations) c.pause()
             c.removeListener(playerListener)
         }
+        chrome.bind(null)
         playerView.player = null
         controller = null
         connection?.let { MediaController.releaseFuture(it) }
@@ -283,34 +283,26 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (!::chrome.isInitialized) return super.dispatchTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            val y = event.y
-            val x = event.x
-            val density = resources.displayMetrics.density
-            val onMenu = x > root.width - 70 * density && y < 64 * density
-            val onControls = playerView.isControllerFullyVisible && (
-                y > root.height * .70f || y < root.height * .14f ||
-                    isOnVisibleControl(event, androidx.media3.ui.R.id.exo_center_controls)
-                )
-            gestureTarget = !isInPictureInPictureMode && !onMenu && (locked || !onControls)
+            gestureTarget = !isInPictureInPictureMode && !chrome.intercepts(event)
         }
         if (!gestureTarget) return super.dispatchTouchEvent(event)
-        if (!locked) gestures.onTouch(event)
+        if (locked) {
+            if (event.actionMasked == MotionEvent.ACTION_UP) chrome.show()
+        } else gestures.onTouch(event)
         return true
     }
 
-    private fun isOnVisibleControl(event: MotionEvent, id: Int): Boolean {
-        val child = playerView.findViewById<View>(id) ?: return false
-        if (!child.isShown || child.width == 0 || child.height == 0) return false
-        val pos = IntArray(2)
-        child.getLocationOnScreen(pos)
-        return event.rawX >= pos[0] && event.rawX < pos[0] + child.width &&
-            event.rawY >= pos[1] && event.rawY < pos[1] + child.height
-    }
-
-    internal fun toggleController() {
-        if (playerView.isControllerFullyVisible) playerView.hideController() else playerView.showController()
-    }
+    internal fun toggleController() = chrome.toggle()
+    internal fun showPlaybackOptions() = controls.show()
+    internal fun showPlaybackSpeed() = controls.setSpeed()
+    internal fun showPlaybackTrack(type: Int) = controls.selectTrack(
+        if (type == androidx.media3.common.C.TRACK_TYPE_AUDIO) "Audio track" else "Subtitle track", type,
+    )
+    internal fun showPlaybackAspect() = dialog("Aspect ratio", ASPECTS, aspect, ::setAspect)
+    internal fun showPlaybackRepeat() = controls.selectRepeat()
+    internal fun togglePlaybackMute() = controls.toggleMute()
 
     internal fun showMessage(message: String, persistent: Boolean = false) {
         if (persistentError && !persistent) return
@@ -321,16 +313,16 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun clearError() {
-        if (persistentError) statusView.visibility = View.GONE
+        if (persistentError) {
+            statusView.visibility = View.GONE
+            chrome.forceVisible(false)
+        }
         persistentError = false
     }
 
     internal fun setScreenLock(value: Boolean) {
         locked = value
-        playerView.useController = !value && !isInPictureInPictureMode
-        if (value) playerView.hideController()
-        (optionButton as? TextView)?.text = if (value) "🔒" else "⋮"
-        optionButton.contentDescription = if (value) "Unlock controls" else "Player controls"
+        chrome.setLocked(value)
         if (value) immersive()
     }
 
@@ -393,7 +385,6 @@ class PlayerActivity : AppCompatActivity() {
         val size = c.videoSize
         val ratio = pipRatio(size)
         val params = PictureInPictureParams.Builder().setAspectRatio(ratio).build()
-        playerView.hideController()
         runCatching { enterPictureInPictureMode(params) }
             .onFailure { showMessage("Picture-in-picture unavailable") }
     }
@@ -407,9 +398,8 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onPictureInPictureModeChanged(inPip: Boolean, config: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(inPip, config)
-        optionButton.visibility = if (inPip) View.GONE else View.VISIBLE
+        chrome.suppress(inPip)
         if (inPip) statusView.visibility = View.GONE
-        playerView.useController = !inPip && !locked
         if (!inPip) immersive()
         updateStatsTicker()
     }

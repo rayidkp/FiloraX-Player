@@ -38,15 +38,8 @@ internal class PlayerOptions(
         actions += "Aspect ratio" to {
             host.dialog("Aspect ratio", PlayerActivity.ASPECTS, host.aspect, host::setAspect)
         }
-        actions += "Repeat" to {
-            host.dialog("Repeat", arrayOf("Off", "One", "All"), p.repeatMode) { p.repeatMode = it }
-        }
-        actions += (if (p.volume <= 0.001f) "Unmute" else "Mute") to {
-            if (p.volume > .001f) {
-                previousVolume = p.volume
-                p.volume = 0f
-            } else p.volume = previousVolume.coerceAtLeast(.01f)
-        }
+        actions += "Repeat" to { selectRepeat() }
+        actions += (if (p.volume <= 0.001f) "Unmute" else "Mute") to { toggleMute() }
         actions += "Lock screen" to { host.setScreenLock(true) }
         if (host.hasPip()) actions += "Picture-in-picture" to { host.startPip() }
         actions += "Sleep timer" to { sleep() }
@@ -66,7 +59,7 @@ internal class PlayerOptions(
 
     private data class Choice(val group: Tracks.Group, val index: Int, val label: String)
 
-    private fun selectTrack(title: String, type: Int) {
+    fun selectTrack(title: String, type: Int) {
         val p = host.controller ?: return
         val choices = p.currentTracks.groups.filter { it.type == type }.flatMap { group ->
             (0 until group.length).filter { group.isTrackSupported(it) }.map { index ->
@@ -105,7 +98,7 @@ internal class PlayerOptions(
         }
     }
 
-    private fun setSpeed() {
+    fun setSpeed() {
         val p = host.controller ?: return
         val speeds = listOf(.25f, .5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
         val selected = speeds.indexOf(p.playbackParameters.speed).takeIf { it >= 0 } ?: defaultSpeedIndex
@@ -113,6 +106,19 @@ internal class PlayerOptions(
             defaultSpeedIndex = it
             p.setPlaybackSpeed(speeds[it])
         }
+    }
+
+    fun selectRepeat() {
+        val p = host.controller ?: return
+        host.dialog("Repeat", arrayOf("Off", "One", "All"), p.repeatMode) { p.repeatMode = it }
+    }
+
+    fun toggleMute() {
+        val p = host.controller ?: return
+        if (p.volume > .001f) {
+            previousVolume = p.volume
+            p.volume = 0f
+        } else p.volume = previousVolume.coerceAtLeast(.01f)
     }
 
     private fun sleep() {

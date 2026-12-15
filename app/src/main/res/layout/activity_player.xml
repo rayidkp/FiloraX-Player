@@ -12,29 +12,22 @@
         android:layout_height="match_parent"
         android:layout_gravity="center"
         app:resize_mode="fit"
-        app:show_buffering="when_playing" />
+        app:show_buffering="when_playing"
+        app:use_controller="false" />
 
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/player_options"
-        style="@style/Widget.Material3.Button.TextButton"
-        android:layout_width="wrap_content"
-        android:layout_height="48dp"
-        android:layout_gravity="top|end"
-        android:layout_margin="8dp"
-        android:contentDescription="Player controls"
-        android:minWidth="48dp"
-        android:paddingHorizontal="10dp"
-        android:text="⋮"
-        android:textColor="#FFF3B0"
-        android:textSize="24sp" />
+    <FrameLayout
+        android:id="@+id/player_chrome"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
 
     <TextView
         android:id="@+id/player_stats"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|start"
-        android:layout_margin="12dp"
-        android:background="#9C000000"
+        android:layout_marginStart="12dp"
+        android:layout_marginTop="66dp"
+        android:background="#9C101015"
         android:padding="8dp"
         android:textColor="#FFFFFF"
         android:visibility="gone" />
@@ -43,9 +36,10 @@
         android:id="@+id/player_status"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_gravity="center"
-        android:layout_margin="20dp"
-        android:background="#C6000000"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginHorizontal="20dp"
+        android:layout_marginBottom="125dp"
+        android:background="#C6101015"
         android:gravity="center"
         android:padding="12dp"
         android:textColor="#FFFFFF"
