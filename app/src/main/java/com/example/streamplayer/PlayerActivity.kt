@@ -281,6 +281,12 @@ class PlayerActivity : AppCompatActivity() {
             super.onStop()
             return
         }
+        if (store.ready.value && store.state.value.settings.rememberBrightness) {
+            regularSessionBrightness?.let { brightness ->
+                getSharedPreferences(BRIGHTNESS_PREFS, MODE_PRIVATE).edit()
+                    .putFloat(BRIGHTNESS_VALUE, brightness).apply()
+            }
+        }
         val c = controller
         if (c != null) {
             captureState(c)
@@ -484,9 +490,16 @@ class PlayerActivity : AppCompatActivity() {
             manualOrientation = null
             updateOrientation()
         }
-        if (previous?.rememberBrightness != settings.rememberBrightness) {
-            if (!settings.rememberBrightness) regularSessionBrightness = null
-            else if (!isPrivatePlayback) regularSessionBrightness?.let { applyGestureBrightness(it) }
+        if (previous?.rememberBrightness != settings.rememberBrightness && (!isPrivatePlayback || !settings.rememberBrightness)) {
+            if (!settings.rememberBrightness) {
+                regularSessionBrightness = null
+                if (store.ready.value) getSharedPreferences(BRIGHTNESS_PREFS, MODE_PRIVATE).edit()
+                    .remove(BRIGHTNESS_VALUE).apply()
+            } else if (!isPrivatePlayback) {
+                val remembered = regularSessionBrightness ?: getSharedPreferences(BRIGHTNESS_PREFS, MODE_PRIVATE)
+                    .getFloat(BRIGHTNESS_VALUE, Float.NaN).takeIf { it in .02f..1f }
+                remembered?.let(::applyGestureBrightness)
+            }
         }
         if (previous?.volumeBoostEnabled != settings.volumeBoostEnabled && !settings.volumeBoostEnabled) {
             boostPercent = 100
@@ -872,7 +885,9 @@ class PlayerActivity : AppCompatActivity() {
         private const val EXTRA_POSITION = "streamPosition"
         private const val EXTRA_SHUFFLE = "streamShuffle"
         private const val EXTRA_REPEAT = "streamRepeat"
-        // Deliberately process-only and never set by vault playback.
+        // Vault playback never reads or writes ordinary player brightness preferences.
+        private const val BRIGHTNESS_PREFS = "player_brightness"
+        private const val BRIGHTNESS_VALUE = "level"
         private var regularSessionBrightness: Float? = null
         private const val STATE_INDEX = "savedIndex"
         private const val STATE_POSITION = "savedPosition"
