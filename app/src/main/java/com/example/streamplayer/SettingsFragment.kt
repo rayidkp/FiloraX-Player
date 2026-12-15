@@ -13,6 +13,8 @@ import androidx.lifecycle.Lifecycle
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -51,8 +53,7 @@ class SettingsFragment : ListFragment() {
         super.onViewCreated(view, state)
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                store.state.collect {
-                    val a = it.settings
+                store.state.map { it.settings }.distinctUntilChanged().collect { a ->
                     val settings = listOf(a.theme.replaceFirstChar { c -> c.uppercase() }, a.defaultUserAgent, a.customUserAgent,
                         "${a.bufferMs / 1000} s", "${a.timeoutMs / 1000} s", a.decoder.replaceFirstChar { c -> c.uppercase() },
                         onOff(a.autoplayNext), onOff(a.resumePlayback), onOff(a.backgroundPlay),

@@ -55,6 +55,10 @@ class PlayerActivity : AppCompatActivity() {
     private var recreated = false
     private var restoreIndex = 0
     private var restorePosition: Long? = null
+    private var restorePlaying = true
+    private var restoreShuffle: Boolean? = null
+    private var restoreRepeat: Int? = null
+    private var restoreSpeed: Float? = null
     private var gestureTarget = false
     private var persistentError = false
     private var stopped = false
@@ -138,6 +142,10 @@ class PlayerActivity : AppCompatActivity() {
         recreated = savedInstanceState != null
         restoreIndex = savedInstanceState?.getInt(STATE_INDEX, 0) ?: 0
         restorePosition = savedInstanceState?.takeIf { it.containsKey(STATE_POSITION) }?.getLong(STATE_POSITION)
+        restorePlaying = savedInstanceState?.getBoolean(STATE_PLAYING, true) ?: true
+        restoreShuffle = savedInstanceState?.takeIf { it.containsKey(STATE_SHUFFLE) }?.getBoolean(STATE_SHUFFLE)
+        restoreRepeat = savedInstanceState?.takeIf { it.containsKey(STATE_REPEAT) }?.getInt(STATE_REPEAT)
+        restoreSpeed = savedInstanceState?.takeIf { it.containsKey(STATE_SPEED) }?.getFloat(STATE_SPEED)
         setAspect(savedInstanceState?.getInt(STATE_ASPECT, 0) ?: 0)
         setScreenLock(savedInstanceState?.getBoolean(STATE_LOCK, false) ?: false)
         showStats = savedInstanceState?.getBoolean(STATE_STATS, false) ?: false
@@ -162,10 +170,12 @@ class PlayerActivity : AppCompatActivity() {
             controller = c
             playerView.player = c
             c.addListener(playerListener)
-            val request = queuedIntent
+            val request = queuedIntent ?: intent.takeIf { c.mediaItemCount == 0 }
             queuedIntent = null
-            if (request != null && !(recreated && c.mediaItemCount > 0)) {
-                startRequest(c, request, restored = recreated)
+            if (request != null) {
+                val requestId = request.getStringExtra(EXTRA_LAUNCH)
+                val alreadyPlaying = c.mediaItemCount > 0 && recreated && PlaybackLaunches.activeId == requestId
+                if (!alreadyPlaying) startRequest(c, request, restored = recreated)
             }
             recreated = false
             c.playerError?.let { playerListener.onPlayerError(it) }
@@ -179,6 +189,7 @@ class PlayerActivity : AppCompatActivity() {
         uiHandler.removeCallbacks(statsTicker)
         val c = controller
         if (c != null) {
+            captureState(c)
             val allowBackground = store.state.value.settings.backgroundPlay
             if (!allowBackground && !isInPictureInPictureMode && !isChangingConfigurations) c.pause()
             c.removeListener(playerListener)
@@ -193,14 +204,29 @@ class PlayerActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         controller?.let {
-            outState.putInt(STATE_INDEX, it.currentMediaItemIndex)
-            outState.putLong(STATE_POSITION, it.currentPosition)
+            captureState(it)
         }
+        outState.putInt(STATE_INDEX, restoreIndex)
+        restorePosition?.let { outState.putLong(STATE_POSITION, it) }
+        outState.putBoolean(STATE_PLAYING, restorePlaying)
+        restoreShuffle?.let { outState.putBoolean(STATE_SHUFFLE, it) }
+        restoreRepeat?.let { outState.putInt(STATE_REPEAT, it) }
+        restoreSpeed?.let { outState.putFloat(STATE_SPEED, it) }
         outState.putInt(STATE_ASPECT, aspect)
         outState.putBoolean(STATE_LOCK, locked)
         outState.putBoolean(STATE_STATS, showStats)
         controls.save(outState)
         subtitles.save(outState)
+    }
+
+    private fun captureState(c: MediaController) {
+        if (c.mediaItemCount == 0) return
+        restoreIndex = c.currentMediaItemIndex
+        restorePosition = c.currentPosition
+        restorePlaying = c.playWhenReady
+        restoreShuffle = c.shuffleModeEnabled
+        restoreRepeat = c.repeatMode
+        restoreSpeed = c.playbackParameters.speed
     }
 
     override fun onDestroy() {
@@ -211,29 +237,35 @@ class PlayerActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         val c = controller
-        if (entries(intent).isNotEmpty()) {
+        if (intent.hasExtra(EXTRA_LAUNCH)) {
+            recreated = false
             setIntent(intent)
             if (c != null) startRequest(c, intent, restored = false) else queuedIntent = intent
         }
     }
 
     private fun startRequest(c: MediaController, intent: Intent, restored: Boolean) {
-        val entries = entries(intent)
-        if (entries.isEmpty()) return
-        val index = (if (restored) restoreIndex else intent.getIntExtra(EXTRA_INDEX, 0)).coerceIn(entries.indices)
-        val time = (if (restored) restorePosition else null)
-            ?: intent.getLongExtra(EXTRA_POSITION, 0)
-        clearError()
-        c.setMediaItems(entries.map { it.toMediaItem() }, index, time.coerceAtLeast(0))
-        c.shuffleModeEnabled = intent.getBooleanExtra(EXTRA_SHUFFLE, false)
-        c.repeatMode = intent.getIntExtra(EXTRA_REPEAT, Player.REPEAT_MODE_OFF).coerceIn(0, 2)
+        if (!intent.hasExtra(EXTRA_LAUNCH)) return // Notification opens the existing session.
+        val id = intent.getStringExtra(EXTRA_LAUNCH)
+        val entries = PlaybackLaunches.load(this, id)
+        if (entries.isNullOrEmpty()) {
+            showMessage("PLAYBACK_QUEUE_UNAVAILABLE", persistent = true)
+            return
+        }
+        val reuse = restored || (PlaybackLaunches.activeId == id && restorePosition != null)
+        val index = (if (reuse) restoreIndex else intent.getIntExtra(EXTRA_INDEX, 0)).coerceIn(entries.indices)
+        val time = (if (reuse) restorePosition else null) ?: intent.getLongExtra(EXTRA_POSITION, 0)
+        persistentError = false
+        statusView.visibility = View.GONE
+        c.setMediaItems(entries.map { subtitles.restoreEntry(it).toMediaItem() }, index, time.coerceAtLeast(0))
+        PlaybackLaunches.activeId = id
+        c.shuffleModeEnabled = (if (reuse) restoreShuffle else null) ?: intent.getBooleanExtra(EXTRA_SHUFFLE, false)
+        c.repeatMode = ((if (reuse) restoreRepeat else null)
+            ?: intent.getIntExtra(EXTRA_REPEAT, Player.REPEAT_MODE_OFF)).coerceIn(0, 2)
+        if (reuse) restoreSpeed?.let(c::setPlaybackSpeed)
         c.prepare()
-        c.play()
+        if (!reuse || restorePlaying) c.play() else c.pause()
     }
-
-    @Suppress("DEPRECATION")
-    private fun entries(intent: Intent): List<StreamEntry> =
-        (intent.getSerializableExtra(EXTRA_ENTRIES) as? ArrayList<*>)?.filterIsInstance<StreamEntry>().orEmpty()
 
     private fun isActive(): Boolean = !stopped && !isDestroyed && !isFinishing
 
@@ -393,13 +425,17 @@ class PlayerActivity : AppCompatActivity() {
 
     companion object {
         internal val ASPECTS = arrayOf("Fit", "Fill", "Stretch", "16:9", "4:3")
-        private const val EXTRA_ENTRIES = "streamEntries"
+        private const val EXTRA_LAUNCH = "streamLaunch"
         private const val EXTRA_INDEX = "streamIndex"
         private const val EXTRA_POSITION = "streamPosition"
         private const val EXTRA_SHUFFLE = "streamShuffle"
         private const val EXTRA_REPEAT = "streamRepeat"
         private const val STATE_INDEX = "savedIndex"
         private const val STATE_POSITION = "savedPosition"
+        private const val STATE_PLAYING = "savedPlaying"
+        private const val STATE_SHUFFLE = "savedShuffle"
+        private const val STATE_REPEAT = "savedRepeat"
+        private const val STATE_SPEED = "savedSpeed"
         private const val STATE_ASPECT = "savedAspect"
         private const val STATE_LOCK = "savedLock"
         private const val STATE_STATS = "savedStats"
@@ -412,7 +448,7 @@ class PlayerActivity : AppCompatActivity() {
             shuffle: Boolean,
             repeatMode: Int,
         ) = Intent(context, PlayerActivity::class.java)
-            .putExtra(EXTRA_ENTRIES, ArrayList(entries))
+            .putExtra(EXTRA_LAUNCH, PlaybackLaunches.save(context, entries))
             .putExtra(EXTRA_INDEX, startIndex)
             .putExtra(EXTRA_POSITION, positionMs)
             .putExtra(EXTRA_SHUFFLE, shuffle)

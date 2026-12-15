@@ -17,14 +17,14 @@ import java.util.UUID
 private object PlaybackRequests {
     private val entries = object : LinkedHashMap<String, StreamEntry>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, StreamEntry>) =
-            size > 1000
+            size > 12000
     }
 
     @Synchronized
     fun put(entry: StreamEntry): String = UUID.randomUUID().toString().also { entries[it] = entry }
 
     @Synchronized
-    fun get(token: String?): StreamEntry? = entries[token]
+    fun get(token: String?): StreamEntry? = token?.let(entries::get)
 }
 
 private const val REQUEST_KEY = "com.example.streamplayer.request"

@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
@@ -53,11 +54,22 @@ internal class StreamMediaSourceFactory(
             setDrmHttpDataSourceFactory(network)
             setDrmLoadErrorHandlingPolicy(retry)
         }
+        var resolved = mediaItem.withResolvedRequest()
+        val resolvedUri = resolved.localConfiguration?.uri
+        if (resolvedUri?.scheme == "content" && resolved.localConfiguration?.mimeType == null) {
+            val type = runCatching { context.contentResolver.getType(resolvedUri) }.getOrNull()
+            val mime = when (type) {
+                "application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl", "audio/x-mpegurl" -> MimeTypes.APPLICATION_M3U8
+                "application/dash+xml" -> MimeTypes.APPLICATION_MPD
+                else -> null
+            }
+            if (mime != null) resolved = resolved.buildUpon().setMimeType(mime).build()
+        }
         return DefaultMediaSourceFactory(context)
             .setDataSourceFactory(DefaultDataSource.Factory(context, network))
             .setDrmSessionManagerProvider(drm)
             .setLoadErrorHandlingPolicy(retry)
-            .createMediaSource(mediaItem.withResolvedRequest())
+            .createMediaSource(resolved)
     }
 
     private fun networkFactory(

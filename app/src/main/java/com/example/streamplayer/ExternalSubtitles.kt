@@ -22,6 +22,7 @@ internal class ExternalSubtitles(private val host: PlayerActivity, private val v
     private var sourceById = Bundle()
     private var extensionById = Bundle()
     private var delays = Bundle()
+    private var rendered = Bundle()
     private var styleSize = 1
     private var styleColor = 0
     private var request = 0
@@ -35,6 +36,9 @@ internal class ExternalSubtitles(private val host: PlayerActivity, private val v
             extensionById.putString(id, extension(Uri.parse(uri)) ?: "srt")
         }
     }
+
+    fun restoreEntry(entry: StreamEntry): StreamEntry =
+        rendered.getString(entry.id)?.let { entry.copy(subtitleUri = it) } ?: entry
 
     fun pick(uri: Uri) {
         val item = host.controller?.currentMediaItem ?: return
@@ -70,7 +74,7 @@ internal class ExternalSubtitles(private val host: PlayerActivity, private val v
             host.showMessage("Open an external subtitle file first")
             return
         }
-        val ext = extensionById.getString(id, "srt")
+        val ext = extensionById.getString(id) ?: "srt"
         val default = delays.getInt(id, 0)
         val area = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
@@ -159,9 +163,14 @@ internal class ExternalSubtitles(private val host: PlayerActivity, private val v
                 sourceById.putString(id, source.toString())
                 extensionById.putString(id, ext)
                 delays.putInt(id, offset)
-                val entry = current.toStreamEntry().copy(subtitleUri = Uri.fromFile(file).toString())
+                val renderedUri = Uri.fromFile(file).toString()
+                rendered.putString(id, renderedUri)
+                val entry = current.toStreamEntry().copy(subtitleUri = renderedUri)
                 val index = player.currentMediaItemIndex
+                val position = player.currentPosition
+                val resume = player.isCurrentMediaItemSeekable
                 player.replaceMediaItem(index, entry.toMediaItem())
+                if (resume && position > 0) player.seekTo(index, position)
                 player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                     .clearOverridesOfType(C.TRACK_TYPE_TEXT).build()
@@ -175,6 +184,7 @@ internal class ExternalSubtitles(private val host: PlayerActivity, private val v
         out.putBundle("subtitleSources", sourceById)
         out.putBundle("subtitleExtensions", extensionById)
         out.putBundle("subtitleDelays", delays)
+        out.putBundle("subtitleRendered", rendered)
         out.putInt("subtitleSize", styleSize)
         out.putInt("subtitleColor", styleColor)
     }
@@ -183,6 +193,7 @@ internal class ExternalSubtitles(private val host: PlayerActivity, private val v
         sourceById = state?.getBundle("subtitleSources") ?: Bundle()
         extensionById = state?.getBundle("subtitleExtensions") ?: Bundle()
         delays = state?.getBundle("subtitleDelays") ?: Bundle()
+        rendered = state?.getBundle("subtitleRendered") ?: Bundle()
         styleSize = state?.getInt("subtitleSize", 1)?.coerceIn(SIZES.indices) ?: 1
         styleColor = state?.getInt("subtitleColor", 0)?.coerceIn(COLORS.indices) ?: 0
         applyStyle()
@@ -198,8 +209,8 @@ internal class ExternalSubtitles(private val host: PlayerActivity, private val v
         internal fun shiftTimings(body: String, ext: String, offset: Int): String =
             body.lineSequence().joinToString("\n") { line ->
                 val m = TIMING.matchEntire(line) ?: return@joinToString line
-                val (_, prefix, begin, separator, end, suffix) = m.groupValues
-                "$prefix${shift(begin, offset, ext)}$separator${shift(end, offset, ext)}$suffix"
+                val parts = m.groupValues
+                parts[1] + shift(parts[2], offset, ext) + parts[3] + shift(parts[4], offset, ext) + parts[5]
             }
 
         private fun shift(value: String, offset: Int, ext: String): String {
