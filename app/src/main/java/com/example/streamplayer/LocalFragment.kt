@@ -702,7 +702,7 @@ class LocalFragment : Fragment() {
                 else if (folder) LinearLayout.LayoutParams(dp(104), dp(78))
                 else LinearLayout.LayoutParams(dp(58), dp(46))
             labels.layoutParams = if (grid) LinearLayout.LayoutParams(-1, -2) else LinearLayout.LayoutParams(0, -2, 1f)
-            title.maxLines = if (detail) 1 else 2
+            title.maxLines = 2
             title.ellipsize = if (detail) TextUtils.TruncateAt.END else null
             title.textSize = if (folder) 17f else 16f
             title.typeface = Typeface.create(if (folder) "sans-serif" else "sans-serif-medium", Typeface.NORMAL)

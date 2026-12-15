@@ -44,26 +44,26 @@ internal object AudioTrackPicker {
     ): Dialog {
         val text = type == C.TRACK_TYPE_TEXT
         val items = buildList {
-            add(Item("Disable", disable = true))
-            add(Item("Auto"))
             for (group in player.currentTracks.groups.filter { it.type == type }) {
                 for (i in 0 until group.length) {
                     if (!group.isTrackSupported(i)) continue
                     val format = group.getTrackFormat(i)
-                    val ordinal = size - 1
+                    val ordinal = size + 1
                     add(Item(if (text) TrackLabels.subtitle(format, ordinal) else TrackLabels.audio(format, ordinal), group, i))
                 }
             }
+            add(Item("Disable", disable = true))
+            add(Item("Auto"))
         }
         val params = player.trackSelectionParameters
         val override = params.overrides.values.firstOrNull { it.mediaTrackGroup.type == type }
-        val checked = if (type in params.disabledTrackTypes) 0 else items.indexOfFirst {
+        val checked = if (type in params.disabledTrackTypes) items.indexOfFirst { it.disable } else items.indexOfFirst {
             val group = it.group ?: return@indexOfFirst false
             if (override != null) group.mediaTrackGroup == override.mediaTrackGroup && it.index in override.trackIndices
             else group.isTrackSelected(it.index)
-        }.takeIf { it >= 0 } ?: 1
+        }.takeIf { it >= 0 } ?: items.lastIndex
 
-        val card = TrackPanel(host, if (text) "Subtitles" else "Audio tracks")
+        val card = TrackPanel(host, if (text) "Select subtitle track" else "Select audio track")
         items.forEachIndexed { index, item ->
             card.addRadio(item.name, index == checked) {
                 val selection = player.trackSelectionParameters.buildUpon()
@@ -76,11 +76,11 @@ internal object AudioTrackPicker {
             }
         }
         if (text && !host.isPrivatePlayback && openLocal != null) {
-            card.addDelay(delay)
             card.addPill("Open local subtitle") {
                 card.dismiss()
                 openLocal()
             }
+            card.addDelay(delay)
         }
         return card.show()
     }
@@ -94,7 +94,7 @@ internal object AudioTrackPicker {
     private class TrackPanel(private val host: PlayerActivity, name: String) {
         private val dialog = Dialog(host)
         private val labelColor = MaterialColors.getColor(host, MaterialR.attr.colorOnSurface, Color.WHITE)
-        private val accent = MaterialColors.getColor(host, MaterialR.attr.colorPrimary, 0xffb9c6ef.toInt())
+        private val accent = MaterialColors.getColor(host, androidx.appcompat.R.attr.colorPrimary, 0xfff6b3a9.toInt())
         private val surface = MaterialColors.getColor(host, MaterialR.attr.colorSurface, 0xff151517.toInt())
         private val content = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
@@ -156,8 +156,10 @@ internal object AudioTrackPicker {
                 text = label
                 isAllCaps = false
                 cornerRadius = dp(24)
-                backgroundTintList = ColorStateList.valueOf(accent)
-                setTextColor(MaterialColors.getColor(host, MaterialR.attr.colorOnPrimary, Color.BLACK))
+                backgroundTintList = ColorStateList.valueOf(MaterialColors.getColor(
+                    host, MaterialR.attr.colorPrimaryContainer, accent,
+                ))
+                setTextColor(MaterialColors.getColor(host, MaterialR.attr.colorOnPrimaryContainer, Color.BLACK))
                 minHeight = dp(48)
                 setOnClickListener { run() }
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
