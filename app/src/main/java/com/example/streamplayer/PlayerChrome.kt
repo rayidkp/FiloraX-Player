@@ -34,8 +34,8 @@ internal class PlayerChrome(
     private val handler = Handler(Looper.getMainLooper())
     private val targets = mutableListOf<View>()
     private val title = text(16f)
-    private val elapsed = timeLabel()
-    private val duration = timeLabel()
+    private val time = timeLabel()
+    private val shade = View(host).apply { setBackgroundColor(0x27000000) }
     private val percent = 1_000
     private var player: Player? = null
     private var scrubbing = false
@@ -66,25 +66,25 @@ internal class PlayerChrome(
     private val previous: ImageButton
     private val next: ImageButton
     private val pip: ImageButton
-    private val mute: ImageButton
+    private val shuffle: ImageButton
     private val repeat: ImageButton
     private val seek = SeekBar(host).apply {
         max = percent
         contentDescription = "Playback position"
-        progressTintList = tint(ACCENT)
-        secondaryProgressTintList = tint(0x9ABCC3CD.toInt())
-        progressBackgroundTintList = tint(0x51FFFFFF)
-        thumbTintList = tint(ACCENT)
-        minHeight = dp(36)
+        progressDrawable = androidx.appcompat.content.res.AppCompatResources.getDrawable(host, R.drawable.player_timeline)
+        thumb = androidx.appcompat.content.res.AppCompatResources.getDrawable(host, R.drawable.player_timeline_thumb)
+        thumbOffset = dp(7)
+        minHeight = dp(32)
         splitTrack = false
-        setPadding(dp(12), 0, dp(12), 0)
+        setPadding(dp(7), 0, dp(7), 0)
     }
 
     init {
+        layer.addView(shade, position(-1, -1, Gravity.CENTER))
         header.orientation = LinearLayout.HORIZONTAL
         header.gravity = Gravity.CENTER_VERTICAL
         header.setPadding(dp(4), 0, dp(5), 0)
-        header.background = fade(GradientDrawable.Orientation.TOP_BOTTOM, 0xEB08080C.toInt())
+        header.background = fade(GradientDrawable.Orientation.TOP_BOTTOM, 0xC9000000.toInt())
         layer.addView(header, position(-1, dp(58), Gravity.TOP))
         header.addView(icon(R.drawable.player_ic_back, "Back") {
             host.onBackPressedDispatcher.onBackPressed()
@@ -94,63 +94,59 @@ internal class PlayerChrome(
         title.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         title.setPadding(dp(4), 0, dp(4), 0)
         header.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(icon(R.drawable.player_ic_queue, "Queue", ::showQueue), width(44))
         wide += icon(R.drawable.player_ic_speed, "Playback speed", host::showPlaybackSpeed)
         wide += icon(R.drawable.player_ic_audio, "Audio track") { host.showPlaybackTrack(C.TRACK_TYPE_AUDIO) }
         wide += icon(R.drawable.player_ic_captions, "Subtitle track") { host.showPlaybackTrack(C.TRACK_TYPE_TEXT) }
         wide.forEach { header.addView(it, width(44)) }
-        header.addView(icon(R.drawable.player_ic_queue, "Queue", ::showQueue), width(44))
         menuAnchor = icon(R.drawable.player_ic_more, "More playback options", host::showPlaybackOptions)
         header.addView(menuAnchor, width(44))
 
         transport.orientation = LinearLayout.HORIZONTAL
         transport.gravity = Gravity.CENTER
-        val halo = GradientDrawable().apply {
-            setColor(0x4D0B0B10)
-            cornerRadius = dp(48).toFloat()
-        }
-        transport.background = halo
-        transport.setPadding(dp(14), dp(6), dp(14), dp(6))
+        transport.setPadding(dp(8), dp(3), dp(8), dp(3))
         layer.addView(transport, position(-2, -2, Gravity.CENTER))
         previous = icon(R.drawable.player_ic_previous, "Previous item") {
             player?.let { if (it.hasPreviousMediaItem()) it.seekToPreviousMediaItem() else it.seekTo(0L) }
         }
         transport.addView(previous, width(48, 50))
         play = icon(R.drawable.player_ic_play, "Play", ::togglePlayback).apply {
-            setColorFilter(INK)
-            background = ripple(Color.BLACK, ACCENT, 36)
             scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-            setPadding(dp(17), dp(17), dp(17), dp(17))
+            setPadding(dp(8), dp(8), dp(8), dp(8))
         }
-        transport.addView(play, width(60, 60).apply { setMargins(dp(12), 0, dp(12), 0) })
+        transport.addView(play, width(64, 64).apply { setMargins(dp(22), 0, dp(22), 0) })
         next = icon(R.drawable.player_ic_next, "Next item") {
             player?.takeIf { it.hasNextMediaItem() }?.seekToNextMediaItem()
         }
         transport.addView(next, width(48, 50))
 
         footer.orientation = LinearLayout.VERTICAL
-        footer.gravity = Gravity.CENTER_HORIZONTAL
+        footer.gravity = Gravity.START
         footer.setPadding(dp(12), dp(15), dp(12), dp(5))
-        footer.background = fade(GradientDrawable.Orientation.BOTTOM_TOP, 0xF708080C.toInt())
+        footer.background = fade(GradientDrawable.Orientation.BOTTOM_TOP, 0xD9000000.toInt())
         layer.addView(footer, position(-1, -2, Gravity.BOTTOM))
-        val timeline = LinearLayout(host).apply {
+        val timeAndRotation = LinearLayout(host).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(7), 0, dp(7), 0)
+            setPadding(dp(7), 0, 0, 0)
         }
-        timeline.addView(elapsed, LinearLayout.LayoutParams(-2, -2))
-        timeline.addView(seek, LinearLayout.LayoutParams(0, dp(38), 1f))
-        timeline.addView(duration, LinearLayout.LayoutParams(-2, -2))
-        footer.addView(timeline, LinearLayout.LayoutParams(-1, -2))
+        timeAndRotation.addView(time, LinearLayout.LayoutParams(0, -2, 1f))
+        timeAndRotation.addView(icon(R.drawable.player_ic_rotate, "Rotate video", host::rotatePlayback), width(48))
+        footer.addView(timeAndRotation, LinearLayout.LayoutParams(-1, dp(42)))
+        footer.addView(seek, LinearLayout.LayoutParams(-1, dp(36)))
         targets += seek
-        val utility = LinearLayout(host).apply { gravity = Gravity.CENTER; orientation = LinearLayout.HORIZONTAL }
+        val utility = LinearLayout(host).apply { gravity = Gravity.START; orientation = LinearLayout.HORIZONTAL }
         utility.addView(icon(R.drawable.player_ic_lock, "Lock controls") { host.setScreenLock(true) }, width(48))
         utility.addView(icon(R.drawable.player_ic_aspect, "Aspect ratio", host::showPlaybackAspect), width(48))
-        repeat = icon(R.drawable.player_ic_repeat, "Repeat mode", host::showPlaybackRepeat)
-        utility.addView(repeat, width(48))
         pip = icon(R.drawable.player_ic_pip, "Picture-in-picture", host::startPip)
         utility.addView(pip, width(48))
-        mute = icon(R.drawable.player_ic_audio, "Mute", host::togglePlaybackMute)
-        utility.addView(mute, width(48))
-        footer.addView(utility, LinearLayout.LayoutParams(-2, -2))
+        utility.addView(icon(R.drawable.player_ic_headphones, "Equalizer and volume boost", host::showPlaybackAudio), width(48))
+        repeat = icon(R.drawable.player_ic_repeat, "Repeat mode", host::showPlaybackRepeat)
+        utility.addView(repeat, width(48))
+        shuffle = icon(R.drawable.player_ic_shuffle, "Enable shuffle") {
+            player?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled }
+        }
+        utility.addView(shuffle, width(48))
+        footer.addView(utility, LinearLayout.LayoutParams(-1, -2))
 
         layer.addView(lockBadge, position(-2, -2, Gravity.TOP or Gravity.END))
         val unlock = icon(R.drawable.player_ic_unlock, "Unlock controls") { host.setScreenLock(false) }
@@ -167,7 +163,7 @@ internal class PlayerChrome(
             override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
                 if (fromUser && scrubDuration > 0) {
                     val ms = scrubDuration * progress / percent
-                    if (scrubbing) elapsed.text = formatPlayerTime(ms)
+                    if (scrubbing) setTimes(ms, scrubDuration)
                     else player?.takeIf { it.isCurrentMediaItemSeekable }?.seekTo(ms)
                 }
             }
@@ -245,7 +241,7 @@ internal class PlayerChrome(
         hidden = !value
         val normal = value && !locked && !suppressed
         val lock = value && locked && !suppressed
-        listOf(header, footer, transport).forEach { it.visibility = if (normal) View.VISIBLE else View.INVISIBLE }
+        listOf(shade, header, footer, transport).forEach { it.visibility = if (normal) View.VISIBLE else View.INVISIBLE }
         lockBadge.visibility = if (lock) View.VISIBLE else View.GONE
         handler.removeCallbacks(hide)
         handler.removeCallbacks(tick)
@@ -267,10 +263,10 @@ internal class PlayerChrome(
         showState(next, p?.hasNextMediaItem() == true)
         showState(previous, p?.let { it.hasPreviousMediaItem() || it.isCurrentMediaItemSeekable } == true)
         showState(pip, host.hasPip())
-        val muted = (p?.volume ?: 1f) <= .001f
-        mute.setImageResource(if (muted) R.drawable.player_ic_mute else R.drawable.player_ic_audio)
-        mute.contentDescription = if (muted) "Unmute" else "Mute"
-        mute.setColorFilter(if (muted) ACCENT else Color.WHITE)
+        val shuffled = p?.shuffleModeEnabled == true
+        shuffle.setColorFilter(if (shuffled) ACCENT else Color.WHITE)
+        shuffle.contentDescription = if (shuffled) "Disable shuffle" else "Enable shuffle"
+        showState(shuffle, p != null && p.mediaItemCount > 1)
         val repeatMode = p?.repeatMode ?: Player.REPEAT_MODE_OFF
         repeat.setImageResource(if (repeatMode == Player.REPEAT_MODE_ONE) R.drawable.player_ic_one else R.drawable.player_ic_repeat)
         repeat.setColorFilter(if (repeatMode != Player.REPEAT_MODE_OFF) ACCENT else Color.WHITE)
@@ -285,12 +281,16 @@ internal class PlayerChrome(
         val total = p?.duration?.takeIf { it > 0 && it != C.TIME_UNSET } ?: 0
         val position = p?.currentPosition?.coerceAtLeast(0) ?: 0
         val buffered = p?.bufferedPosition?.coerceAtLeast(0) ?: 0
-        elapsed.text = formatPlayerTime(position)
-        duration.text = if (total == 0L) "—" else formatPlayerTime(total)
+        setTimes(position, total)
         seek.isEnabled = total > 0 && p?.isCurrentMediaItemSeekable == true
         seek.progress = progress(position, total)
         seek.secondaryProgress = progress(buffered, total)
         scrubDuration = total
+    }
+
+    private fun setTimes(position: Long, total: Long) {
+        val end = if (total == 0L) "—" else formatPlayerTime(total)
+        time.text = "${formatPlayerTime(position)} / $end"
     }
 
     private fun progress(position: Long, total: Long): Int =
@@ -332,7 +332,7 @@ internal class PlayerChrome(
             setImageResource(icon)
             setColorFilter(Color.WHITE)
             scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
-            background = ripple(ACCENT, Color.TRANSPARENT, 28)
+            background = ripple(Color.WHITE, Color.TRANSPARENT, 28)
             setPadding(dp(8), dp(8), dp(8), dp(8))
             setOnClickListener {
                 handler.removeCallbacks(hide)
@@ -348,11 +348,11 @@ internal class PlayerChrome(
         includeFontPadding = false
     }
 
-    private fun timeLabel() = text(12f).apply {
-        typeface = Typeface.create("monospace", Typeface.NORMAL)
-        setTextColor(0xFFD5D4DB.toInt())
-        minWidth = dp(38)
-        gravity = Gravity.CENTER
+    private fun timeLabel() = text(14f).apply {
+        fontFeatureSettings = "tnum"
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        gravity = Gravity.START or Gravity.CENTER_VERTICAL
     }
 
     private fun tint(color: Int) = ColorStateList.valueOf(color)
@@ -369,7 +369,6 @@ internal class PlayerChrome(
     private fun position(w: Int, h: Int, where: Int) = FrameLayout.LayoutParams(w, h, where)
 
     companion object {
-        private val ACCENT = 0xFFFFD66B.toInt()
-        private val INK = 0xFF1B1408.toInt()
+        private val ACCENT = 0xFFB9C6EF.toInt()
     }
 }

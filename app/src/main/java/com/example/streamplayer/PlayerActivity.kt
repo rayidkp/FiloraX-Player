@@ -104,8 +104,6 @@ class PlayerActivity : AppCompatActivity() {
 
     private val playerListener = object : Player.Listener {
         override fun onPlayerError(error: PlaybackException) {
-            persistentError = true
-            chrome.forceVisible(true)
             showMessage(error.errorCodeName, persistent = true)
         }
 
@@ -255,7 +253,7 @@ class PlayerActivity : AppCompatActivity() {
         val reuse = restored || (PlaybackLaunches.activeId == id && restorePosition != null)
         val index = (if (reuse) restoreIndex else intent.getIntExtra(EXTRA_INDEX, 0)).coerceIn(entries.indices)
         val time = (if (reuse) restorePosition else null) ?: intent.getLongExtra(EXTRA_POSITION, 0)
-        persistentError = false
+        clearError()
         statusView.visibility = View.GONE
         c.setMediaItems(entries.map { subtitles.restoreEntry(it).toMediaItem() }, index, time.coerceAtLeast(0))
         PlaybackLaunches.activeId = id
@@ -302,10 +300,25 @@ class PlayerActivity : AppCompatActivity() {
     )
     internal fun showPlaybackAspect() = dialog("Aspect ratio", ASPECTS, aspect, ::setAspect)
     internal fun showPlaybackRepeat() = controls.selectRepeat()
-    internal fun togglePlaybackMute() = controls.toggleMute()
+    internal fun showPlaybackAudio() = controls.audio()
+
+    internal fun rotatePlayback() {
+        requestedOrientation = if (resources.configuration.orientation ==
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE)
+            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    }
+
+    internal fun followDeviceRotation() {
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR
+    }
 
     internal fun showMessage(message: String, persistent: Boolean = false) {
         if (persistentError && !persistent) return
+        if (persistent) {
+            persistentError = true
+            chrome.forceVisible(true)
+        }
         statusView.text = message
         statusView.visibility = if (isInPictureInPictureMode) View.GONE else View.VISIBLE
         uiHandler.removeCallbacks(clearStatus)

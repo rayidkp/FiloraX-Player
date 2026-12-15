@@ -39,6 +39,7 @@ internal class PlayerOptions(
             host.dialog("Aspect ratio", PlayerActivity.ASPECTS, host.aspect, host::setAspect)
         }
         actions += "Repeat" to { selectRepeat() }
+        actions += "Follow device rotation" to { host.followDeviceRotation() }
         actions += (if (p.volume <= 0.001f) "Unmute" else "Mute") to { toggleMute() }
         actions += "Lock screen" to { host.setScreenLock(true) }
         if (host.hasPip()) actions += "Picture-in-picture" to { host.startPip() }
@@ -129,7 +130,7 @@ internal class PlayerOptions(
         }
     }
 
-    private fun audio() {
+    fun audio() {
         val area = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
             val pad = (24 * resources.displayMetrics.density).toInt()
