@@ -60,6 +60,8 @@ jobs:
           timeout 180 adb wait-for-device
           timeout 150 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
           adb shell input keyevent 82
+          adb shell settings put secure immersive_mode_confirmations confirmed
+          adb shell settings put global hide_error_dialogs 1
           for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
             adb shell settings put global "$scale" 0
           done
@@ -68,7 +70,7 @@ jobs:
           mkdir -p app/build/outputs/androidTest-results
           "$adb" shell am instrument -w -r com.filorax.player.test/androidx.test.runner.AndroidJUnitRunner \
             | tee app/build/outputs/androidTest-results/instrumentation.txt
-          for screenshot in controller-portrait controller-landscape library-local library-playlist library-first-launch library-folders gesture-brightness gesture-landscape gesture-volume gesture-seek; do
+          for screenshot in controller-portrait controller-landscape library-local library-playlist library-first-launch library-folders library-folder-detail gesture-brightness gesture-landscape gesture-volume gesture-seek; do
             "$adb" pull "/sdcard/Android/data/com.filorax.player/files/$screenshot.png" app/build/outputs/androidTest-results/ || true
           done
           grep -E '^OK \([1-9][0-9]* tests?\)' app/build/outputs/androidTest-results/instrumentation.txt

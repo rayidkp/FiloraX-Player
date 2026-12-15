@@ -179,20 +179,18 @@ class HomeLibraryFirstLaunchTest {
     }
 
     private fun tapVisibleLabel(scenario: ActivityScenario<MainActivity>, label: String) {
-        val coordinates = IntArray(2)
         scenario.onActivity { host ->
             val target = descendants(host.window.decorView).filterIsInstance<TextView>()
                 .first { it.isShown && it.text.toString() == label }
-            target.getLocationOnScreen(coordinates)
-            coordinates[0] += target.width / 2
-            coordinates[1] += target.height / 2
-        }
-        val runner = InstrumentationRegistry.getInstrumentation()
-        val downTime = SystemClock.uptimeMillis()
-        for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-            val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action,
-                coordinates[0].toFloat(), coordinates[1].toFloat(), 0)
-            try { runner.sendPointerSync(event) } finally { event.recycle() }
+            val coordinates = IntArray(2).also(target::getLocationInWindow)
+            val x = coordinates[0] + target.width / 2f
+            val y = coordinates[1] + target.height / 2f
+            val downTime = SystemClock.uptimeMillis()
+            for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, x, y, 0)
+                // Real ViewGroup hit-testing without targeting unrelated system windows.
+                try { host.dispatchTouchEvent(event) } finally { event.recycle() }
+            }
         }
     }
 
