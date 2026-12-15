@@ -244,7 +244,7 @@ class GestureFeedbackTest {
         image.recycle()
     }
 
-    private companion object {
+    internal companion object {
         // Small generated test-only clip with keyframes every two seconds.
         const val VIDEO = """
 AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAARdbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAfQAAAQAAAQAA

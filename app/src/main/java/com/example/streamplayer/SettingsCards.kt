@@ -8,12 +8,10 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.annotation.DrawableRes
-import androidx.core.view.ViewCompat
 import androidx.core.view.isVisible
 import com.google.android.material.R as MaterialR
 import com.google.android.material.card.MaterialCardView
@@ -47,7 +45,8 @@ internal enum class SettingsSection(
         listOf(SettingsPreference.LAST_PLAYED, SettingsPreference.NEW_MEDIA, SettingsPreference.EXCLUDED_FOLDERS,
             SettingsPreference.WATCH_HISTORY, SettingsPreference.NETWORK_HISTORY, SettingsPreference.THUMBNAILS)),
     DATA("General", "History, backups, reset", R.drawable.ic_settings_privacy,
-        listOf(SettingsPreference.HISTORY, SettingsPreference.EXPORT, SettingsPreference.IMPORT, SettingsPreference.CLEAR_THUMBNAILS, SettingsPreference.RESET_SETTINGS))
+        listOf(SettingsPreference.HISTORY, SettingsPreference.EXPORT, SettingsPreference.IMPORT, SettingsPreference.CLEAR_THUMBNAILS, SettingsPreference.RESET_SETTINGS)),
+    ABOUT("About", "Version, libraries, updates", R.drawable.ic_settings_about, emptyList())
 }
 
 internal enum class SettingsPreference(val label: String, val toggle: Boolean = false) {
@@ -179,31 +178,14 @@ internal class SettingsCards(private val root: LinearLayout) {
         }
     }
 
-    fun section(section: SettingsSection, back: () -> Unit, select: (SettingsPreference) -> Unit,
+    fun about() {
+        clean()
+        SettingsAbout.show(root)
+    }
+
+    fun section(section: SettingsSection, select: (SettingsPreference) -> Unit,
                 switch: (SettingsPreference, Boolean) -> Unit) {
         clean()
-        val heading = LinearLayout(context).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            val button = ImageButton(context).apply {
-                setImageResource(R.drawable.ic_settings_back)
-                imageTintList = ColorStateList.valueOf(onSurface)
-                contentDescription = "Back to settings"
-                val drawable = android.util.TypedValue()
-                if (context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, drawable, true)) {
-                    setBackgroundResource(drawable.resourceId)
-                }
-                setOnClickListener { back() }
-                scaleType = ImageView.ScaleType.CENTER
-            }
-            addView(button, LinearLayout.LayoutParams(dp(48), dp(48)))
-            addView(text(section.label, 20f, onSurface, true).apply {
-                ViewCompat.setAccessibilityHeading(this, true)
-            })
-        }
-        root.addView(heading, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = dp(8)
-        })
-
         val card = card()
         val container = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         section.preferences.forEachIndexed { index, preference ->

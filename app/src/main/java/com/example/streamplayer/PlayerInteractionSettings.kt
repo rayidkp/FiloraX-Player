@@ -12,6 +12,7 @@ data class PlayerInteractionSettings(
     val holdSpeed: Boolean = false,
     val holdRate: Float = 2f,
     val seekSeconds: Int = 10,
+    val seekBarPreview: Boolean = true,
     val seekSensitivity: Float = .5f,
     val volumeSensitivity: Float = .5f,
     val brightnessSensitivity: Float = .5f,
@@ -26,7 +27,7 @@ data class PlayerInteractionSettings(
         put("volumeSwipe", volumeSwipe); put("brightnessSwipe", brightnessSwipe)
         put("horizontalSeek", horizontalSeek); put("pinchZoom", pinchZoom); put("pan", pan)
         put("doubleTap", doubleTap); put("holdSpeed", holdSpeed); put("holdRate", holdRate)
-        put("seekSeconds", seekSeconds); put("seekSensitivity", seekSensitivity)
+        put("seekBarPreview", seekBarPreview); put("seekSeconds", seekSeconds); put("seekSensitivity", seekSensitivity)
         put("volumeSensitivity", volumeSensitivity); put("brightnessSensitivity", brightnessSensitivity)
         put("alignment", alignment); put("hideButtonBackgrounds", hideButtonBackgrounds)
         put("remainingTime", remainingTime); put("defaultAspect", defaultAspect)
@@ -47,6 +48,7 @@ data class PlayerInteractionSettings(
                 doubleTap = v.optString("doubleTap").takeIf { it in setOf("both", "seek", "play", "off") } ?: "both",
                 holdSpeed = v.optBoolean("holdSpeed"),
                 holdRate = number("holdRate", 2.0, 1.0, 4.0),
+                seekBarPreview = v.optBoolean("seekBarPreview", true),
                 seekSeconds = v.optInt("seekSeconds", 10).coerceIn(1, 60),
                 seekSensitivity = number("seekSensitivity", .5, .1, 1.0),
                 volumeSensitivity = number("volumeSensitivity", .5, .1, 1.0),

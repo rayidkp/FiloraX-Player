@@ -35,9 +35,19 @@ class LibrarySettingsTest {
                 }
                 open("Media library")
                 verify("Watch history", "Include network media", "Mark newly added media", "Generate thumbnails")
-                settings.descendants().first { it.contentDescription == "Back to settings" }.performClick()
+                val toolbarTitle = activity.findViewById<android.widget.TextView>(R.id.screen_title)
+                val toolbarBack = activity.findViewById<View>(R.id.toolbar_action)
+                assertTrue(toolbarTitle.text.toString() == "Media library")
+                assertFalse("Settings must not draw a second back action", settings.descendants()
+                    .any { it.contentDescription == "Back to settings" })
+                assertTrue(toolbarBack.performClick())
+                assertTrue(toolbarTitle.text.toString() == activity.getString(R.string.tab_settings))
                 open("General")
                 verify("Export backup", "Clear thumbnail cache", "Reset settings")
+                assertTrue(toolbarBack.performClick())
+                open("About")
+                assertTrue(toolbarTitle.text.toString() == "About")
+                verify("FiloraX Player", "Libraries", "GitHub", "Official updates", "@filoraxtg")
             }
         }
     }

@@ -51,7 +51,13 @@ class LibraryNavigationTest {
                 assertTrue(activity.supportFragmentManager.findFragmentById(R.id.tab_content) is PlaylistFragment)
                 nav.selectedItemId = R.id.tab_history
                 assertTrue(activity.supportFragmentManager.findFragmentById(R.id.tab_content) is HistoryFragment)
-                assertEquals(View.GONE, activity.findViewById<View>(R.id.toolbar_action).visibility)
+                assertTrue(activity.findViewById<View>(R.id.toolbar_action).isShown)
+                activity.findViewById<View>(R.id.toolbar_action).performClick()
+                activity.supportFragmentManager.executePendingTransactions()
+                assertTrue(activity.supportFragmentManager.findFragmentById(R.id.tab_content) is SettingsFragment)
+                activity.findViewById<View>(R.id.toolbar_action).performClick()
+                activity.supportFragmentManager.executePendingTransactions()
+                assertTrue(activity.supportFragmentManager.findFragmentById(R.id.tab_content) is HistoryFragment)
                 nav.selectedItemId = R.id.tab_local
                 activity.findViewById<View>(R.id.toolbar_action).performClick()
                 activity.supportFragmentManager.executePendingTransactions()

@@ -5,7 +5,6 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Handler
 import android.os.Looper
@@ -40,9 +39,12 @@ internal class PlayerChrome(
     private val targets = mutableListOf<View>()
     private val title = text(15f)
     private val time = timeLabel()
+    private val durationTime = timeLabel()
     private val percent = 1_000
     private var player: Player? = null
     private var scrubbing = false
+    private var scrubMediaId: String? = null
+    private val framePreview by lazy { SeekBarFramePreview(host, layer) }
     private var scrubDuration = 0L
     private var suppressed = false
     private var locked = false
@@ -79,8 +81,8 @@ internal class PlayerChrome(
 
     val menuAnchor: View = title
     private val play: ImageButton
-    private val previous: ImageButton
-    private val next: ImageButton
+    private val replay: ImageButton
+    private val forward: ImageButton
     private val fit: ImageButton
     private val repeat: ImageButton
     private val shuffle: ImageButton
@@ -126,17 +128,12 @@ internal class PlayerChrome(
         quickActions.values.forEach { header.addView(it, width(48)) }
 
         transport.gravity = Gravity.CENTER
-        previous = icon(R.drawable.player_ic_previous, "Previous item") {
-            player?.let { p -> if (p.hasPreviousMediaItem()) p.seekToPreviousMediaItem()
-                else if (p.isCurrentMediaItemSeekable) p.seekToDefaultPosition() }
-        }
+        replay = icon(R.drawable.player_ic_previous, "Replay 10 seconds") { skip(false) }
         play = icon(R.drawable.player_ic_play, "Play", ::togglePlayback)
-        next = icon(R.drawable.player_ic_next, "Next item") {
-            player?.takeIf { it.hasNextMediaItem() }?.seekToNextMediaItem()
-        }
-        transport.addView(previous, width(48))
+        forward = icon(R.drawable.player_ic_next, "Forward 10 seconds") { skip(true) }
+        transport.addView(replay, width(48))
         transport.addView(play, width(64, 64).apply { marginStart = dp(18); marginEnd = dp(18) })
-        transport.addView(next, width(48))
+        transport.addView(forward, width(48))
         layer.addView(transport, position(-2, -2, Gravity.CENTER))
 
         footer.orientation = LinearLayout.VERTICAL
@@ -147,6 +144,8 @@ internal class PlayerChrome(
         val timeRow = LinearLayout(host).apply { gravity = Gravity.CENTER_VERTICAL }
         time.setPadding(dp(7), 0, 0, 0)
         timeRow.addView(time, LinearLayout.LayoutParams(0, -2, 1f))
+        durationTime.setPadding(0, 0, dp(7), 0)
+        timeRow.addView(durationTime, LinearLayout.LayoutParams(-2, -2))
         rotateButton = icon(R.drawable.player_ic_rotate, "Rotate video", host::rotatePlayback)
         timeRow.addView(rotateButton, width(48))
         footer.addView(timeRow, LinearLayout.LayoutParams(-1, dp(48)))
@@ -178,19 +177,29 @@ internal class PlayerChrome(
             override fun onStartTrackingTouch(bar: SeekBar) {
                 scrubbing = true
                 scrubDuration = player?.duration?.takeIf { it > 0 && it != C.TIME_UNSET } ?: 0
+                scrubMediaId = player?.currentMediaItem?.mediaId
                 handler.removeCallbacks(hide)
+                if (scrubDuration > 0L) showFramePreview(bar, bar.progress)
             }
             override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
-                if (fromUser && scrubDuration > 0) {
-                    val ms = scrubDuration * progress / percent
-                    if (scrubbing) setTimes(ms, scrubDuration)
-                    else player?.takeIf { it.isCurrentMediaItemSeekable }?.seekTo(ms)
-                }
+                if (!fromUser) return
+                val p = player ?: return
+                val total = if (scrubbing) scrubDuration else p.duration
+                if (total <= 0 || !p.isCurrentMediaItemSeekable) return
+                val ms = total * progress / percent
+                if (scrubbing) {
+                    setTimes(ms, total)
+                    showFramePreview(bar, progress)
+                } else p.seekTo(ms)
+
             }
             override fun onStopTrackingTouch(bar: SeekBar) {
-                if (scrubDuration > 0) player?.takeIf { it.isCurrentMediaItemSeekable }
+                if (scrubDuration > 0) player?.takeIf {
+                    it.isCurrentMediaItemSeekable && it.currentMediaItem?.mediaId == scrubMediaId
+                }
                     ?.seekTo(scrubDuration * bar.progress / percent)
                 scrubbing = false
+                clearFramePreview()
                 scheduleHide()
             }
         })
@@ -220,7 +229,23 @@ internal class PlayerChrome(
         applyControllerStyle()
     }
 
+    private var previewShown = false
+    private fun showFramePreview(bar: SeekBar, value: Int) {
+        if (!interactions.seekBarPreview || host.isPrivatePlayback || locked || suppressed) return
+        val item = player?.currentMediaItem ?: return
+        if (item.mediaId != scrubMediaId) { clearFramePreview(); return }
+        val fraction = value.toFloat() / percent
+        val uri = item.requestedEntry()?.url?.let(android.net.Uri::parse) ?: item.localConfiguration?.uri
+        framePreview.show(bar, fraction, (scrubDuration * fraction).toLong(), uri)
+        previewShown = true
+    }
+    private fun clearFramePreview() {
+        if (previewShown) framePreview.hide()
+        previewShown = false
+    }
+
     fun bind(value: Player?) {
+        clearFramePreview()
         player?.removeListener(listener)
         player = value
         value?.addListener(listener)
@@ -269,6 +294,7 @@ internal class PlayerChrome(
     fun hideForGesture() { if (!hidden && !locked && !suppressed) setVisible(false, immediate = true) }
 
     private fun setVisible(value: Boolean, immediate: Boolean = false) {
+        if (!value || locked || suppressed) clearFramePreview()
         hidden = !value
         val normal = value && !locked && !suppressed
         val lock = value && locked && !suppressed
@@ -315,10 +341,11 @@ internal class PlayerChrome(
         mute.setImageResource(if (muted) R.drawable.player_ic_mute else R.drawable.player_ic_audio)
         mute.contentDescription = if (muted) "Unmute" else "Mute"
         mute.setColorFilter(if (muted) accent else Color.WHITE)
-        previous.isEnabled = p?.let { it.hasPreviousMediaItem() || it.isCurrentMediaItemSeekable } == true
-        next.isEnabled = p?.hasNextMediaItem() == true
-        previous.alpha = if (previous.isEnabled) 1f else .48f
-        next.alpha = if (next.isEnabled) 1f else .48f
+        val canSkip = p?.isCurrentMediaItemSeekable == true
+        listOf(replay, forward).forEach {
+            it.isEnabled = canSkip
+            it.alpha = if (canSkip) 1f else .48f
+        }
         val repeating = p?.repeatMode ?: Player.REPEAT_MODE_OFF
         repeat.setImageResource(if (repeating == Player.REPEAT_MODE_ONE) R.drawable.player_ic_one else R.drawable.player_ic_repeat)
         repeat.setColorFilter(if (repeating == Player.REPEAT_MODE_OFF) Color.WHITE else accent)
@@ -358,11 +385,19 @@ internal class PlayerChrome(
     private fun setTimes(position: Long, total: Long) {
         val end = if (total == 0L) "—" else if (interactions.remainingTime)
             "−${formatPlayerTime(total - position)}" else formatPlayerTime(total)
-        time.text = "${formatPlayerTime(position)} / $end"
+        time.text = formatPlayerTime(position)
+        durationTime.text = end
     }
 
     private fun progress(position: Long, total: Long): Int =
         if (total <= 0) 0 else (position.toDouble() / total * percent).roundToInt().coerceIn(0, percent)
+
+    private fun skip(forward: Boolean) {
+        val p = player?.takeIf { it.isCurrentMediaItemSeekable } ?: return
+        val delta = interactions.seekSeconds * (if (forward) 1000L else -1000L)
+        val end = p.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: Long.MAX_VALUE
+        p.seekTo((p.currentPosition + delta).coerceIn(0L, end))
+    }
 
     fun togglePlayback() {
         val p = player ?: return
@@ -423,6 +458,7 @@ internal class PlayerChrome(
     }
 
     fun applyInteractionStyle(value: PlayerInteractionSettings) {
+        if (!value.seekBarPreview) clearFramePreview()
         interactions = value
         utilityRow.gravity = when (value.alignment) {
             "center" -> Gravity.CENTER_HORIZONTAL
@@ -434,21 +470,20 @@ internal class PlayerChrome(
     }
 
     private fun applyControllerStyle() {
-        val resource = if (materialYou) R.drawable.player_timeline_material else R.drawable.player_timeline
-        seek.progressDrawable = androidx.appcompat.content.res.AppCompatResources.getDrawable(host, resource)
+        seek.progressDrawable = androidx.appcompat.content.res.AppCompatResources.getDrawable(host, R.drawable.player_timeline)
         seek.progressTintList = tint(accent)
         seek.thumb = androidx.appcompat.content.res.AppCompatResources.getDrawable(host, R.drawable.player_timeline_thumb)
         seek.thumbOffset = dp(5)
-        val onAccent = if (androidx.core.graphics.ColorUtils.calculateContrast(Color.WHITE, accent) >= 4.5)
-            Color.WHITE else Color.BLACK
-        play.background = if (materialYou && !interactions.hideButtonBackgrounds) ripple(onAccent, accent, 22) else ripple(Color.WHITE, Color.TRANSPARENT, 32)
-        play.setColorFilter(if (materialYou && !interactions.hideButtonBackgrounds) onAccent else Color.WHITE)
+        play.background = ripple(Color.WHITE, Color.TRANSPARENT, 32)
+        play.setColorFilter(Color.WHITE)
         play.scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-        val playInset = dp(if (materialYou) 17 else 14)
+        val playInset = dp(if (materialYou) 13 else 14)
         play.setPadding(playInset, playInset, playInset, playInset)
-        listOf(previous, next).forEach {
-            it.background = if (materialYou && !interactions.hideButtonBackgrounds) InsetDrawable(ripple(Color.WHITE, 0x50313138, 24), dp(3))
-                else ripple(Color.WHITE, Color.TRANSPARENT, 24)
+        val seconds = interactions.seekSeconds
+        listOf(replay to false, forward to true).forEach { (button, goesForward) ->
+            button.background = ripple(Color.WHITE, Color.TRANSPARENT, 24)
+            button.setImageDrawable(TransportSkipIcon(dp(27), seconds, goesForward))
+            button.contentDescription = "${if (goesForward) "Forward" else "Replay"} $seconds ${if (seconds == 1) "second" else "seconds"}"
         }
     }
 

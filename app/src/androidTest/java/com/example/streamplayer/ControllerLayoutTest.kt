@@ -56,7 +56,7 @@ class ControllerLayoutTest {
             val all = visible(host)
             val required = setOf("Back", "Play", "Playback position", "Rotate video", "Lock controls", "Fill screen")
             val allowed = required + setOf("Audio track", "Subtitle track", "Picture-in-picture", "Background playback",
-                "Queue", "Playback speed", "Previous item", "Next item", "Repeat off", "Enable shuffle")
+                "Queue", "Playback speed", "Replay 10 seconds", "Forward 10 seconds", "Repeat off", "Enable shuffle")
 
             assertTrue("Missing required buttons: ${required - all.keys}", all.keys.containsAll(required))
             assertFalse("Unexpected main buttons: ${all.keys - allowed}", (all.keys - allowed).isNotEmpty())

@@ -34,6 +34,14 @@ import kotlin.math.roundToInt
 class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
     private val store get() = StreamStore.get(requireContext())
     private var section: SettingsSection? = null
+    internal val toolbarTitle: String? get() = section?.label
+
+    internal fun goBackWithinSettings(): Boolean {
+        if (section == null) return false
+        navigate(null, landingY)
+        return true
+    }
+
     private var landingY = 0
     private var scroll: NestedScrollView? = null
     private var cards: SettingsCards? = null
@@ -125,7 +133,9 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
         val ui = cards ?: return
         val category = section
         if (category == null) ui.landing { navigate(it, 0) }
-        else ui.section(category, { navigate(null, landingY) }, ::select, ::toggle)
+        else if (category == SettingsSection.ABOUT) ui.about()
+        else ui.section(category, ::select, ::toggle)
+        (activity as? MainActivity)?.updateSettingsToolbar()
         ui.update(store.state.value.settings, ::toggle)
         scroll?.let { view -> view.post { if (scroll === view) view.scrollTo(0, y) } }
     }

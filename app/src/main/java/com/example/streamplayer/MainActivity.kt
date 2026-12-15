@@ -5,6 +5,8 @@ import android.net.Uri
 import android.view.View
 import androidx.core.view.isVisible
 import android.os.Bundle
+import android.os.SystemClock
+import android.app.Dialog
 import android.widget.Toast
 import androidx.core.view.WindowCompat
 import com.google.android.material.color.MaterialColors
@@ -28,6 +30,9 @@ class MainActivity : AppCompatActivity() {
     internal val store by lazy { StreamStore.get(this) }
     private lateinit var nav: BottomNavigationView
     private var selectedTab = R.id.tab_local
+    private var resumePrompt: Dialog? = null
+    private var launchPendingUntil = 0L
+    private var pausedForLaunch = false
     private var appliedPalette = "classic"
     private var appliedHighContrast = false
     private var paletteRecreationPosted = false
@@ -74,11 +79,12 @@ class MainActivity : AppCompatActivity() {
         nav.menu.findItem(selectedTab).isChecked = true
         findViewById<android.view.View>(R.id.toolbar_action).setOnClickListener {
             when (supportFragmentManager.findFragmentById(R.id.tab_content)) {
-                is SettingsFragment, is LockedFolderFragment -> {
-                    if (supportFragmentManager.backStackEntryCount > 0) onBackPressedDispatcher.onBackPressed()
-                    else switchTab(selectedTab)
+                is SettingsFragment -> {
+                    val settings = supportFragmentManager.findFragmentById(R.id.tab_content) as? SettingsFragment
+                    if (settings?.goBackWithinSettings() != true) leaveOverlay()
                 }
-                is LocalFragment -> openSettings()
+                is LockedFolderFragment -> leaveOverlay()
+                is LocalFragment, is HistoryFragment -> openSettings()
                 else -> Unit
             }
         }
@@ -95,6 +101,24 @@ class MainActivity : AppCompatActivity() {
             store.state.collect { updateAppearance(it.settings) }
         }
         if (savedInstanceState == null) handleIncoming(intent)
+    }
+
+    private fun leaveOverlay() {
+        if (supportFragmentManager.backStackEntryCount > 0) onBackPressedDispatcher.onBackPressed()
+        else switchTab(selectedTab)
+    }
+
+    override fun onPause() {
+        pausedForLaunch = launchPendingUntil > 0L
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (pausedForLaunch) {
+            pausedForLaunch = false
+            launchPendingUntil = 0L
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -169,13 +193,17 @@ class MainActivity : AppCompatActivity() {
         if (::nav.isInitialized && library()?.openFolderTitle == title) updateHeader()
     }
 
+    internal fun updateSettingsToolbar() {
+        if (::nav.isInitialized) updateHeader()
+    }
+
     private fun updateHeader() {
         val overlay = supportFragmentManager.findFragmentById(R.id.tab_content)
         val settings = overlay is SettingsFragment
         val locked = overlay is LockedFolderFragment
         val openFolder = (overlay as? LocalFragment)?.openFolderTitle
         val label = when {
-            settings -> getString(R.string.tab_settings)
+            settings -> (overlay as SettingsFragment).toolbarTitle ?: getString(R.string.tab_settings)
             locked -> "Locked folder"
             overlay is LocalFragment -> openFolder ?: getString(R.string.library_title)
             else -> nav.menu.findItem(selectedTab).title
@@ -184,7 +212,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<android.widget.ImageButton>(R.id.toolbar_action).apply {
             setImageResource(if (settings || locked) R.drawable.ic_settings_back else R.drawable.ic_settings)
             contentDescription = if (settings || locked) "Back" else getString(R.string.tab_settings)
-            isVisible = overlay is LocalFragment || settings || locked
+            isVisible = overlay is LocalFragment || overlay is HistoryFragment || settings || locked
         }
         val home = overlay is LocalFragment
         findViewById<View>(R.id.toolbar_search).isVisible = home
@@ -250,6 +278,7 @@ class MainActivity : AppCompatActivity() {
     }
     fun playEntries(entries: List<StreamEntry>, startIndex: Int = 0, shuffle: Boolean = false,
         repeatMode: Int = 0, offerResume: Boolean = true) {
+        if (resumePrompt != null || SystemClock.elapsedRealtime() < launchPendingUntil || isFinishing) return
         val item = entries.getOrNull(startIndex) ?: return
         if (entries.any { !isOrdinaryEntry(it) }) {
             Toast.makeText(this, "Invalid media URL", Toast.LENGTH_SHORT).show()
@@ -257,16 +286,24 @@ class MainActivity : AppCompatActivity() {
         }
         val current = store.state.value
         val pos = current.history.firstOrNull { it.entry.url == item.url }?.positionMs ?: 0L
-        val launch: (Long) -> Unit = { whenMs ->
+        val launch: (Long) -> Unit = launch@ { whenMs ->
+            if (SystemClock.elapsedRealtime() < launchPendingUntil || isFinishing) return@launch
+            // One video launch during the transition; resume prompts use a separate guard.
+            launchPendingUntil = SystemClock.elapsedRealtime() + 1400L
             startActivity(PlayerActivity.intent(this, entries, startIndex, whenMs, shuffle, repeatMode))
         }
         when {
             !offerResume || pos < 2000L || current.settings.resumeMode == "never" -> launch(0L)
             current.settings.resumeMode == "always" -> launch(pos)
-            else -> MaterialAlertDialogBuilder(this).setTitle(item.displayTitle())
-                .setPositiveButton("Resume from ${clock(pos)}") { _, _ -> launch(pos) }
-                .setNegativeButton("Start over") { _, _ -> launch(0L) }
-                .show()
+            else -> {
+                val prompt = MaterialAlertDialogBuilder(this).setTitle(item.displayTitle())
+                    .setPositiveButton("Resume from ${clock(pos)}") { _, _ -> launch(pos) }
+                    .setNegativeButton("Start over") { _, _ -> launch(0L) }
+                    .create()
+                resumePrompt = prompt
+                prompt.setOnDismissListener { if (resumePrompt === prompt) resumePrompt = null }
+                prompt.show()
+            }
         }
     }
 

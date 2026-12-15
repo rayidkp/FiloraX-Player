@@ -20,8 +20,10 @@ import android.text.InputType
 import android.text.TextUtils
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewConfiguration
 import android.widget.*
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -74,6 +76,8 @@ class LocalFragment : Fragment() {
     private lateinit var folderPlay: FloatingActionButton
     private lateinit var accessButton: MaterialButton
     private var loading = true
+    private var libraryTouchActive = false
+    private var renderPending = false
 
     private val documents = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isEmpty()) return@registerForActivityResult
@@ -161,7 +165,29 @@ class LocalFragment : Fragment() {
         surface.addView(location)
         val rows = Rows(c)
         adapter = rows
-        grid = GridView(c).apply {
+        grid = object : GridView(c) {
+            private var touchSequence = 0
+
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                    touchSequence++
+                    libraryTouchActive = true
+                }
+                val handled = super.dispatchTouchEvent(event)
+                if ((!handled && event.actionMasked == MotionEvent.ACTION_DOWN) ||
+                    event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                    val sequence = touchSequence
+                    // AbsListView can delay its click by the pressed-state duration after ACTION_UP.
+                    postDelayed({
+                        if (sequence == touchSequence && this@LocalFragment.adapter === rows) {
+                            libraryTouchActive = false
+                            if (renderPending) render()
+                        }
+                    }, ViewConfiguration.getPressedStateDuration().toLong() + 16L)
+                }
+                return handled
+            }
+        }.apply {
             this.adapter = rows
             numColumns = 1
             horizontalSpacing = dp(8)
@@ -267,6 +293,8 @@ class LocalFragment : Fragment() {
         reload?.cancel()
         reload = null
         adapter = null
+        libraryTouchActive = false
+        renderPending = false
         libraryBack = null
         (activity as? MainActivity)?.updateLibraryFolder(null)
         super.onDestroyView()
@@ -304,15 +332,16 @@ class LocalFragment : Fragment() {
         render()
     }
 
-    private fun syncSelection() {
+    private fun syncSelection(updateRows: Boolean = true) {
         if (adapter == null) return
         libraryBack?.isEnabled = selecting || query.isNotEmpty() || directory.isNotEmpty()
         selectionBar.visibility = if (selecting) View.VISIBLE else View.GONE
         addButton.isEnabled = picked.isNotEmpty()
         folderPlay.visibility = if (!selecting && directory.isNotEmpty() &&
             adapter?.items?.any { it.members == null } == true) View.VISIBLE else View.GONE
-        grid.setPadding(0, 0, 0, dp(if (folderPlay.visibility == View.VISIBLE) 84 else 22))
-        adapter?.notifyDataSetChanged()
+        val bottomPadding = dp(if (folderPlay.visibility == View.VISIBLE) 84 else 22)
+        if (grid.paddingBottom != bottomPadding) grid.setPadding(0, 0, 0, bottomPadding)
+        if (updateRows) adapter?.notifyDataSetChanged()
     }
 
     private fun refresh() {
@@ -380,7 +409,13 @@ class LocalFragment : Fragment() {
 
     private fun render() {
         val a = adapter ?: return
-        val settings = store.state.value.settings
+        if (libraryTouchActive) {
+            renderPending = true
+            return
+        }
+        renderPending = false
+        val state = store.state.value
+        val settings = state.settings
         val excluded = settings.localExcludedFolders.map { it.trim('/').lowercase(Locale.ROOT) }.filter(String::isNotEmpty)
         val filtered = files.filter {
             val path = it.path.trim('/').lowercase(Locale.ROOT)
@@ -397,11 +432,17 @@ class LocalFragment : Fragment() {
         }.thenBy { it.item.title.lowercase(Locale.ROOT) }
         val order = if (settings.localDescending) comparator.reversed() else comparator
         val visibleFiles = filtered.sortedWith(order)
-        a.items = when {
+        val items = when {
             query.isNotBlank() -> visibleFiles
             settings.localView == "videos" -> visibleFiles.filter { it.video }
             else -> localRows(visibleFiles, settings.localView == "tree", order)
         }
+        val updateRows = a.items != items || a.renderedSettings != settings ||
+            a.renderedHistory != state.history || a.renderedDirectory != directory
+        a.items = items
+        a.renderedSettings = settings
+        a.renderedHistory = state.history
+        a.renderedDirectory = directory
         val columns = if (directory.isEmpty() && settings.localLayout == "grid") if (resources.configuration.screenWidthDp >= 600) 3 else 2 else 1
         if (grid.numColumns != columns) grid.numColumns = columns
         location.visibility = if (query.isEmpty()) View.GONE else View.VISIBLE
@@ -417,7 +458,7 @@ class LocalFragment : Fragment() {
             anyAccess -> "No media found"
             else -> "Local media"
         }
-        syncSelection()
+        syncSelection(updateRows)
     }
 
     private fun localRows(input: List<Row>, tree: Boolean, order: Comparator<Row>): List<Row> {
@@ -503,6 +544,9 @@ class LocalFragment : Fragment() {
 
     private inner class Rows(private val context: Context) : BaseAdapter() {
         var items: List<Row> = emptyList()
+        var renderedSettings: AppSettings? = null
+        var renderedHistory = store.state.value.history
+        var renderedDirectory = ""
         private val fallbackVideo = android.R.drawable.ic_media_play
         private val fallbackAudio = android.R.drawable.ic_lock_silent_mode_off
 
@@ -670,12 +714,9 @@ class LocalFragment : Fragment() {
             duration.setTextColor(MaterialColors.getColor(duration, MaterialR.attr.colorOnSurfaceVariant))
             labels.addView(title)
             labels.addView(duration)
-            labels.addView(HorizontalScrollView(context).apply {
-                isHorizontalScrollBarEnabled = false
-                isFocusable = false
-                setPadding(0, dp(5), 0, 0)
-                addView(badges)
-            })
+            // Badges are labels, not a competing horizontal touch target.
+            badges.setPadding(0, dp(5), 0, 0)
+            labels.addView(badges, LinearLayout.LayoutParams(-1, -2))
             content.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
             check.isClickable = false
             check.isFocusable = false

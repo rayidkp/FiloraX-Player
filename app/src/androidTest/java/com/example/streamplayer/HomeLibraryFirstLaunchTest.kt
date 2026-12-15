@@ -117,6 +117,25 @@ class HomeLibraryFirstLaunchTest {
                     assertFalse("Home hides the folder back button", back.isShown)
                     assertTrue(toolbarTitle.text == host.getString(R.string.library_title))
                 }
+
+                // Exercise the actual pointer route: performItemClick would miss nested hit-target bugs.
+                tapVisibleLabel(scenario, folder)
+                waitUntil {
+                    var opened = false
+                    scenario.onActivity { host -> opened = videoName in text(host.window.decorView) }
+                    opened
+                }
+                val monitor = runner.addMonitor(PlayerActivity::class.java.name, null, false)
+                try {
+                    val badge = android.text.format.Formatter.formatShortFileSize(context,
+                        Base64.decode(VIDEO, Base64.DEFAULT).size.toLong())
+                    tapVisibleLabel(scenario, badge)
+                    val player = runner.waitForMonitorWithTimeout(monitor, 8_000)
+                    assertTrue("A single tap on a video badge must open playback", player is PlayerActivity)
+                    runner.runOnMainSync { player?.finish() }
+                } finally {
+                    runner.removeMonitor(monitor)
+                }
             }
         } finally {
             audio?.let { resolver.delete(it, null, null) }
@@ -156,6 +175,24 @@ class HomeLibraryFirstLaunchTest {
                 }
         } finally {
             fixture.delete()
+        }
+    }
+
+    private fun tapVisibleLabel(scenario: ActivityScenario<MainActivity>, label: String) {
+        val coordinates = IntArray(2)
+        scenario.onActivity { host ->
+            val target = descendants(host.window.decorView).filterIsInstance<TextView>()
+                .first { it.isShown && it.text.toString() == label }
+            target.getLocationOnScreen(coordinates)
+            coordinates[0] += target.width / 2
+            coordinates[1] += target.height / 2
+        }
+        val runner = InstrumentationRegistry.getInstrumentation()
+        val downTime = SystemClock.uptimeMillis()
+        for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action,
+                coordinates[0].toFloat(), coordinates[1].toFloat(), 0)
+            try { runner.sendPointerSync(event) } finally { event.recycle() }
         }
     }
 
