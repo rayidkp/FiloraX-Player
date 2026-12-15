@@ -47,19 +47,22 @@ jobs:
           emulator_pid=$!
           sleep 5
           kill -0 "$emulator_pid" || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
+      - name: Build and run the on-device test
+        env:
+          FILORAX_USE_CENTRAL_MIRROR: "true"
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          adb="$sdk/platform-tools/adb"
+          export PATH="$sdk/platform-tools:$PATH"
+          gradle --no-daemon assembleDebug assembleDebugAndroidTest
           timeout 180 adb wait-for-device
           timeout 150 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
           adb shell input keyevent 82
           for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
             adb shell settings put global "$scale" 0
           done
-      - name: Build and run the on-device test
-        shell: bash
-        run: |
-          set -euo pipefail
-          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          adb="$sdk/platform-tools/adb"
-          gradle --no-daemon assembleDebug assembleDebugAndroidTest
           "$adb" install -t app/build/outputs/apk/debug/app-debug.apk
           "$adb" install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           mkdir -p app/build/outputs/androidTest-results
