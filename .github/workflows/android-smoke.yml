@@ -22,9 +22,16 @@ jobs:
           set -eu
           test -e /dev/kvm
           sudo chmod a+rw /dev/kvm
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          tools="$sdk/cmdline-tools/latest/bin"
+          if [ ! -x "$tools/sdkmanager" ]; then
+            tools="$(find "$sdk/cmdline-tools" -type f -name sdkmanager -printf '%h\n' | sort -V | tail -1)"
+          fi
+          test -x "$tools/sdkmanager"
+          export PATH="$sdk/emulator:$sdk/platform-tools:$PATH"
           image='system-images;android-34;google_apis;x86_64'
-          sdkmanager --install 'emulator' 'platform-tools' "$image"
-          echo no | avdmanager create avd --force --name streamplayer-test --package "$image"
+          "$tools/sdkmanager" --sdk_root="$sdk" --install 'emulator' 'platform-tools' "$image"
+          echo no | "$tools/avdmanager" create avd --force --name streamplayer-test --package "$image"
           nohup emulator -avd streamplayer-test -no-window -no-audio -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
           timeout 180 adb wait-for-device
           timeout 150 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
