@@ -20,10 +20,13 @@ class LibraryNavigationTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 val nav = activity.findViewById<BottomNavigationView>(R.id.bottom_nav)
-                assertEquals(listOf("Home", "Local", "Playlist", "Settings"),
+                assertEquals(listOf("Local", "Network", "Playlist", "History"),
                     (0 until nav.menu.size()).map { nav.menu.getItem(it).title.toString() })
-                nav.selectedItemId = R.id.tab_local
+                assertEquals(R.id.tab_local, nav.selectedItemId)
                 assertTrue(activity.supportFragmentManager.findFragmentById(R.id.tab_content) is LocalFragment)
+                nav.selectedItemId = R.id.tab_home
+                assertTrue(activity.supportFragmentManager.findFragmentById(R.id.tab_content) is HomeFragment)
+                nav.selectedItemId = R.id.tab_local
             }
             androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().waitForIdleSync()
             scenario.onActivity { activity ->
@@ -36,8 +39,14 @@ class LibraryNavigationTest {
             scenario.onActivity { capture(it, "playlist") }
             scenario.recreate()
             scenario.onActivity { activity ->
-                assertEquals(R.id.tab_playlist, activity.findViewById<BottomNavigationView>(R.id.bottom_nav).selectedItemId)
+                val nav = activity.findViewById<BottomNavigationView>(R.id.bottom_nav)
+                assertEquals(R.id.tab_playlist, nav.selectedItemId)
                 assertTrue(activity.supportFragmentManager.findFragmentById(R.id.tab_content) is PlaylistFragment)
+                nav.selectedItemId = R.id.tab_history
+                assertTrue(activity.supportFragmentManager.findFragmentById(R.id.tab_content) is HistoryFragment)
+                activity.findViewById<View>(R.id.toolbar_action).performClick()
+                activity.supportFragmentManager.executePendingTransactions()
+                assertTrue(activity.supportFragmentManager.findFragmentById(R.id.tab_content) is SettingsFragment)
             }
         }
     }

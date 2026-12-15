@@ -21,16 +21,16 @@
             android:ellipsize="end"
             android:fontFamily="sans-serif-medium"
             android:maxLines="1"
-            android:text="@string/tab_home"
+            android:text="@string/tab_local"
             android:textColor="?attr/colorOnSurface"
             android:textSize="26sp" />
         <ImageButton
-            android:id="@+id/open_history"
+            android:id="@+id/toolbar_action"
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/history"
-            android:src="@drawable/ic_history"
+            android:contentDescription="@string/tab_settings"
+            android:src="@drawable/ic_settings"
             android:tint="?attr/colorOnSurface" />
     </LinearLayout>
     <androidx.fragment.app.FragmentContainerView

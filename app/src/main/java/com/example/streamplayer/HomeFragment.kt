@@ -44,7 +44,7 @@ class HomeFragment : Fragment(R.layout.activity_main) {
             host.store.ready.first { it }
             if (!touched && current == null) {
                 val state = host.store.state.value
-                fill(state.home ?: StreamEntry(url = "", userAgent = state.settings.defaultUserAgent,
+                fill(state.home?.takeUnless(::isLockedEntry) ?: StreamEntry(url = "", userAgent = state.settings.defaultUserAgent,
                     customUserAgent = state.settings.customUserAgent))
             }
         }
@@ -65,7 +65,7 @@ class HomeFragment : Fragment(R.layout.activity_main) {
         touched = true
         customLayout.visibility = if (ua.text.toString() == "Custom") View.VISIBLE else View.GONE
         val state = gather()
-        host.store.mutate { it.copy(home = state) }
+        if (!isLockedEntry(state)) host.store.mutate { it.copy(home = state) }
     }
     private fun gather(): StreamEntry {
         fun field(i: Int) = inputs[i].text.toString().trim()
@@ -75,9 +75,12 @@ class HomeFragment : Fragment(R.layout.activity_main) {
             license = field(4), customUserAgent = field(5), userAgent = ua.text.toString().ifBlank { "Default" },
             drmScheme = drm.text.toString().ifBlank { "widevine" })
     }
+    private fun isLockedEntry(entry: StreamEntry): Boolean =
+        entry.referencesVault(requireContext())
+
     private fun withValid(action: (StreamEntry) -> Unit) {
         val entry = gather()
-        if (!validStreamUrl(entry.url)) {
+        if (!validStreamUrl(entry.url) || isLockedEntry(entry)) {
             Toast.makeText(requireContext(), "Enter a valid stream URL", Toast.LENGTH_SHORT).show()
             return
         }

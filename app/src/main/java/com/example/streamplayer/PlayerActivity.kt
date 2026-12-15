@@ -1,9 +1,12 @@
 package com.example.streamplayer
 
+import android.app.KeyguardManager
 import android.app.PictureInPictureParams
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
@@ -22,6 +25,7 @@ import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -34,6 +38,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
@@ -63,8 +68,19 @@ class PlayerActivity : AppCompatActivity() {
     private val uiExecutor = Executor { command -> uiHandler.post(command) }
     private val store by lazy { StreamStore.get(applicationContext) }
     private var connection: ListenableFuture<MediaController>? = null
-    internal var controller: MediaController? = null
+    internal var controller: Player? = null
         private set
+    internal val isPrivatePlayback: Boolean get() = intent.hasExtra(EXTRA_PRIVATE_LAUNCH)
+    private var privateEngine: ExoPlayer? = null
+    private val privateEffects = PlaybackEffects()
+    private val privateSleep = Runnable { privateEngine?.pause() }
+    private var privateClosed = false
+    private var screenReceiverRegistered = false
+    private val privateScreenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF) closePrivatePlayback()
+        }
+    }
     private var queuedIntent: Intent? = null
     private var recreated = false
     private var restoreIndex = 0
@@ -79,7 +95,7 @@ class PlayerActivity : AppCompatActivity() {
     private var droppedFrames = -1
     private var bitrate = -1
     internal val backgroundPlaybackEnabled: Boolean
-        get() = store.backgroundPlaybackEnabled
+        get() = !isPrivatePlayback && store.backgroundPlaybackEnabled
     internal var aspect = 0
         private set
     private var videoZoom = 1f
@@ -100,10 +116,17 @@ class PlayerActivity : AppCompatActivity() {
         override fun run() {
             if (!showStats || stopped || isInPictureInPictureMode) return
             val c = controller ?: return
+            if (c === privateEngine) {
+                val counters = privateEngine?.videoDecoderCounters
+                counters?.ensureUpdated()
+                droppedFrames = counters?.droppedBufferCount ?: 0
+                bitrate = privateEngine?.videoFormat?.bitrate ?: -1
+            }
             drawStats(c)
             val command = SessionCommand(PlaybackService.COMMAND_STATS, Bundle.EMPTY)
-            if (c.isSessionCommandAvailable(command)) {
-                val result = c.sendCustomCommand(command, Bundle.EMPTY)
+            val remote = c as? MediaController
+            if (remote?.isSessionCommandAvailable(command) == true) {
+                val result = remote.sendCustomCommand(command, Bundle.EMPTY)
                 result.addListener({
                     if (controller === c && isActive()) {
                         runCatching {
@@ -128,7 +151,11 @@ class PlayerActivity : AppCompatActivity() {
             clearError()
             droppedFrames = -1
             bitrate = -1
-            subtitles.refreshForItem(mediaItem?.mediaId)
+            if (!isPrivatePlayback) subtitles.refreshForItem(mediaItem?.mediaId)
+        }
+
+        override fun onAudioSessionIdChanged(audioSessionId: Int) {
+            if (isPrivatePlayback) privateEffects.attach(audioSessionId)
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -138,6 +165,7 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (isPrivatePlayback) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         StreamPalette.apply(this, StreamPalette.effective(store.state.value.settings.palette))
         setupFullscreenWindow()
         setContentView(R.layout.activity_player)
@@ -180,14 +208,15 @@ class PlayerActivity : AppCompatActivity() {
         applyVideoZoom()
         setScreenLock(savedInstanceState?.getBoolean(STATE_LOCK, false) ?: false)
         showStats = savedInstanceState?.getBoolean(STATE_STATS, false) ?: false
-        subtitles.restore(savedInstanceState)
-        controls.restore(savedInstanceState)
-        queuedIntent = intent
+        subtitles.restore(savedInstanceState.takeUnless { isPrivatePlayback })
+        controls.restore(savedInstanceState.takeUnless { isPrivatePlayback })
+        if (!isPrivatePlayback) queuedIntent = intent
     }
 
     override fun onStart() {
         super.onStart()
         stopped = false
+        if (isPrivatePlayback) return // This mode never opens a media controller/session.
         if (connection != null) return
         val token = SessionToken(this, ComponentName(this, PlaybackService::class.java))
         val future = MediaController.Builder(this, token).buildAsync()
@@ -219,6 +248,12 @@ class PlayerActivity : AppCompatActivity() {
     override fun onStop() {
         stopped = true
         uiHandler.removeCallbacks(statsTicker)
+        if (isPrivatePlayback) {
+            closePrivatePlayback()
+            unregisterPrivateScreenReceiver()
+            super.onStop()
+            return
+        }
         val c = controller
         if (c != null) {
             captureState(c)
@@ -236,6 +271,7 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        if (isPrivatePlayback) return
         controller?.let {
             captureState(it)
         }
@@ -253,7 +289,7 @@ class PlayerActivity : AppCompatActivity() {
         subtitles.save(outState)
     }
 
-    private fun captureState(c: MediaController) {
+    private fun captureState(c: Player) {
         if (c.mediaItemCount == 0) return
         restoreIndex = c.currentMediaItemIndex
         restorePosition = c.currentPosition
@@ -264,13 +300,18 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (isPrivatePlayback) {
+            closePrivatePlayback()
+            unregisterPrivateScreenReceiver()
+        }
         uiHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        val c = controller
+        if (isPrivatePlayback || intent.hasExtra(EXTRA_PRIVATE_LAUNCH)) return
+        val c = controller as? MediaController
         if (intent.hasExtra(EXTRA_LAUNCH)) {
             recreated = false
             setIntent(intent)
@@ -281,7 +322,7 @@ class PlayerActivity : AppCompatActivity() {
     private fun startRequest(c: MediaController, intent: Intent, restored: Boolean) {
         if (!intent.hasExtra(EXTRA_LAUNCH)) return // Notification opens the existing session.
         val id = intent.getStringExtra(EXTRA_LAUNCH)
-        val entries = PlaybackLaunches.load(this, id)
+        val entries = PlaybackLaunches.load(this, id)?.filterNot { it.referencesVault(this) }
         if (entries.isNullOrEmpty()) {
             showMessage("PLAYBACK_QUEUE_UNAVAILABLE", persistent = true)
             return
@@ -311,6 +352,75 @@ class PlayerActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         immersive()
+        if (isPrivatePlayback && privateEngine == null && !privateClosed) startPrivatePlayback()
+    }
+
+    override fun onPause() {
+        if (isPrivatePlayback) closePrivatePlayback()
+        super.onPause()
+    }
+
+    override fun onUserLeaveHint() {
+        if (isPrivatePlayback) closePrivatePlayback()
+        super.onUserLeaveHint()
+    }
+
+    private fun startPrivatePlayback() {
+        // The token is consumed only when active. A process restart cannot resume private media.
+        val file = PrivatePlayback.consume(this, intent.getStringExtra(EXTRA_PRIVATE_LAUNCH))
+        val keyguard = getSystemService(KeyguardManager::class.java)
+        if (file == null || keyguard == null || !keyguard.isDeviceSecure || keyguard.isDeviceLocked) {
+            closePrivatePlayback()
+            return
+        }
+        runCatching {
+            ContextCompat.registerReceiver(
+                this, privateScreenReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            screenReceiverRegistered = true
+            val player = PrivatePlayback.newPlayer(this, file)
+            privateEngine = player
+            controller = player
+            playerView.player = player
+            chrome.bind(player)
+            player.addListener(playerListener)
+            privateEffects.attach(player.audioSessionId)
+            player.prepare()
+            player.play()
+            updateStatsTicker()
+        }.onFailure { closePrivatePlayback() }
+    }
+
+    private fun closePrivatePlayback() {
+        if (privateClosed) return
+        privateClosed = true
+        uiHandler.removeCallbacks(privateSleep)
+        uiHandler.removeCallbacks(statsTicker)
+        playerView.videoSurfaceView?.visibility = View.INVISIBLE
+        playerView.visibility = View.INVISIBLE
+        chrome.suppress(true)
+        statusView.visibility = View.GONE
+        statsView.visibility = View.GONE
+        chrome.bind(null)
+        playerView.player = null
+        controller = null
+        privateEffects.release()
+        val player = privateEngine
+        privateEngine = null
+        player?.run {
+            removeListener(playerListener)
+            runCatching { stop() }
+            runCatching { clearMediaItems() }
+            release()
+        }
+        if (!isFinishing) finish()
+    }
+
+    private fun unregisterPrivateScreenReceiver() {
+        if (!screenReceiverRegistered) return
+        screenReceiverRegistered = false
+        unregisterReceiver(privateScreenReceiver)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -411,7 +521,7 @@ class PlayerActivity : AppCompatActivity() {
     internal fun showQueue() = chrome.showQueue()
     internal fun toggleShuffle() = chrome.toggleShuffle()
     internal fun toggleBackgroundPlayback() {
-        if (locked || isInPictureInPictureMode) return
+        if (locked || isInPictureInPictureMode || isPrivatePlayback) return
         store.toggleBackgroundPlayback()
         chrome.refreshBackground()
     }
@@ -423,6 +533,25 @@ class PlayerActivity : AppCompatActivity() {
     internal fun showPlaybackAspect() = dialog("Aspect ratio", ASPECTS, aspect, ::setAspect)
     internal fun showPlaybackRepeat() = controls.selectRepeat()
     internal fun showPlaybackAudio() = controls.audio()
+
+    internal fun sendPlaybackCommand(action: String, data: Bundle) {
+        val player = controller ?: return
+        if (player === privateEngine) {
+            when (action) {
+                PlaybackService.COMMAND_AUDIO ->
+                    privateEffects.apply(data.getInt("boost", 100), data.getIntArray("eq"))
+                PlaybackService.COMMAND_SLEEP -> {
+                    uiHandler.removeCallbacks(privateSleep)
+                    val delay = data.getLong("delayMs").coerceIn(0L, 86_400_000L)
+                    if (delay > 0L) uiHandler.postDelayed(privateSleep, delay)
+                }
+            }
+        } else if (player is MediaController) {
+            val command = SessionCommand(action, Bundle.EMPTY)
+            if (player.isSessionCommandAvailable(command)) player.sendCustomCommand(command, data)
+            else showMessage("Control unavailable")
+        }
+    }
 
     internal fun rotatePlayback() {
         requestedOrientation = if (resources.configuration.orientation ==
@@ -530,7 +659,7 @@ class PlayerActivity : AppCompatActivity() {
         if (showStats && !stopped) uiHandler.post(statsTicker)
     }
 
-    private fun drawStats(c: MediaController) {
+    private fun drawStats(c: Player) {
         val size = c.videoSize
         val buffer = (c.bufferedPosition - c.currentPosition).coerceAtLeast(0) / 1000
         val dimensions = if (size.width > 0 && size.height > 0) "${size.width}×${size.height}" else "—"
@@ -540,11 +669,11 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     internal fun browseSubtitles() {
-        chooseSubtitles.launch(arrayOf("*/*"))
+        if (!isPrivatePlayback) chooseSubtitles.launch(arrayOf("*/*"))
     }
 
     internal fun hasPip(): Boolean =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+        !isPrivatePlayback && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
 
     internal fun startPip() {
@@ -586,6 +715,7 @@ class PlayerActivity : AppCompatActivity() {
     companion object {
         internal val ASPECTS = arrayOf("Fit", "Fill", "Stretch", "16:9", "4:3")
         private const val EXTRA_LAUNCH = "streamLaunch"
+        private const val EXTRA_PRIVATE_LAUNCH = "privateStreamLaunch"
         private const val EXTRA_INDEX = "streamIndex"
         private const val EXTRA_POSITION = "streamPosition"
         private const val EXTRA_SHUFFLE = "streamShuffle"
@@ -602,6 +732,10 @@ class PlayerActivity : AppCompatActivity() {
         private const val STATE_LOCK = "savedLock"
         private const val STATE_STATS = "savedStats"
 
+        internal fun privateIntent(context: Context, entry: StreamEntry): Intent =
+            Intent(context, PlayerActivity::class.java)
+                .putExtra(EXTRA_PRIVATE_LAUNCH, PrivatePlayback.issue(context, entry))
+
         fun intent(
             context: Context,
             entries: List<StreamEntry>,
@@ -610,7 +744,7 @@ class PlayerActivity : AppCompatActivity() {
             shuffle: Boolean,
             repeatMode: Int,
         ) = Intent(context, PlayerActivity::class.java)
-            .putExtra(EXTRA_LAUNCH, PlaybackLaunches.save(context, entries))
+            .putExtra(EXTRA_LAUNCH, PlaybackLaunches.save(context, entries.filterNot { it.referencesVault(context) }))
             .putExtra(EXTRA_INDEX, startIndex)
             .putExtra(EXTRA_POSITION, positionMs)
             .putExtra(EXTRA_SHUFFLE, shuffle)

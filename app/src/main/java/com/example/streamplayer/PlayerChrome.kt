@@ -367,7 +367,7 @@ internal class PlayerChrome(
         rotateButton.visibility = if ("rotate" !in hiddenShortcuts) View.VISIBLE else View.GONE
         val capacity = ((available - dp(26)) / dp(48)).coerceAtLeast(1)
         val visible = utilities.keys.asSequence().filter { id ->
-            id !in hiddenShortcuts && (id != "pip" || host.hasPip())
+            id !in hiddenShortcuts && (id != "pip" || host.hasPip()) && (id != "background" || !host.isPrivatePlayback)
         }.take(capacity).toSet()
         utilities.forEach { (id, view) -> view.visibility = if (id in visible) View.VISIBLE else View.GONE }
         utilityRow.visibility = if (visible.isEmpty()) View.GONE else View.VISIBLE

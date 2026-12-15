@@ -308,6 +308,7 @@ class PlaylistFragment : Fragment(R.layout.fragment_playlists) {
                     }?.substringBeforeLast('.')?.takeIf { it.isNotBlank() } ?: "Imported playlist"
                     val parsed = resolver.openInputStream(uri)?.use { PlaylistTransfer.read(it, title, uri) }
                         ?: error("No document stream")
+                    require(parsed.none { list -> list.items.any { it.referencesVault(context) } })
                     if (parsed.any { p -> p.items.any { it.url == uri.toString() } }) {
                         resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }

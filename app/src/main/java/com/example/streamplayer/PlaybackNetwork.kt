@@ -13,6 +13,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManagerProvider
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -65,8 +66,13 @@ internal class StreamMediaSourceFactory(
             }
             if (mime != null) resolved = resolved.buildUpon().setMimeType(mime).build()
         }
+        val publicSources = ResolvingDataSource.Factory(DefaultDataSource.Factory(context, network)) { spec ->
+            // Applies to the main URI, local playlist members, subtitles and segment requests.
+            if (PrivateVault.isVaultUri(context, spec.uri)) throw IOException("Media is unavailable")
+            spec
+        }
         return DefaultMediaSourceFactory(context)
-            .setDataSourceFactory(DefaultDataSource.Factory(context, network))
+            .setDataSourceFactory(publicSources)
             .setDrmSessionManagerProvider(drm)
             .setLoadErrorHandlingPolicy(retry)
             .createMediaSource(resolved)

@@ -204,7 +204,8 @@ class PlaybackService : MediaSessionService() {
             if (controller.packageName != packageName) return Futures.immediateFuture(emptyList())
             applyDefaults()
             return Futures.immediateFuture(mediaItems.mapNotNull { item ->
-                item.requestedEntry()?.let { item.withResolvedRequest() }
+                item.requestedEntry()?.takeUnless { it.referencesVault(this@PlaybackService) }
+                    ?.let { item.withResolvedRequest() }
             })
         }
 
@@ -245,7 +246,7 @@ class PlaybackService : MediaSessionService() {
     }
 }
 
-private class PlaybackEffects {
+internal class PlaybackEffects {
     private var equalizer: Equalizer? = null
     private var enhancer: LoudnessEnhancer? = null
     private var percent = 100

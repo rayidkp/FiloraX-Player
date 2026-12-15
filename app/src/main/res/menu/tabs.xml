@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:id="@+id/tab_home" android:title="@string/tab_home" android:icon="@drawable/ic_home" />
     <item android:id="@+id/tab_local" android:title="@string/tab_local" android:icon="@drawable/ic_local" />
+    <item android:id="@+id/tab_home" android:title="@string/tab_network" android:icon="@drawable/ic_network_tab" />
     <item android:id="@+id/tab_playlist" android:title="@string/tab_playlist" android:icon="@drawable/ic_playlist" />
-    <item android:id="@+id/tab_settings" android:title="@string/tab_settings" android:icon="@drawable/ic_settings" />
+    <item android:id="@+id/tab_history" android:title="@string/history" android:icon="@drawable/ic_history" />
 </menu>

@@ -1,10 +1,13 @@
 package com.example.streamplayer
 
+import android.content.res.ColorStateList
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.view.ViewCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -12,13 +15,16 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.R as MaterialR
+import com.google.android.material.card.MaterialCardView
+import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 
-class HistoryFragment : Fragment(R.layout.fragment_media_library) {
+class HistoryFragment : Fragment(R.layout.fragment_history) {
     private val host get() = requireActivity() as MainActivity
     private val store get() = StreamStore.get(requireContext())
     private lateinit var adapter: MediaLibraryRows<HistoryEntry>
@@ -26,10 +32,19 @@ class HistoryFragment : Fragment(R.layout.fragment_media_library) {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         val context = requireContext()
-        view.findViewById<View>(R.id.libraryActionScroll).visibility = View.GONE
-        val bar = view.findViewById<LinearLayout>(R.id.libraryToolbar)
+        val locked = view.findViewById<MaterialCardView>(R.id.historyLockedCard)
+        styleCard(locked)
+        locked.contentDescription = view.findViewById<TextView>(R.id.historyLockedLabel).text
+        locked.setOnClickListener { host.openLockedFolder() }
+        val lockedIcon = view.findViewById<View>(R.id.historyLockedIcon)
+        lockedIcon.background = GradientDrawable().apply {
+            cornerRadius = dp(14).toFloat()
+            setColor(MaterialColors.layer(locked, MaterialR.attr.colorSurface, MaterialR.attr.colorPrimary, 0.13f))
+        }
+        val bar = view.findViewById<LinearLayout>(R.id.historyToolbar)
         bar.addView(TextView(context).apply {
             text = "History"
+            ViewCompat.setAccessibilityHeading(this, true)
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleLarge)
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val clear = context.libraryButton("Clear all") {
@@ -58,7 +73,14 @@ class HistoryFragment : Fragment(R.layout.fragment_media_library) {
                 )
             }
         )
-        val rows = view.findViewById<RecyclerView>(R.id.libraryRows)
+        val rows = view.findViewById<RecyclerView>(R.id.historyRows)
+        rows.addOnChildAttachStateChangeListener(object : RecyclerView.OnChildAttachStateChangeListener {
+            override fun onChildViewAttachedToWindow(view: View) {
+                if (view is MaterialCardView) styleCard(view)
+            }
+
+            override fun onChildViewDetachedFromWindow(view: View) = Unit
+        })
         rows.layoutManager = LinearLayoutManager(context)
         rows.adapter = adapter
         helper.attachToRecyclerView(rows)
@@ -71,6 +93,19 @@ class HistoryFragment : Fragment(R.layout.fragment_media_library) {
             }
         }
     }
+
+    private fun styleCard(card: MaterialCardView) {
+        card.radius = dp(20).toFloat()
+        card.cardElevation = 0f
+        card.strokeWidth = dp(1)
+        card.setCardBackgroundColor(MaterialColors.layer(card, MaterialR.attr.colorSurface, MaterialR.attr.colorOnSurface, 0.045f))
+        card.setStrokeColor(MaterialColors.layer(card, MaterialR.attr.colorSurface, MaterialR.attr.colorOnSurface, 0.09f))
+        card.rippleColor = ColorStateList.valueOf(
+            MaterialColors.layer(card, MaterialR.attr.colorSurface, MaterialR.attr.colorPrimary, 0.11f)
+        )
+    }
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
 
     override fun onDestroyView() {
         helper.attachToRecyclerView(null)

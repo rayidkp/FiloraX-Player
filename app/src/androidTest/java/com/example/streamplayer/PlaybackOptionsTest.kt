@@ -3,7 +3,7 @@ package com.example.streamplayer
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
-import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inspector.WindowInspector
 import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -31,36 +31,39 @@ class PlaybackOptionsTest {
                 if (!opened) SystemClock.sleep(75)
             } while (!opened && SystemClock.uptimeMillis() < readyBy)
             assertTrue("The filename should open playback options", opened)
-            assertTrue(hasLabel("Playback options"))
-            assertTrue(hasLabel("Audio"))
-            assertTrue(hasLabel("Subtitles"))
-            assertTrue(hasLabel("Extras"))
-            val video = findLabel("Video")
-            assertTrue("Video should open its category", click(video))
-            assertTrue(hasLabel("Video quality"))
-            assertTrue(hasLabel("Aspect ratio"))
+            awaitWindow(scenario, "Playback options")
+            awaitWindow(scenario, "Audio")
+            awaitWindow(scenario, "Subtitles")
+            awaitWindow(scenario, "Extras")
+            scenario.onActivity {
+                val video = findLabel("Video")
+                assertTrue("Video should open its category", click(video))
+            }
+            awaitWindow(scenario, "Video quality")
+            awaitWindow(scenario, "Aspect ratio")
         }
     }
 
-    private fun hasLabel(text: String): Boolean = findLabel(text) != null
-
-    private fun findLabel(text: String): AccessibilityNodeInfo? {
-        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+    private fun awaitWindow(scenario: ActivityScenario<PlayerActivity>, label: String) {
         val deadline = SystemClock.uptimeMillis() + 4_000
         do {
-            val nodes = automation.rootInActiveWindow?.findAccessibilityNodeInfosByText(text).orEmpty()
-            nodes.firstOrNull { it.text?.toString() == text || it.contentDescription?.toString() == text }
-                ?.let { return it }
+            var matched = false
+            scenario.onActivity { matched = findLabel(label) != null }
+            if (matched) return
             SystemClock.sleep(80)
         } while (SystemClock.uptimeMillis() < deadline)
-        return null
+        assertTrue("Missing playback option: $label", false)
     }
 
-    private fun click(start: AccessibilityNodeInfo?): Boolean {
+    private fun findLabel(text: String): TextView? = WindowInspector.getGlobalWindowViews()
+        .asSequence().flatMap(::children).filterIsInstance<TextView>()
+        .firstOrNull { it.isShown && it.text.toString() == text }
+
+    private fun click(start: View?): Boolean {
         var node = start
         while (node != null) {
-            if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
-            node = node.parent
+            if (node.isClickable && node.performClick()) return true
+            node = node.parent as? View
         }
         return false
     }

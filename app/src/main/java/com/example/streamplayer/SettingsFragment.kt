@@ -57,9 +57,9 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
                 }
                 text.toString()
             }
-            val backup = JSONObject(raw)
-            StreamJson.restoreBackup(backup, LibraryState())
-            StreamStore.get(ctx).mutate { StreamJson.restoreBackup(backup, it) }
+            val imported = StreamJson.restoreBackup(JSONObject(raw), LibraryState())
+            require(imported.playlists.none { list -> list.items.any { it.referencesVault(ctx) } })
+            StreamStore.get(ctx).mutate { it.copy(settings = imported.settings, playlists = imported.playlists) }
         }
     }
 

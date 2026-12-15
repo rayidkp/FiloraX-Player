@@ -21,14 +21,14 @@ internal fun validStreamUrl(value: String) = value.substringBefore(':').lowercas
 class MainActivity : AppCompatActivity() {
     internal val store by lazy { StreamStore.get(this) }
     private lateinit var nav: BottomNavigationView
-    private var selectedTab = R.id.tab_home
+    private var selectedTab = R.id.tab_local
     private var appliedPalette = "classic"
     private var paletteRecreationPosted = false
     override fun onCreate(savedInstanceState: Bundle?) {
         // A restored task from an earlier version may still reference the removed Samples screen.
         supportFragmentManager.fragmentFactory = object : FragmentFactory() {
             override fun instantiate(classLoader: ClassLoader, className: String): Fragment =
-                if (className == "com.example.streamplayer.SamplesFragment") HomeFragment()
+                if (className == "com.example.streamplayer.SamplesFragment") LocalFragment()
                 else super.instantiate(classLoader, className)
         }
         super.onCreate(savedInstanceState)
@@ -37,9 +37,17 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_shell)
         nav = findViewById(R.id.bottom_nav)
         StreamPalette.applyChrome(this, nav, appliedPalette)
-        selectedTab = restoredTab()
+        selectedTab = restoredTab(savedInstanceState)
         nav.menu.findItem(selectedTab).isChecked = true
-        findViewById<android.view.View>(R.id.open_history).setOnClickListener { openHistory() }
+        findViewById<android.view.View>(R.id.toolbar_action).setOnClickListener {
+            when (supportFragmentManager.findFragmentById(R.id.tab_content)) {
+                is SettingsFragment, is LockedFolderFragment -> {
+                    if (supportFragmentManager.backStackEntryCount > 0) onBackPressedDispatcher.onBackPressed()
+                    else switchTab(selectedTab)
+                }
+                else -> openSettings()
+            }
+        }
         supportFragmentManager.addOnBackStackChangedListener { updateHeader() }
         nav.setOnItemSelectedListener {
             if (it.itemId != selectedTab || supportFragmentManager.backStackEntryCount > 0) switchTab(it.itemId)
@@ -67,7 +75,7 @@ class MainActivity : AppCompatActivity() {
             else -> null
         } ?: return
         val url = uri.toString()
-        if (!validStreamUrl(url)) return
+        if (!validStreamUrl(url) || PrivateVault.isVaultUri(this, uri)) return
         if (uri.scheme == "content" && intent!!.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0) {
             runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         }
@@ -97,33 +105,66 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
-    private fun restoredTab(): Int = when (supportFragmentManager.findFragmentById(R.id.tab_content)) {
-        is LocalFragment -> R.id.tab_local
-        is PlaylistFragment -> R.id.tab_playlist
-        is SettingsFragment -> R.id.tab_settings
-        else -> R.id.tab_home
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("primary_tab", when (selectedTab) {
+            R.id.tab_home -> "network"
+            R.id.tab_playlist -> "playlist"
+            R.id.tab_history -> "history"
+            else -> "local"
+        })
+        super.onSaveInstanceState(outState)
     }
+
+    private fun restoredTab(state: Bundle?): Int = when (state?.getString("primary_tab")) {
+        "network" -> R.id.tab_home
+        "playlist" -> R.id.tab_playlist
+        "history" -> R.id.tab_history
+        "local" -> R.id.tab_local
+        else -> when (supportFragmentManager.findFragmentById(R.id.tab_content)) {
+            is HomeFragment -> R.id.tab_home
+            is PlaylistFragment -> R.id.tab_playlist
+            is HistoryFragment, is LockedFolderFragment -> R.id.tab_history
+            else -> R.id.tab_local
+        }
+    }
+
     private fun updateHeader() {
-        val history = supportFragmentManager.backStackEntryCount > 0
-        val label = if (history) "History" else nav.menu.findItem(selectedTab).title
+        val overlay = supportFragmentManager.findFragmentById(R.id.tab_content)
+        val settings = overlay is SettingsFragment
+        val locked = overlay is LockedFolderFragment
+        val label = when {
+            settings -> getString(R.string.tab_settings)
+            locked -> "Locked folder"
+            else -> nav.menu.findItem(selectedTab).title
+        }
         findViewById<android.widget.TextView>(R.id.screen_title).text = label
-        findViewById<android.view.View>(R.id.open_history).visibility =
-            if (!history && selectedTab == R.id.tab_home) android.view.View.VISIBLE else android.view.View.GONE
+        findViewById<android.widget.ImageButton>(R.id.toolbar_action).apply {
+            setImageResource(if (settings || locked) R.drawable.ic_settings_back else R.drawable.ic_settings)
+            contentDescription = if (settings || locked) "Back" else getString(R.string.tab_settings)
+        }
     }
-    private fun openHistory() {
+
+    private fun openSettings() {
         if (supportFragmentManager.isStateSaved || supportFragmentManager.backStackEntryCount > 0) return
-        supportFragmentManager.beginTransaction().replace(R.id.tab_content, HistoryFragment())
-            .addToBackStack("history").commit()
+        supportFragmentManager.beginTransaction().replace(R.id.tab_content, SettingsFragment())
+            .addToBackStack("settings").commit()
+    }
+
+    internal fun openLockedFolder() {
+        if (selectedTab != R.id.tab_history || supportFragmentManager.isStateSaved ||
+            supportFragmentManager.backStackEntryCount > 0) return
+        supportFragmentManager.beginTransaction().replace(R.id.tab_content, LockedFolderFragment())
+            .addToBackStack("locked_folder").commit()
     }
     private fun switchTab(next: Int) {
         if (supportFragmentManager.isStateSaved) return
         supportFragmentManager.popBackStackImmediate()
         selectedTab = next
         val new: Fragment = when (next) {
-            R.id.tab_local -> LocalFragment()
+            R.id.tab_home -> HomeFragment()
             R.id.tab_playlist -> PlaylistFragment()
-            R.id.tab_settings -> SettingsFragment()
-            else -> HomeFragment()
+            R.id.tab_history -> HistoryFragment()
+            else -> LocalFragment()
         }
         supportFragmentManager.beginTransaction().replace(R.id.tab_content, new).commitNow()
         updateHeader()
@@ -135,13 +176,14 @@ class MainActivity : AppCompatActivity() {
         store.mutate { it.copy(home = entry) }
     }
     fun playFromHome(entry: StreamEntry) {
+        if (!isOrdinaryEntry(entry)) return
         showEntry(entry)
         playEntries(listOf(entry))
     }
     fun playEntries(entries: List<StreamEntry>, startIndex: Int = 0, shuffle: Boolean = false,
         repeatMode: Int = 0, offerResume: Boolean = true) {
         val item = entries.getOrNull(startIndex) ?: return
-        if (entries.any { !validStreamUrl(it.url) }) {
+        if (entries.any { !isOrdinaryEntry(it) }) {
             Toast.makeText(this, "Invalid media URL", Toast.LENGTH_SHORT).show()
             return
         }
@@ -159,7 +201,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun addToPlaylist(entries: List<StreamEntry>) {
-        if (entries.isEmpty()) return
+        if (entries.isEmpty() || entries.any { !isOrdinaryEntry(it) }) return
         val lists = store.state.value.playlists
         if (lists.isEmpty()) { createListWith(entries); return }
         MaterialAlertDialogBuilder(this).setTitle("Add to playlist")
@@ -180,5 +222,8 @@ class MainActivity : AppCompatActivity() {
                 if (name.isNotEmpty()) store.mutate { it.copy(playlists = it.playlists + StreamPlaylist(name = name, items = entries.map { e -> e.copy(id = java.util.UUID.randomUUID().toString()) })) }
             }.show()
     }
+    private fun isOrdinaryEntry(entry: StreamEntry): Boolean =
+        validStreamUrl(entry.url) && !entry.referencesVault(this)
+
     private fun clock(ms: Long): String = String.format(Locale.US, "%02d:%02d", ms / 60_000, ms / 1000 % 60)
 }

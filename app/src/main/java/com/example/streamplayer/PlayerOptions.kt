@@ -12,7 +12,6 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.session.SessionCommand
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 @OptIn(UnstableApi::class)
@@ -41,12 +40,12 @@ internal class PlayerOptions(
             action("Equalizer", true) { this.audio() },
             action(if (p.volume <= 0.001f) "Unmute" else "Mute") { toggleMute() },
         )
-        val captions = listOf(
-            action("Subtitle track", true) { selectTrack("Subtitle track", C.TRACK_TYPE_TEXT) },
-            action("Open subtitle file", true) { host.browseSubtitles() },
-            action("Subtitle style", true) { subtitles.styleDialog() },
-            action("Subtitle delay", true) { subtitles.delayDialog() },
-        )
+        val captions = buildList {
+            add(action("Subtitle track", true) { selectTrack("Subtitle track", C.TRACK_TYPE_TEXT) })
+            if (!host.isPrivatePlayback) add(action("Open subtitle file", true) { host.browseSubtitles() })
+            add(action("Subtitle style", true) { subtitles.styleDialog() })
+            if (!host.isPrivatePlayback) add(action("Subtitle delay", true) { subtitles.delayDialog() })
+        }
         val playback = buildList {
             add(action("Speed", true) { setSpeed() })
             add(action("Repeat", true) { selectRepeat() })
@@ -59,9 +58,11 @@ internal class PlayerOptions(
         val extras = buildList {
             add(action("Lock controls") { host.setScreenLock(true) })
             if (host.hasPip()) add(action("Picture-in-picture") { host.startPip() })
-            add(action(if (host.backgroundPlaybackEnabled) "Turn off background playback" else "Background playback") {
-                host.toggleBackgroundPlayback()
-            })
+            if (!host.isPrivatePlayback) {
+                add(action(if (host.backgroundPlaybackEnabled) "Turn off background playback" else "Background playback") {
+                    host.toggleBackgroundPlayback()
+                })
+            }
             add(action(if (host.showStats) "Hide stats" else "Show stats") { host.setStats(!host.showStats) })
             if (p.playerError != null) add(action("Retry") { p.prepare(); p.play() })
         }
@@ -196,12 +197,7 @@ internal class PlayerOptions(
         })
     }
 
-    private fun send(action: String, data: Bundle) {
-        val controller = host.controller ?: return
-        val command = SessionCommand(action, Bundle.EMPTY)
-        if (controller.isSessionCommandAvailable(command)) controller.sendCustomCommand(command, data)
-        else host.showMessage("Control unavailable")
-    }
+    private fun send(action: String, data: Bundle) = host.sendPlaybackCommand(action, data)
 
     fun save(bundle: Bundle) {
         bundle.putFloat("previousVolume", previousVolume)
