@@ -27,7 +27,7 @@ internal enum class SettingsSection(
     @DrawableRes val icon: Int,
     val preferences: List<SettingsPreference>,
 ) {
-    APPEARANCE("Appearance", "Theme, color palette", R.drawable.ic_settings_appearance, listOf(SettingsPreference.THEME, SettingsPreference.PALETTE)),
+    APPEARANCE("Appearance", "Theme, color palette", R.drawable.ic_settings_appearance, listOf(SettingsPreference.THEME, SettingsPreference.PALETTE, SettingsPreference.HIGH_CONTRAST)),
     PLAYBACK("Player", "Controls, playback, orientation", R.drawable.ic_settings_playback,
         listOf(SettingsPreference.PLAYER_INTERFACE, SettingsPreference.GESTURES, SettingsPreference.PLAYER_SHORTCUTS, SettingsPreference.MATERIAL_CONTROLS, SettingsPreference.CONTROLLER_TIMEOUT, SettingsPreference.RESUME,
             SettingsPreference.DEFAULT_SPEED, SettingsPreference.AUTOPLAY, SettingsPreference.AUTO_PIP,
@@ -53,6 +53,7 @@ internal enum class SettingsSection(
 internal enum class SettingsPreference(val label: String, val toggle: Boolean = false) {
     THEME("Theme"),
     PALETTE("Color palette"),
+    HIGH_CONTRAST("High-contrast dark theme", true),
     PLAYER_SHORTCUTS("Player controls"),
     PLAYER_INTERFACE("Player interface"),
     GESTURES("Gestures"),
@@ -126,6 +127,7 @@ internal enum class SettingsPreference(val label: String, val toggle: Boolean = 
     }
 
     fun isChecked(value: AppSettings): Boolean = when (this) {
+        HIGH_CONTRAST -> value.highContrastDark
         AUTOPLAY -> value.autoplayNext
         AUTO_PIP -> value.autoPip
         MATERIAL_CONTROLS -> value.materialYouControls
@@ -264,7 +266,7 @@ internal class SettingsCards(private val root: LinearLayout) {
             if (row.control != null) {
                 row.control.setOnCheckedChangeListener(null)
                 row.control.isChecked = preference.isChecked(settings)
-                row.control.isEnabled = preference != SettingsPreference.NETWORK_HISTORY || settings.localWatchHistory
+                row.control.isEnabled = enabled && (preference != SettingsPreference.NETWORK_HISTORY || settings.localWatchHistory)
                 row.control.setOnCheckedChangeListener { _, state -> switch(preference, state) }
             }
         }

@@ -2,6 +2,7 @@ package com.example.streamplayer
 
 import android.app.Activity
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
 import androidx.core.view.WindowCompat
 import com.google.android.material.R as MaterialR
@@ -20,13 +21,16 @@ internal object StreamPalette {
     }
 
     /** Apply to the Activity before inflating its first view. */
-    fun apply(activity: Activity, palette: String) {
+    fun apply(activity: Activity, palette: String, highContrastDark: Boolean) {
         when (palette) {
             "dynamic" -> DynamicColors.applyToActivityIfAvailable(activity)
             "ocean" -> activity.theme.applyStyle(R.style.StreamPalette_Ocean, true)
             "forest" -> activity.theme.applyStyle(R.style.StreamPalette_Forest, true)
             "lavender" -> activity.theme.applyStyle(R.style.StreamPalette_Lavender, true)
-            else -> return
+            else -> Unit
+        }
+        if (highContrastDark && activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES) {
+            activity.theme.applyStyle(R.style.StreamPalette_HighContrast, true)
         }
     }
 

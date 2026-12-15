@@ -1,0 +1,19 @@
+<resources>
+    <style name="StreamPalette.HighContrast" parent="">
+        <item name="colorSurface">#080808</item>
+        <item name="colorOnSurface">#FFFFFF</item>
+        <item name="colorOnSurfaceVariant">#EFEFEF</item>
+        <item name="colorSurfaceVariant">#353535</item>
+        <item name="colorSurfaceContainerLowest">#000000</item>
+        <item name="colorSurfaceContainerLow">#111111</item>
+        <item name="colorSurfaceContainer">#191919</item>
+        <item name="colorSurfaceContainerHigh">#222222</item>
+        <item name="colorSurfaceContainerHighest">#303030</item>
+        <item name="colorSurfaceDim">#080808</item>
+        <item name="colorSurfaceBright">#363636</item>
+        <item name="colorOutline">#B0B0B0</item>
+        <item name="colorOutlineVariant">#777777</item>
+        <item name="android:colorBackground">#080808</item>
+        <item name="android:windowBackground">#080808</item>
+    </style>
+</resources>

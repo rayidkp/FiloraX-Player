@@ -29,6 +29,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var nav: BottomNavigationView
     private var selectedTab = R.id.tab_local
     private var appliedPalette = "classic"
+    private var appliedHighContrast = false
     private var paletteRecreationPosted = false
     override fun onCreate(savedInstanceState: Bundle?) {
         // A restored task from an earlier version may still reference the removed Samples screen.
@@ -39,7 +40,8 @@ class MainActivity : AppCompatActivity() {
         }
         super.onCreate(savedInstanceState)
         appliedPalette = StreamPalette.effective(store.state.value.settings.palette)
-        StreamPalette.apply(this, appliedPalette)
+        appliedHighContrast = store.state.value.settings.highContrastDark
+        StreamPalette.apply(this, appliedPalette, appliedHighContrast)
         setContentView(R.layout.activity_shell)
         nav = findViewById(R.id.bottom_nav)
         StreamPalette.applyChrome(this, nav)
@@ -123,19 +125,22 @@ class MainActivity : AppCompatActivity() {
             else -> AppCompatDelegate.MODE_NIGHT_YES
         }
         if (AppCompatDelegate.getDefaultNightMode() != mode) AppCompatDelegate.setDefaultNightMode(mode)
-        if (StreamPalette.effective(settings.palette) != appliedPalette && !paletteRecreationPosted) {
+        if (needsPaletteUpdate(settings) && !paletteRecreationPosted) {
             paletteRecreationPosted = true
             // A simultaneous theme change may already have asked AppCompat to recreate us.
             // React to the latest persisted palette rather than a stale intermediate choice.
             nav.postOnAnimation {
                 paletteRecreationPosted = false
                 if (!isFinishing && !isDestroyed && !isChangingConfigurations &&
-                    StreamPalette.effective(store.state.value.settings.palette) != appliedPalette) {
+                    needsPaletteUpdate(store.state.value.settings)) {
                     recreate()
                 }
             }
         }
     }
+    private fun needsPaletteUpdate(settings: AppSettings): Boolean =
+        StreamPalette.effective(settings.palette) != appliedPalette || settings.highContrastDark != appliedHighContrast
+
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("primary_tab", when (selectedTab) {
             R.id.tab_home -> "network"

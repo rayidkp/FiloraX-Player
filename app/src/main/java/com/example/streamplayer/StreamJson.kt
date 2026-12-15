@@ -42,6 +42,7 @@ object StreamJson {
             put("verticalPercent", p.verticalPercent)
         })
         put("palette", s.palette)
+        put("highContrastDark", s.highContrastDark)
         put("controllerLayoutVersion", 3)
         put("hiddenPlayerShortcuts", JSONArray(s.hiddenPlayerShortcuts.sorted()))
         put("materialYouControls", s.materialYouControls)
@@ -93,6 +94,7 @@ object StreamJson {
         } ?: SubtitlePreferences(),
         localSort = o.option("localSort", "name", "duration", "date", "size", "location"),
         palette = o.optString("palette", "classic").takeIf(playerPaletteLabels::containsKey) ?: "classic",
+        highContrastDark = o.optBoolean("highContrastDark"),
         hiddenPlayerShortcuts = o.optJSONArray("hiddenPlayerShortcuts")?.let { stored ->
             val hidden = (0 until stored.length()).mapNotNull { stored.opt(it) as? String }.toSet()
             if (o.optInt("controllerLayoutVersion") < 2 && hidden == legacyDefaultHiddenShortcuts) {

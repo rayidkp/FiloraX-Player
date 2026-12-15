@@ -57,6 +57,7 @@ data class AppSettings(
     val audioLanguage: String = "",
     val localSort: String = "name",
     val palette: String = "classic",
+    val highContrastDark: Boolean = false,
     val hiddenPlayerShortcuts: Set<String> = defaultHiddenPlayerShortcuts,
     val materialYouControls: Boolean = true,
     val controllerTimeoutSeconds: Int = 4,

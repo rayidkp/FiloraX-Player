@@ -193,7 +193,8 @@ class PlayerActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (isPrivatePlayback) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        StreamPalette.apply(this, StreamPalette.effective(store.state.value.settings.palette))
+        val appearance = store.state.value.settings
+        StreamPalette.apply(this, StreamPalette.effective(appearance.palette), appearance.highContrastDark)
         setupFullscreenWindow()
         setContentView(R.layout.activity_player)
         root = findViewById(R.id.player_root)

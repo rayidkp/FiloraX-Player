@@ -3,14 +3,19 @@ package com.example.streamplayer
 import android.content.ContentValues
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Base64
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -67,6 +72,55 @@ class HomeLibraryFirstLaunchTest {
             }
         } finally {
             resolver.delete(clip, null, null)
+        }
+    }
+
+    @Test
+    @OptIn(UnstableApi::class)
+    fun realPlaybackSwipeChangesBrightnessButLockBlocksIt() {
+        val runner = InstrumentationRegistry.getInstrumentation()
+        val context = runner.targetContext
+        val fixture = File(context.cacheDir, "controller-smoke.mp4")
+        fixture.writeBytes(Base64.decode(VIDEO, Base64.DEFAULT))
+        val entry = StreamEntry(url = Uri.fromFile(fixture).toString(), title = "Controller smoke")
+        try {
+            ActivityScenario.launch<PlayerActivity>(PlayerActivity.intent(context, listOf(entry), 0, 0L, false, 0))
+                .use { scenario ->
+                    waitUntil {
+                        var ready = false
+                        scenario.onActivity { activity ->
+                            ready = activity.controller?.let { player ->
+                                player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_ENDED
+                            } ?: false
+                        }
+                        ready
+                    }
+                    scenario.onActivity { host ->
+                        host.applyGestureBrightness(.40f)
+                        swipeUp(host)
+                        assertTrue("Left swipe should raise window brightness", host.window.attributes.screenBrightness > .45f)
+                        val brightness = host.window.attributes.screenBrightness
+                        host.setScreenLock(true)
+                        swipeUp(host)
+                        assertTrue("Lock should block brightness gestures", host.window.attributes.screenBrightness == brightness)
+                    }
+                }
+        } finally {
+            fixture.delete()
+        }
+    }
+
+    private fun swipeUp(host: PlayerActivity) {
+        val root = host.findViewById<View>(R.id.player_root)
+        val x = root.width * .14f
+        val y = root.height * .57f
+        val shift = root.height * .16f
+        val now = SystemClock.uptimeMillis()
+        val actions = intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP)
+        val positions = floatArrayOf(y, y - shift * .46f, y - shift, y - shift)
+        actions.forEachIndexed { index, action ->
+            val event = MotionEvent.obtain(now, now + index * 32, action, x, positions[index], 0)
+            try { host.dispatchTouchEvent(event) } finally { event.recycle() }
         }
     }
 
