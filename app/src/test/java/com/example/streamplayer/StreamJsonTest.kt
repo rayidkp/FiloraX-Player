@@ -52,7 +52,19 @@ class StreamJsonTest {
                 .put("playlists", org.json.JSONArray())
             return StreamJson.restoreBackup(backup, LibraryState()).settings.hiddenPlayerShortcuts
         }
-        assertEquals(emptySet<String>(), restore(legacyDefaultHiddenShortcuts))
-        assertEquals(setOf("mute", "audio"), restore(setOf("mute", "audio", "queue", "speed")))
+        assertEquals(defaultHiddenPlayerShortcuts, restore(legacyDefaultHiddenShortcuts))
+        assertEquals(setOf("mute", "audio", "queue", "speed"), restore(setOf("mute", "audio", "queue", "speed", "invalid")))
+    }
+
+    @Test fun playerAndLibraryPreferencesRoundTrip() {
+        val settings = AppSettings(materialYouControls = true, controllerTimeoutSeconds = 8,
+            resumeMode = "always", defaultPlaybackSpeed = 1.25f, autoPip = true,
+            rememberBrightness = true, rememberTracks = true, playerOrientation = "landscape",
+            requireAudioFocus = false, pauseOnDisconnect = false, systemVolumePanelOnHeadset = true,
+            volumeBoostEnabled = true, localView = "tree", localLayout = "grid", localSort = "duration",
+            localDescending = true, localFields = setOf("path", "playedProgress"),
+            localExcludedFolders = setOf("primary:Movies/Hidden"), localGenerateThumbnails = false,
+            localLastPlayed = false, localThumbnailMode = "first", localThumbnailPositionPercent = 60)
+        assertEquals(settings, StreamJson.decode(StreamJson.encode(LibraryState(settings))).settings)
     }
 }

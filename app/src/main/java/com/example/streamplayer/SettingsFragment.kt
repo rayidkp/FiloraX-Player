@@ -2,11 +2,16 @@ package com.example.streamplayer
 
 import android.content.Context
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.Toast
+import android.widget.TextView
+import com.google.android.material.slider.Slider
+import com.google.android.material.color.MaterialColors
+import com.google.android.material.R as MaterialR
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.widget.NestedScrollView
@@ -63,6 +68,26 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
         }
     }
 
+    private val pickExcludedFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            // MediaStore keys are paths relative to a storage volume. Do not retain SAF access.
+            val path = runCatching { DocumentsContract.getTreeDocumentId(uri) }
+                .getOrNull()
+                ?.takeIf { uri.authority == "com.android.externalstorage.documents" && ':' in it }
+                ?.substringAfter(':')
+                ?.trim('/')
+                .orEmpty()
+            if (path.isEmpty()) {
+                Toast.makeText(requireContext(), "Choose a folder in device storage", Toast.LENGTH_SHORT).show()
+            } else {
+                update { settings ->
+                    if (settings.localExcludedFolders.any { it.equals(path, ignoreCase = true) }) settings
+                    else settings.copy(localExcludedFolders = settings.localExcludedFolders + path)
+                }
+            }
+        }
+    }
+
     override fun onViewCreated(view: View, state: Bundle?) {
         super.onViewCreated(view, state)
         section = state?.getString(SECTION)?.let { saved -> SettingsSection.entries.firstOrNull { it.name == saved } }
@@ -115,7 +140,15 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
     private fun toggle(preference: SettingsPreference, enabled: Boolean) = update { old ->
         when (preference) {
             SettingsPreference.AUTOPLAY -> old.copy(autoplayNext = enabled)
-            SettingsPreference.RESUME -> old.copy(resumePlayback = enabled)
+            SettingsPreference.MATERIAL_CONTROLS -> old.copy(materialYouControls = enabled)
+            SettingsPreference.AUTO_PIP -> old.copy(autoPip = enabled)
+            SettingsPreference.REMEMBER_BRIGHTNESS -> old.copy(rememberBrightness = enabled)
+            SettingsPreference.REMEMBER_SELECTIONS -> old.copy(rememberTracks = enabled)
+            SettingsPreference.AUDIO_FOCUS -> old.copy(requireAudioFocus = enabled)
+            SettingsPreference.PAUSE_DISCONNECT -> old.copy(pauseOnDisconnect = enabled)
+            SettingsPreference.HEADSET_PANEL -> old.copy(systemVolumePanelOnHeadset = enabled)
+            SettingsPreference.VOLUME_BOOST -> old.copy(volumeBoostEnabled = enabled)
+            SettingsPreference.LAST_PLAYED -> old.copy(localLastPlayed = enabled)
             SettingsPreference.BACKGROUND -> old.copy(backgroundPlay = enabled)
             else -> old
         }
@@ -138,6 +171,40 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
                 }
             }
             SettingsPreference.PLAYER_SHORTCUTS -> selectPlayerShortcuts(current.hiddenPlayerShortcuts)
+            SettingsPreference.CONTROLLER_TIMEOUT -> sliderSetting(
+                preference, current.controllerTimeoutSeconds.toFloat(), 1f, 15f, 1f, 4f,
+                { "${it.roundToInt()} s" },
+            ) { value -> update { it.copy(controllerTimeoutSeconds = value.roundToInt()) } }
+            SettingsPreference.DEFAULT_SPEED -> sliderSetting(
+                preference, current.defaultPlaybackSpeed, 0.25f, 2f, 0.05f, 1f,
+                { "%.2f×".format(java.util.Locale.getDefault(), it) },
+            ) { value -> update { it.copy(defaultPlaybackSpeed = value) } }
+            SettingsPreference.RESUME -> {
+                val keys = arrayOf("ask", "always", "never")
+                choice(preference, arrayOf("Ask", "Always", "Never"), keys.indexOf(current.resumeMode)) { index ->
+                    update { it.copy(resumeMode = keys[index], resumePlayback = index != 2) }
+                }
+            }
+            SettingsPreference.ORIENTATION -> {
+                val keys = arrayOf("video", "device", "portrait", "landscape")
+                choice(preference, arrayOf("Follow video", "Follow device", "Portrait", "Landscape"),
+                    keys.indexOf(current.playerOrientation)) { index ->
+                    update { it.copy(playerOrientation = keys[index]) }
+                }
+            }
+            SettingsPreference.EXCLUDED_FOLDERS -> manageExcludedFolders(current.localExcludedFolders)
+            SettingsPreference.THUMBNAILS -> choice(
+                preference, arrayOf("Off", "First frame", "Choose position"),
+                if (!current.localGenerateThumbnails) 0 else if (current.localThumbnailMode == "first") 1 else 2,
+            ) { index ->
+                if (index == 2) {
+                    // Wait until the choice dialog has closed before opening a second dialog.
+                    view?.post { if (isAdded && view != null) showThumbnailPosition(current.localThumbnailPositionPercent) }
+                } else {
+                    update { it.copy(localGenerateThumbnails = index != 0,
+                        localThumbnailMode = if (index == 1) "first" else it.localThumbnailMode) }
+                }
+            }
             SettingsPreference.USER_AGENT -> choice(preference, agentOptions, agentOptions.indexOf(current.defaultUserAgent)) { index ->
                 update { it.copy(defaultUserAgent = agentOptions[index]) }
             }
@@ -184,6 +251,73 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
                 dialog.dismiss()
             }
             .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun manageExcludedFolders(excluded: Set<String>) {
+        val paths = excluded.sortedWith(String.CASE_INSENSITIVE_ORDER)
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(SettingsPreference.EXCLUDED_FOLDERS.label)
+            .setPositiveButton("Add folder") { _, _ -> pickExcludedFolder.launch(null) }
+            .setNegativeButton("Done", null)
+        if (paths.isEmpty()) {
+            dialog.setMessage("No folders excluded")
+        } else {
+            dialog.setItems(paths.toTypedArray()) { _, index ->
+                val path = paths[index]
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle("Include this folder again?")
+                    .setMessage(path)
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Include") { _, _ ->
+                        update { it.copy(localExcludedFolders = it.localExcludedFolders - path) }
+                    }
+                    .show()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showThumbnailPosition(current: Int) {
+        sliderSetting(SettingsPreference.THUMBNAIL_POSITION, current.toFloat(), 1f, 99f, 1f, 25f,
+            { "${it.roundToInt()}%" }) { value ->
+            update { it.copy(localGenerateThumbnails = true, localThumbnailMode = "position",
+                localThumbnailPositionPercent = value.roundToInt()) }
+        }
+    }
+
+    private fun sliderSetting(
+        preference: SettingsPreference, initial: Float, minValue: Float, maxValue: Float,
+        step: Float, default: Float, format: (Float) -> String, apply: (Float) -> Unit,
+    ) {
+        val context = requireContext()
+        val inset = (24 * resources.displayMetrics.density).roundToInt()
+        val wrapper = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPaddingRelative(inset, inset / 2, inset, 0)
+        }
+        val valueLabel = TextView(context).apply {
+            textSize = 18f
+            setTextColor(MaterialColors.getColor(this, MaterialR.attr.colorOnSurface))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        val control = Slider(context).apply {
+            contentDescription = preference.label
+            valueFrom = minValue
+            valueTo = maxValue
+            stepSize = step
+            val clamped = if (initial.isFinite()) initial.coerceIn(minValue, maxValue) else default
+            value = ((clamped - minValue) / step).roundToInt() * step + minValue
+            setLabelFormatter { format(it) }
+            valueLabel.text = format(value)
+            addOnChangeListener { _, newValue, _ -> valueLabel.text = format(newValue) }
+        }
+        wrapper.addView(valueLabel)
+        wrapper.addView(control, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        MaterialAlertDialogBuilder(context).setTitle(preference.label).setView(wrapper)
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("Reset") { _, _ -> apply(default) }
+            .setPositiveButton("Save") { _, _ -> apply(control.value) }
             .show()
     }
 

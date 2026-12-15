@@ -31,8 +31,29 @@ object StreamJson {
         put("autoplayNext", s.autoplayNext); put("resumePlayback", s.resumePlayback); put("backgroundPlay", s.backgroundPlay)
         put("subtitleLanguage", s.subtitleLanguage); put("audioLanguage", s.audioLanguage); put("localSort", s.localSort)
         put("palette", s.palette)
-        put("controllerLayoutVersion", 2)
+        put("controllerLayoutVersion", 3)
         put("hiddenPlayerShortcuts", JSONArray(s.hiddenPlayerShortcuts.sorted()))
+        put("materialYouControls", s.materialYouControls)
+        put("controllerTimeoutSeconds", s.controllerTimeoutSeconds)
+        put("resumeMode", s.resumeMode)
+        put("defaultPlaybackSpeed", s.defaultPlaybackSpeed.toDouble())
+        put("autoPip", s.autoPip)
+        put("rememberBrightness", s.rememberBrightness)
+        put("rememberTracks", s.rememberTracks)
+        put("playerOrientation", s.playerOrientation)
+        put("requireAudioFocus", s.requireAudioFocus)
+        put("pauseOnDisconnect", s.pauseOnDisconnect)
+        put("systemVolumePanelOnHeadset", s.systemVolumePanelOnHeadset)
+        put("volumeBoostEnabled", s.volumeBoostEnabled)
+        put("localView", s.localView)
+        put("localLayout", s.localLayout)
+        put("localDescending", s.localDescending)
+        put("localFields", JSONArray(s.localFields.sorted()))
+        put("localExcludedFolders", JSONArray(s.localExcludedFolders.sorted()))
+        put("localGenerateThumbnails", s.localGenerateThumbnails)
+        put("localLastPlayed", s.localLastPlayed)
+        put("localThumbnailMode", s.localThumbnailMode)
+        put("localThumbnailPositionPercent", s.localThumbnailPositionPercent)
     }
     private fun settings(o: JSONObject) = AppSettings(
         theme = o.optString("theme", "dark"),
@@ -41,15 +62,44 @@ object StreamJson {
         timeoutMs = o.optInt("timeoutMs", 15_000).coerceIn(3_000, 90_000), decoder = o.optString("decoder", "auto"),
         autoplayNext = o.optBoolean("autoplayNext", true), resumePlayback = o.optBoolean("resumePlayback", true),
         backgroundPlay = o.optBoolean("backgroundPlay", false), subtitleLanguage = o.optString("subtitleLanguage"),
-        audioLanguage = o.optString("audioLanguage"), localSort = o.optString("localSort", "name"),
+        audioLanguage = o.optString("audioLanguage"),
+        localSort = o.option("localSort", "name", "duration", "date", "size", "location"),
         palette = o.optString("palette", "classic").takeIf(playerPaletteLabels::containsKey) ?: "classic",
         hiddenPlayerShortcuts = o.optJSONArray("hiddenPlayerShortcuts")?.let { stored ->
             val hidden = (0 until stored.length()).mapNotNull { stored.opt(it) as? String }.toSet()
             if (o.optInt("controllerLayoutVersion") < 2 && hidden == legacyDefaultHiddenShortcuts) {
                 defaultHiddenPlayerShortcuts
-            } else hidden.intersect(configurablePlayerShortcutIds)
+            } else (hidden.intersect(configurablePlayerShortcutIds) +
+                if (o.optInt("controllerLayoutVersion") == 2 && hidden.isEmpty()) defaultHiddenPlayerShortcuts else emptySet())
         } ?: defaultHiddenPlayerShortcuts,
+        materialYouControls = o.optBoolean("materialYouControls", false),
+        controllerTimeoutSeconds = o.optInt("controllerTimeoutSeconds", 4).coerceIn(1, 15),
+        resumeMode = o.option("resumeMode", if (o.optBoolean("resumePlayback", true)) "ask" else "never", "ask", "always", "never"),
+        defaultPlaybackSpeed = o.optDouble("defaultPlaybackSpeed", 1.0).takeIf { it.isFinite() }
+            ?.coerceIn(0.25, 2.0)?.toFloat() ?: 1f,
+        autoPip = o.optBoolean("autoPip", false),
+        rememberBrightness = o.optBoolean("rememberBrightness", false),
+        rememberTracks = o.optBoolean("rememberTracks", false),
+        playerOrientation = o.option("playerOrientation", "video", "device", "portrait", "landscape"),
+        requireAudioFocus = o.optBoolean("requireAudioFocus", true),
+        pauseOnDisconnect = o.optBoolean("pauseOnDisconnect", true),
+        systemVolumePanelOnHeadset = o.optBoolean("systemVolumePanelOnHeadset", false),
+        volumeBoostEnabled = o.optBoolean("volumeBoostEnabled", false),
+        localView = o.option("localView", "folders", "tree", "videos", "files"),
+        localLayout = o.option("localLayout", "list", "grid"),
+        localDescending = o.optBoolean("localDescending", false),
+        localFields = o.optJSONArray("localFields")?.strings(40)?.intersect(localFieldKeys) ?: defaultLocalFields,
+        localExcludedFolders = o.optJSONArray("localExcludedFolders")?.strings(2_000).orEmpty(),
+        localGenerateThumbnails = o.optBoolean("localGenerateThumbnails", true),
+        localLastPlayed = o.optBoolean("localLastPlayed", true),
+        localThumbnailMode = o.option("localThumbnailMode", "position", "first"),
+        localThumbnailPositionPercent = o.optInt("localThumbnailPositionPercent", 25).coerceIn(0, 100),
     )
+    private fun JSONObject.option(key: String, fallback: String, vararg allowed: String): String =
+        optString(key, fallback).takeIf { it == fallback || it in allowed } ?: fallback
+    private fun JSONArray.strings(limit: Int): Set<String> =
+        (0 until length().coerceAtMost(limit)).mapNotNull { opt(it) as? String }
+            .filter { it.isNotEmpty() && it.length <= 1024 }.toSet()
     fun backup(s: LibraryState) = JSONObject().apply {
         put("version", 1); put("settings", settings(s.settings)); put("playlists", JSONArray(s.playlists.map(::playlist)))
     }

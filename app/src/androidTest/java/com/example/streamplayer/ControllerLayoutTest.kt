@@ -30,19 +30,19 @@ class ControllerLayoutTest {
     @Test fun lockShowsOnlyUnlockAndControllerChoicesApply() {
         ActivityScenario.launch(PlayerActivity::class.java).use { scenario ->
             val store = StreamStore.get(InstrumentationRegistry.getInstrumentation().targetContext)
-            store.mutate { it.copy(settings = it.settings.copy(hiddenPlayerShortcuts = setOf("mute", "rotate"))) }
+            store.mutate { it.copy(settings = it.settings.copy(hiddenPlayerShortcuts = setOf("audio", "rotate"))) }
             try {
                 eventually(scenario) { host ->
                     val labels = visible(host).keys
-                    "Audio track" in labels && "Mute" !in labels && "Rotate video" !in labels
+                    "Subtitle track" in labels && "Audio track" !in labels && "Rotate video" !in labels
                 }
                 scenario.onActivity { host -> visible(host).getValue("Lock controls").performClick() }
                 eventually(scenario) { host -> visible(host).keys == setOf("Unlock controls") }
                 scenario.onActivity { host -> visible(host).getValue("Unlock controls").performClick() }
                 eventually(scenario) { host -> "Play" in visible(host) && "Unlock controls" !in visible(host) }
             } finally {
-                store.mutate { it.copy(settings = it.settings.copy(hiddenPlayerShortcuts = emptySet())) }
-                eventually(scenario) { "Mute" in visible(it) }
+                store.mutate { it.copy(settings = it.settings.copy(hiddenPlayerShortcuts = defaultHiddenPlayerShortcuts)) }
+                eventually(scenario) { "Rotate video" in visible(it) }
             }
         }
     }
@@ -54,12 +54,14 @@ class ControllerLayoutTest {
         }
         scenario.onActivity { host ->
             val all = visible(host)
-            val allowed = setOf("Back", "Audio track", "Subtitle track", "Play", "Playback position",
-                "Rotate video", "Lock controls", "Picture-in-picture", "Background playback", "Mute")
-            val required = allowed - "Picture-in-picture"
+            val required = setOf("Back", "Play", "Playback position", "Rotate video", "Lock controls", "Fill screen")
+            val allowed = required + setOf("Audio track", "Subtitle track", "Picture-in-picture", "Background playback",
+                "Queue", "Playback speed", "Previous item", "Next item", "Repeat off", "Enable shuffle")
+
             assertTrue("Missing required buttons: ${required - all.keys}", all.keys.containsAll(required))
             assertFalse("Unexpected main buttons: ${all.keys - allowed}", (all.keys - allowed).isNotEmpty())
-            assertTrue("Back and Audio must be on opposite sides", x(all.getValue("Back")) < x(all.getValue("Audio track")))
+            val track = all["Audio track"]
+            if (track != null) assertTrue("Track buttons belong on the right", x(all.getValue("Back")) < x(track))
             assertTrue("Rotate must be above the seekbar", y(all.getValue("Rotate video")) < y(all.getValue("Playback position")))
             val bottom = listOf("Lock controls", "Picture-in-picture", "Background playback", "Mute").mapNotNull(all::get)
             assertTrue(bottom.all { y(it) > y(all.getValue("Playback position")) })

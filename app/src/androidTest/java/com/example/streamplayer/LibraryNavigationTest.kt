@@ -27,8 +27,12 @@ class LibraryNavigationTest {
                     (0 until nav.menu.size()).map { nav.menu.getItem(it).title.toString() })
                 assertEquals(R.id.tab_local, nav.selectedItemId)
                 assertTrue(activity.supportFragmentManager.findFragmentById(R.id.tab_content) is LocalFragment)
+                assertTrue(activity.findViewById<View>(R.id.toolbar_action).isShown)
+                assertTrue(activity.findViewById<View>(R.id.toolbar_search).isShown)
+                assertTrue(activity.findViewById<View>(R.id.toolbar_quick_settings).isShown)
                 nav.selectedItemId = R.id.tab_home
                 assertTrue(activity.supportFragmentManager.findFragmentById(R.id.tab_content) is HomeFragment)
+                assertEquals(View.GONE, activity.findViewById<View>(R.id.toolbar_action).visibility)
                 nav.selectedItemId = R.id.tab_local
             }
             androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().waitForIdleSync()
@@ -47,6 +51,8 @@ class LibraryNavigationTest {
                 assertTrue(activity.supportFragmentManager.findFragmentById(R.id.tab_content) is PlaylistFragment)
                 nav.selectedItemId = R.id.tab_history
                 assertTrue(activity.supportFragmentManager.findFragmentById(R.id.tab_content) is HistoryFragment)
+                assertEquals(View.GONE, activity.findViewById<View>(R.id.toolbar_action).visibility)
+                nav.selectedItemId = R.id.tab_local
                 activity.findViewById<View>(R.id.toolbar_action).performClick()
                 activity.supportFragmentManager.executePendingTransactions()
                 assertTrue(activity.supportFragmentManager.findFragmentById(R.id.tab_content) is SettingsFragment)

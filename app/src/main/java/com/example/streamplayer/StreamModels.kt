@@ -28,8 +28,12 @@ data class StreamPlaylist(
     val items: List<StreamEntry> = emptyList(),
 )
 data class HistoryEntry(val entry: StreamEntry, val playedAt: Long, val positionMs: Long)
-internal val defaultHiddenPlayerShortcuts = emptySet<String>()
-internal val configurablePlayerShortcutIds = setOf("audio", "subtitles", "rotate", "lock", "pip", "background", "mute")
+internal val defaultHiddenPlayerShortcuts = setOf("mute")
+internal val configurablePlayerShortcutIds = setOf(
+    "queue", "speed", "audio", "subtitles", "rotate", "lock", "aspect", "pip", "background", "repeat", "shuffle", "mute",
+)
+internal val localFieldKeys = setOf("duration", "folderDuration", "extension", "path", "playedProgress", "resolution", "size", "thumbnail")
+internal val defaultLocalFields = setOf("duration", "folderDuration", "thumbnail")
 internal val legacyDefaultHiddenShortcuts = setOf(
     "queue", "speed", "aspect", "repeat", "pip", "mute", "rotate", "audio_effects", "shuffle",
 )
@@ -53,6 +57,27 @@ data class AppSettings(
     val localSort: String = "name",
     val palette: String = "classic",
     val hiddenPlayerShortcuts: Set<String> = defaultHiddenPlayerShortcuts,
+    val materialYouControls: Boolean = false,
+    val controllerTimeoutSeconds: Int = 4,
+    val resumeMode: String = if (resumePlayback) "ask" else "never",
+    val defaultPlaybackSpeed: Float = 1f,
+    val autoPip: Boolean = false,
+    val rememberBrightness: Boolean = false,
+    val rememberTracks: Boolean = false,
+    val playerOrientation: String = "video",
+    val requireAudioFocus: Boolean = true,
+    val pauseOnDisconnect: Boolean = true,
+    val systemVolumePanelOnHeadset: Boolean = false,
+    val volumeBoostEnabled: Boolean = false,
+    val localView: String = "folders",
+    val localLayout: String = "list",
+    val localDescending: Boolean = false,
+    val localFields: Set<String> = defaultLocalFields,
+    val localExcludedFolders: Set<String> = emptySet(),
+    val localGenerateThumbnails: Boolean = true,
+    val localLastPlayed: Boolean = true,
+    val localThumbnailMode: String = "position",
+    val localThumbnailPositionPercent: Int = 25,
 )
 data class LibraryState(
     val settings: AppSettings = AppSettings(),

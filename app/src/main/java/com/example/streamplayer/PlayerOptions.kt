@@ -173,7 +173,9 @@ internal class PlayerOptions(
             area.addView(seek, LinearLayout.LayoutParams(-1, -2))
             return seek
         }
-        val volume = seekBar("Volume boost", 100, 200, boost, "%")
+        val volume = if (host.volumeBoostEnabled) {
+            seekBar("Volume boost", 100, 200, host.currentVolumeBoost, "%")
+        } else null
         val frequencies = arrayOf("60 Hz", "230 Hz", "910 Hz", "3.6 kHz", "14 kHz")
         val bands = Array(5) { index -> seekBar(frequencies[index], -12, 12, equalizer[index], " dB") }
         val scroll = ScrollView(host).apply { addView(area) }
@@ -184,7 +186,7 @@ internal class PlayerOptions(
                 applyAudio()
             }
             .setPositiveButton("Apply") { _, _ ->
-                boost = volume.progress + 100
+                boost = (volume?.progress ?: 0) + 100
                 equalizer = IntArray(bands.size) { bands[it].progress - 12 }
                 applyAudio()
             }.setNegativeButton(android.R.string.cancel, null).show()

@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
@@ -33,6 +34,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -63,10 +65,18 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var statsView: TextView
     private lateinit var controls: PlayerOptions
     private lateinit var gestures: PlaybackGestures
+    private lateinit var gestureFeedback: GestureFeedback
     private lateinit var subtitles: ExternalSubtitles
     private val uiHandler = Handler(Looper.getMainLooper())
     private val uiExecutor = Executor { command -> uiHandler.post(command) }
     private val store by lazy { StreamStore.get(applicationContext) }
+    private val trackMemory by lazy { PlaybackTrackMemory(this) }
+    private var appliedSettings: AppSettings? = null
+    private var manualOrientation: Int? = null
+    private var boostPercent = 100
+    internal val volumeBoostEnabled: Boolean get() = store.state.value.settings.volumeBoostEnabled
+    internal val systemVolumePanelOnHeadset: Boolean get() = store.state.value.settings.systemVolumePanelOnHeadset
+    internal val currentVolumeBoost: Int get() = boostPercent.takeIf { volumeBoostEnabled } ?: 100
     private var connection: ListenableFuture<MediaController>? = null
     internal var controller: Player? = null
         private set
@@ -152,6 +162,19 @@ class PlayerActivity : AppCompatActivity() {
             droppedFrames = -1
             bitrate = -1
             if (!isPrivatePlayback) subtitles.refreshForItem(mediaItem?.mediaId)
+            updateOrientation()
+            refreshAutoPip()
+        }
+
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            updateOrientation()
+            refreshAutoPip()
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) = refreshAutoPip()
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            refreshAutoPip()
         }
 
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -160,6 +183,7 @@ class PlayerActivity : AppCompatActivity() {
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_READY) clearError()
+            refreshAutoPip()
         }
     }
 
@@ -176,16 +200,15 @@ class PlayerActivity : AppCompatActivity() {
         subtitles = ExternalSubtitles(this, playerView)
         chrome = PlayerChrome(this, findViewById(R.id.player_chrome))
         controls = PlayerOptions(this, chrome.menuAnchor, subtitles)
+        gestureFeedback = GestureFeedback(this, root)
         gestures = PlaybackGestures(this)
         keepOverlaysClearOfCutout()
         val settings = store.state.value.settings
-        applyControllerPreferences(settings.hiddenPlayerShortcuts, settings.palette)
+        applyPlayerPreferences(settings)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
-                    store.state.map { it.settings.hiddenPlayerShortcuts to it.settings.palette }
-                        .distinctUntilChanged()
-                        .collect { (hidden, palette) -> applyControllerPreferences(hidden, palette) }
+                    store.state.map { it.settings }.distinctUntilChanged().collect(::applyPlayerPreferences)
                 }
                 store.backgroundPlaybackChanges.collect { chrome.refreshBackground() }
             }
@@ -239,6 +262,8 @@ class PlayerActivity : AppCompatActivity() {
                 if (!alreadyPlaying) startRequest(c, request, restored = recreated)
             }
             recreated = false
+            updateOrientation()
+            refreshAutoPip()
             c.playerError?.let { playerListener.onPlayerError(it) }
             subtitles.refreshForItem(c.currentMediaItem?.mediaId)
             updateStatsTicker()
@@ -247,6 +272,8 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onStop() {
         stopped = true
+        gestures.cancel()
+        gestureFeedback.hide()
         uiHandler.removeCallbacks(statsTicker)
         if (isPrivatePlayback) {
             closePrivatePlayback()
@@ -321,6 +348,8 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun startRequest(c: MediaController, intent: Intent, restored: Boolean) {
         if (!intent.hasExtra(EXTRA_LAUNCH)) return // Notification opens the existing session.
+        gestures.cancel()
+        gestureFeedback.hide()
         val id = intent.getStringExtra(EXTRA_LAUNCH)
         val entries = PlaybackLaunches.load(this, id)?.filterNot { it.referencesVault(this) }
         if (entries.isNullOrEmpty()) {
@@ -337,7 +366,9 @@ class PlayerActivity : AppCompatActivity() {
         c.shuffleModeEnabled = (if (reuse) restoreShuffle else null) ?: intent.getBooleanExtra(EXTRA_SHUFFLE, false)
         c.repeatMode = ((if (reuse) restoreRepeat else null)
             ?: intent.getIntExtra(EXTRA_REPEAT, Player.REPEAT_MODE_OFF)).coerceIn(0, 2)
-        if (reuse) restoreSpeed?.let(c::setPlaybackSpeed)
+        c.setPlaybackSpeed(
+            ((if (reuse) restoreSpeed else null) ?: store.state.value.settings.defaultPlaybackSpeed).safePlaybackSpeed(),
+        )
         c.prepare()
         if (!reuse || restorePlaying) c.play() else c.pause()
     }
@@ -356,12 +387,15 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        gestures.cancel()
+        gestureFeedback.hide()
         if (isPrivatePlayback) closePrivatePlayback()
         super.onPause()
     }
 
     override fun onUserLeaveHint() {
         if (isPrivatePlayback) closePrivatePlayback()
+        else if (Build.VERSION.SDK_INT < 31 && shouldAutoPip()) startPip()
         super.onUserLeaveHint()
     }
 
@@ -379,7 +413,12 @@ class PlayerActivity : AppCompatActivity() {
                 ContextCompat.RECEIVER_NOT_EXPORTED,
             )
             screenReceiverRegistered = true
-            val player = PrivatePlayback.newPlayer(this, file)
+            val player = PrivatePlayback.newPlayer(this, file).apply {
+                val settings = store.state.value.settings
+                setPlaybackSpeed(settings.defaultPlaybackSpeed.safePlaybackSpeed())
+                setAudioAttributes(AudioAttributes.DEFAULT, settings.requireAudioFocus)
+                setHandleAudioBecomingNoisy(settings.pauseOnDisconnect)
+            }
             privateEngine = player
             controller = player
             playerView.player = player
@@ -395,6 +434,8 @@ class PlayerActivity : AppCompatActivity() {
     private fun closePrivatePlayback() {
         if (privateClosed) return
         privateClosed = true
+        gestures.cancel()
+        gestureFeedback.hide()
         uiHandler.removeCallbacks(privateSleep)
         uiHandler.removeCallbacks(statsTicker)
         playerView.videoSurfaceView?.visibility = View.INVISIBLE
@@ -428,6 +469,30 @@ class PlayerActivity : AppCompatActivity() {
         applyAspect()
         immersive()
         ViewCompat.requestApplyInsets(root)
+    }
+
+    private fun applyPlayerPreferences(settings: AppSettings) {
+        val previous = appliedSettings
+        appliedSettings = settings
+        if (previous?.hiddenPlayerShortcuts != settings.hiddenPlayerShortcuts ||
+            previous?.palette != settings.palette
+        ) applyControllerPreferences(settings.hiddenPlayerShortcuts, settings.palette)
+        if (previous?.controllerTimeoutSeconds != settings.controllerTimeoutSeconds ||
+            previous?.materialYouControls != settings.materialYouControls
+        ) chrome.setControllerBehavior(settings.controllerTimeoutSeconds, settings.materialYouControls)
+        if (previous?.playerOrientation != settings.playerOrientation) {
+            manualOrientation = null
+            updateOrientation()
+        }
+        if (previous?.rememberBrightness != settings.rememberBrightness) {
+            if (!settings.rememberBrightness) regularSessionBrightness = null
+            else if (!isPrivatePlayback) regularSessionBrightness?.let { applyGestureBrightness(it) }
+        }
+        if (previous?.volumeBoostEnabled != settings.volumeBoostEnabled && !settings.volumeBoostEnabled) {
+            boostPercent = 100
+            privateEffects.apply(100, null)
+        }
+        if (previous?.autoPip != settings.autoPip) refreshAutoPip()
     }
 
     private fun applyControllerPreferences(hidden: Set<String>, palette: String) {
@@ -507,13 +572,48 @@ class PlayerActivity : AppCompatActivity() {
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (!::chrome.isInitialized) return super.dispatchTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            gestureTarget = !isInPictureInPictureMode && !chrome.intercepts(event)
+            gestureTarget = !isInPictureInPictureMode && !chrome.intercepts(event) &&
+                !startsInSystemGestureRegion(event)
         }
         if (!gestureTarget) return super.dispatchTouchEvent(event)
         if (locked) {
             if (event.actionMasked == MotionEvent.ACTION_UP) chrome.show()
         } else gestures.onTouch(event)
         return true
+    }
+
+    private fun startsInSystemGestureRegion(event: MotionEvent): Boolean {
+        val insets = ViewCompat.getRootWindowInsets(root)?.getInsets(WindowInsetsCompat.Type.systemGestures())
+            ?: return false
+        return event.x < insets.left || event.x >= root.width - insets.right ||
+            event.y >= root.height - insets.bottom
+    }
+
+    internal fun showGestureFeedback(
+        side: GestureFeedback.Side, message: String, progress: Float? = null, keepVisible: Boolean = false,
+    ) {
+        if (!locked && !isInPictureInPictureMode && !persistentError) {
+            gestureFeedback.show(side, message, progress, keepVisible)
+        }
+    }
+
+    internal fun hideGestureFeedback() = gestureFeedback.hide()
+
+    internal fun applyGestureBrightness(amount: Float) {
+        window.attributes = window.attributes.apply { screenBrightness = amount.coerceIn(.02f, 1f) }
+        if (!isPrivatePlayback && store.state.value.settings.rememberBrightness) {
+            regularSessionBrightness = amount
+        }
+    }
+
+    internal fun applyVolumeBoost(percent: Int) {
+        sendPlaybackCommand(PlaybackService.COMMAND_AUDIO, Bundle().apply { putInt("boost", percent) })
+    }
+
+    internal fun rememberCurrentTrackSelection(type: Int) {
+        if (!isPrivatePlayback && store.state.value.settings.rememberTracks) {
+            controller?.let { trackMemory.remember(it, type) }
+        }
     }
 
     internal fun toggleController() = chrome.toggle()
@@ -536,6 +636,10 @@ class PlayerActivity : AppCompatActivity() {
 
     internal fun sendPlaybackCommand(action: String, data: Bundle) {
         val player = controller ?: return
+        if (action == PlaybackService.COMMAND_AUDIO) {
+            boostPercent = if (volumeBoostEnabled) data.getInt("boost", 100).coerceIn(100, 200) else 100
+            data.putInt("boost", boostPercent)
+        }
         if (player === privateEngine) {
             when (action) {
                 PlaybackService.COMMAND_AUDIO ->
@@ -554,19 +658,38 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     internal fun rotatePlayback() {
-        requestedOrientation = if (resources.configuration.orientation ==
-            android.content.res.Configuration.ORIENTATION_LANDSCAPE)
-            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-        else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        manualOrientation = if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        updateOrientation()
     }
 
     internal fun followDeviceRotation() {
-        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR
+        manualOrientation = ActivityInfo.SCREEN_ORIENTATION_USER
+        updateOrientation()
+    }
+
+    private fun updateOrientation() {
+        if (isInPictureInPictureMode || isFinishing) return
+        val requested = manualOrientation ?: when (store.state.value.settings.playerOrientation) {
+            "portrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            "video" -> controller?.videoSize?.let {
+                when {
+                    it.width <= 0 || it.height <= 0 || it.width == it.height -> null
+                    it.width > it.height -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                }
+            } ?: ActivityInfo.SCREEN_ORIENTATION_USER
+            else -> ActivityInfo.SCREEN_ORIENTATION_USER
+        }
+        if (requestedOrientation != requested) requestedOrientation = requested
     }
 
     internal fun showMessage(message: String, persistent: Boolean = false) {
         if (persistentError && !persistent) return
         if (persistent) {
+            gestureFeedback.hide()
             persistentError = true
             chrome.forceVisible(true)
         }
@@ -587,7 +710,12 @@ class PlayerActivity : AppCompatActivity() {
     internal fun setScreenLock(value: Boolean) {
         locked = value
         chrome.setLocked(value)
-        if (value) immersive()
+        if (value) {
+            gestures.cancel()
+            gestureFeedback.hide()
+            immersive()
+        }
+        refreshAutoPip()
     }
 
     internal fun setAspect(value: Int) {
@@ -610,7 +738,7 @@ class PlayerActivity : AppCompatActivity() {
         if (next == videoZoom) return
         videoZoom = next
         applyVideoZoom()
-        showMessage("${(videoZoom * 100f).roundToInt()}%")
+        showGestureFeedback(GestureFeedback.Side.Center, "${(videoZoom * 100f).roundToInt()}%")
     }
 
     private fun applyVideoZoom() {
@@ -676,14 +804,32 @@ class PlayerActivity : AppCompatActivity() {
         !isPrivatePlayback && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
 
+    private fun shouldAutoPip(): Boolean {
+        if (!hasPip() || locked || isInPictureInPictureMode || !isActive() ||
+            !store.state.value.settings.autoPip
+        ) return false
+        val p = controller ?: return false
+        return p.playWhenReady && p.playbackState != Player.STATE_IDLE &&
+            p.playbackState != Player.STATE_ENDED && p.videoSize.width > 0 && p.videoSize.height > 0
+    }
+
+    private fun refreshAutoPip() {
+        if (Build.VERSION.SDK_INT < 31 || !hasPip() || isFinishing) return
+        val size = controller?.videoSize ?: VideoSize.UNKNOWN
+        runCatching {
+            setPictureInPictureParams(PictureInPictureParams.Builder()
+                .setAspectRatio(pipRatio(size))
+                .setAutoEnterEnabled(shouldAutoPip())
+                .build())
+        }
+    }
+
     internal fun startPip() {
         val c = controller ?: return
-        if (!hasPip()) return
-        val size = c.videoSize
-        val ratio = pipRatio(size)
-        val params = PictureInPictureParams.Builder().setAspectRatio(ratio).build()
-        runCatching { enterPictureInPictureMode(params) }
-            .onFailure { showMessage("Picture-in-picture unavailable") }
+        if (!hasPip() || locked || isInPictureInPictureMode) return
+        val params = PictureInPictureParams.Builder().setAspectRatio(pipRatio(c.videoSize)).build()
+        val entered = runCatching { enterPictureInPictureMode(params) }.getOrDefault(false)
+        if (!entered) showMessage("Picture-in-picture unavailable")
     }
 
     private fun pipRatio(size: VideoSize): Rational {
@@ -695,11 +841,17 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onPictureInPictureModeChanged(inPip: Boolean, config: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(inPip, config)
+        gestures.cancel()
+        gestureFeedback.hide()
         chrome.suppress(inPip)
         applyAspect()
         applyVideoZoom()
         if (inPip) statusView.visibility = View.GONE
-        if (!inPip) immersive()
+        if (!inPip) {
+            updateOrientation()
+            immersive()
+        }
+        refreshAutoPip()
         updateStatsTicker()
     }
 
@@ -720,6 +872,8 @@ class PlayerActivity : AppCompatActivity() {
         private const val EXTRA_POSITION = "streamPosition"
         private const val EXTRA_SHUFFLE = "streamShuffle"
         private const val EXTRA_REPEAT = "streamRepeat"
+        // Deliberately process-only and never set by vault playback.
+        private var regularSessionBrightness: Float? = null
         private const val STATE_INDEX = "savedIndex"
         private const val STATE_POSITION = "savedPosition"
         private const val STATE_PLAYING = "savedPlaying"

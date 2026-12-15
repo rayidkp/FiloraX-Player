@@ -1,6 +1,12 @@
 package com.example.streamplayer
 
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.net.Uri
+import android.view.View
+import androidx.core.view.isVisible
+import com.google.android.material.color.MaterialColors
+import com.google.android.material.R as MaterialR
 import android.os.Bundle
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -37,6 +43,21 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_shell)
         nav = findViewById(R.id.bottom_nav)
         StreamPalette.applyChrome(this, nav, appliedPalette)
+        styleDock()
+        val dockContainer = findViewById<View>(R.id.tab_dock_container)
+        val dock = findViewById<View>(R.id.tab_dock)
+        dockContainer.addOnLayoutChangeListener { view, left, _, right, _, oldLeft, _, oldRight, _ ->
+            if (right - left != oldRight - oldLeft) {
+                val available = (right - left - view.paddingStart - view.paddingEnd).coerceAtLeast(0)
+                val width = minOf(available, (480 * resources.displayMetrics.density).toInt())
+                if (width > 0 && dock.layoutParams.width != width) {
+                    dock.layoutParams = dock.layoutParams.apply { this.width = width }
+                }
+            }
+        }
+        findViewById<View>(R.id.toolbar_search).setOnClickListener { library()?.openSearch() }
+        findViewById<View>(R.id.toolbar_quick_settings).setOnClickListener { library()?.openQuickSettings() }
+        findViewById<View>(R.id.library_play).setOnClickListener { playLastLocal() }
         selectedTab = restoredTab(savedInstanceState)
         nav.menu.findItem(selectedTab).isChecked = true
         findViewById<android.view.View>(R.id.toolbar_action).setOnClickListener {
@@ -45,7 +66,8 @@ class MainActivity : AppCompatActivity() {
                     if (supportFragmentManager.backStackEntryCount > 0) onBackPressedDispatcher.onBackPressed()
                     else switchTab(selectedTab)
                 }
-                else -> openSettings()
+                is LocalFragment -> openSettings()
+                else -> Unit
             }
         }
         supportFragmentManager.addOnBackStackChangedListener { updateHeader() }
@@ -135,13 +157,40 @@ class MainActivity : AppCompatActivity() {
         val label = when {
             settings -> getString(R.string.tab_settings)
             locked -> "Locked folder"
+            overlay is LocalFragment -> getString(R.string.app_name)
             else -> nav.menu.findItem(selectedTab).title
         }
         findViewById<android.widget.TextView>(R.id.screen_title).text = label
         findViewById<android.widget.ImageButton>(R.id.toolbar_action).apply {
             setImageResource(if (settings || locked) R.drawable.ic_settings_back else R.drawable.ic_settings)
             contentDescription = if (settings || locked) "Back" else getString(R.string.tab_settings)
+            isVisible = overlay is LocalFragment || settings || locked
         }
+        val home = overlay is LocalFragment
+        findViewById<View>(R.id.toolbar_search).isVisible = home
+        findViewById<View>(R.id.toolbar_quick_settings).isVisible = home
+        findViewById<View>(R.id.library_play).isVisible = home
+        findViewById<View>(R.id.tab_dock_container).isVisible = !settings && !locked
+    }
+
+    private fun library(): LocalFragment? =
+        supportFragmentManager.findFragmentById(R.id.tab_content) as? LocalFragment
+
+    private fun styleDock() {
+        fun color(attr: Int) = MaterialColors.getColor(nav, attr)
+        nav.backgroundTintList = ColorStateList.valueOf(color(MaterialR.attr.colorSurfaceContainer))
+        nav.setItemActiveIndicatorColor(ColorStateList.valueOf(color(MaterialR.attr.colorSecondaryContainer)))
+        nav.itemIconTintList = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(color(MaterialR.attr.colorOnSecondaryContainer), color(MaterialR.attr.colorOnSurfaceVariant)),
+        )
+    }
+
+    private fun playLastLocal() {
+        val entry = store.state.value.history.firstOrNull {
+            Uri.parse(it.entry.url).scheme in setOf("file", "content") && isOrdinaryEntry(it.entry)
+        }?.entry
+        if (entry != null) playEntries(listOf(entry)) else library()?.openDocuments()
     }
 
     private fun openSettings() {
@@ -192,12 +241,14 @@ class MainActivity : AppCompatActivity() {
         val launch: (Long) -> Unit = { whenMs ->
             startActivity(PlayerActivity.intent(this, entries, startIndex, whenMs, shuffle, repeatMode))
         }
-        if (offerResume && current.settings.resumePlayback && pos >= 2000L) {
-            MaterialAlertDialogBuilder(this).setTitle(item.displayTitle())
+        when {
+            !offerResume || pos < 2000L || current.settings.resumeMode == "never" -> launch(0L)
+            current.settings.resumeMode == "always" -> launch(pos)
+            else -> MaterialAlertDialogBuilder(this).setTitle(item.displayTitle())
                 .setPositiveButton("Resume from ${clock(pos)}") { _, _ -> launch(pos) }
                 .setNegativeButton("Start over") { _, _ -> launch(0L) }
                 .show()
-        } else launch(0L)
+        }
     }
 
     fun addToPlaylist(entries: List<StreamEntry>) {

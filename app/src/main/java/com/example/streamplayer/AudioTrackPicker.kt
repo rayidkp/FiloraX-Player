@@ -77,6 +77,7 @@ internal object AudioTrackPicker {
                         .setTrackTypeDisabled(type, item.disabled)
                     item.group?.let { parameters.setOverrideForType(TrackSelectionOverride(it.mediaTrackGroup, item.index)) }
                     player.trackSelectionParameters = parameters.build()
+                    host.rememberCurrentTrackSelection(type)
                     dialog.dismiss()
                 }
             }

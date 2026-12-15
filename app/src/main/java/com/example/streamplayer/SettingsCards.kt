@@ -28,12 +28,18 @@ internal enum class SettingsSection(
     val preferences: List<SettingsPreference>,
 ) {
     APPEARANCE("Appearance", "Theme, color palette", R.drawable.ic_settings_appearance, listOf(SettingsPreference.THEME, SettingsPreference.PALETTE)),
-    PLAYBACK("Playback", "Player controls, autoplay, decoder", R.drawable.ic_settings_playback,
-        listOf(SettingsPreference.PLAYER_SHORTCUTS, SettingsPreference.AUTOPLAY, SettingsPreference.RESUME, SettingsPreference.BACKGROUND, SettingsPreference.DECODER)),
+    PLAYBACK("Player", "Controls, playback, orientation", R.drawable.ic_settings_playback,
+        listOf(SettingsPreference.PLAYER_SHORTCUTS, SettingsPreference.MATERIAL_CONTROLS, SettingsPreference.CONTROLLER_TIMEOUT, SettingsPreference.RESUME,
+            SettingsPreference.DEFAULT_SPEED, SettingsPreference.AUTOPLAY, SettingsPreference.AUTO_PIP,
+            SettingsPreference.BACKGROUND, SettingsPreference.REMEMBER_BRIGHTNESS, SettingsPreference.REMEMBER_SELECTIONS,
+            SettingsPreference.ORIENTATION, SettingsPreference.DECODER)),
     NETWORK("Network", "User agent, buffer, timeout", R.drawable.ic_settings_network,
         listOf(SettingsPreference.USER_AGENT, SettingsPreference.CUSTOM_AGENT, SettingsPreference.BUFFER, SettingsPreference.TIMEOUT)),
-    LANGUAGES("Audio & subtitles", "Preferred languages", R.drawable.ic_settings_captions,
-        listOf(SettingsPreference.AUDIO_LANGUAGE, SettingsPreference.SUBTITLE_LANGUAGE)),
+    LANGUAGES("Audio", "Languages, audio focus, volume", R.drawable.ic_settings_captions,
+        listOf(SettingsPreference.AUDIO_LANGUAGE, SettingsPreference.SUBTITLE_LANGUAGE, SettingsPreference.AUDIO_FOCUS,
+            SettingsPreference.PAUSE_DISCONNECT, SettingsPreference.HEADSET_PANEL, SettingsPreference.VOLUME_BOOST)),
+    LIBRARY("Media library", "Folders, thumbnails, playback markers", R.drawable.ic_settings_media_library,
+        listOf(SettingsPreference.LAST_PLAYED, SettingsPreference.EXCLUDED_FOLDERS, SettingsPreference.THUMBNAILS)),
     DATA("Data & privacy", "History, import, export", R.drawable.ic_settings_privacy,
         listOf(SettingsPreference.HISTORY, SettingsPreference.EXPORT, SettingsPreference.IMPORT))
 }
@@ -42,13 +48,28 @@ internal enum class SettingsPreference(val label: String, val toggle: Boolean = 
     THEME("Theme"),
     PALETTE("Color palette"),
     PLAYER_SHORTCUTS("Player controls"),
+    MATERIAL_CONTROLS("Material You controls", true),
     USER_AGENT("Default user agent"),
     CUSTOM_AGENT("Custom user agent"),
     BUFFER("Buffer size"),
     TIMEOUT("Network timeout"),
     DECODER("Decoder"),
     AUTOPLAY("Autoplay next", true),
-    RESUME("Resume playback", true),
+    CONTROLLER_TIMEOUT("Controller timeout"),
+    RESUME("Resume playback"),
+    DEFAULT_SPEED("Default playback speed"),
+    AUTO_PIP("Automatic picture-in-picture", true),
+    REMEMBER_BRIGHTNESS("Remember brightness", true),
+    REMEMBER_SELECTIONS("Remember track selections", true),
+    ORIENTATION("Default orientation"),
+    AUDIO_FOCUS("Require audio focus", true),
+    PAUSE_DISCONNECT("Pause on audio disconnect", true),
+    HEADSET_PANEL("System volume panel with headset", true),
+    VOLUME_BOOST("Enable volume boost", true),
+    LAST_PLAYED("Show last-played marker", true),
+    EXCLUDED_FOLDERS("Excluded folders"),
+    THUMBNAILS("Generate thumbnails"),
+    THUMBNAIL_POSITION("Thumbnail position"),
     BACKGROUND("Background play", true),
     SUBTITLE_LANGUAGE("Subtitle language"),
     AUDIO_LANGUAGE("Audio language"),
@@ -63,6 +84,13 @@ internal enum class SettingsPreference(val label: String, val toggle: Boolean = 
         CUSTOM_AGENT -> value.customUserAgent.ifBlank { "Not set" }
         BUFFER -> "${value.bufferMs / 1000} s"
         TIMEOUT -> "${value.timeoutMs / 1000} s"
+        CONTROLLER_TIMEOUT -> "${value.controllerTimeoutSeconds} s"
+        RESUME -> when (value.resumeMode) { "always" -> "Always"; "never" -> "Never"; else -> "Ask" }
+        DEFAULT_SPEED -> "${value.defaultPlaybackSpeed}×"
+        ORIENTATION -> when (value.playerOrientation) { "portrait" -> "Portrait"; "landscape" -> "Landscape"; "device" -> "Follow device"; else -> "Follow video" }
+        EXCLUDED_FOLDERS -> if (value.localExcludedFolders.isEmpty()) "None" else value.localExcludedFolders.size.toString()
+        THUMBNAILS -> if (!value.localGenerateThumbnails) "Off" else when (value.localThumbnailMode) { "position" -> "${value.localThumbnailPositionPercent}% into video"; else -> "First frame" }
+        THUMBNAIL_POSITION -> "${value.localThumbnailPositionPercent}%"
         DECODER -> value.decoder.replaceFirstChar { it.uppercase() }
         SUBTITLE_LANGUAGE -> value.subtitleLanguage.ifBlank { "System default" }
         AUDIO_LANGUAGE -> value.audioLanguage.ifBlank { "System default" }
@@ -71,7 +99,15 @@ internal enum class SettingsPreference(val label: String, val toggle: Boolean = 
 
     fun isChecked(value: AppSettings): Boolean = when (this) {
         AUTOPLAY -> value.autoplayNext
-        RESUME -> value.resumePlayback
+        AUTO_PIP -> value.autoPip
+        MATERIAL_CONTROLS -> value.materialYouControls
+        REMEMBER_BRIGHTNESS -> value.rememberBrightness
+        REMEMBER_SELECTIONS -> value.rememberTracks
+        AUDIO_FOCUS -> value.requireAudioFocus
+        PAUSE_DISCONNECT -> value.pauseOnDisconnect
+        HEADSET_PANEL -> value.systemVolumePanelOnHeadset
+        VOLUME_BOOST -> value.volumeBoostEnabled
+        LAST_PLAYED -> value.localLastPlayed
         BACKGROUND -> value.backgroundPlay
         else -> false
     }

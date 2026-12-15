@@ -24,6 +24,14 @@ import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlin.math.log10
 import kotlin.math.roundToInt
 
@@ -34,6 +42,11 @@ class PlaybackService : MediaSessionService() {
     private val store by lazy { StreamStore.get(this) }
     private val handler = Handler(Looper.getMainLooper())
     private val effects = PlaybackEffects()
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val trackMemory by lazy { PlaybackTrackMemory(this) }
+    private var trackSelectionPending = false
+    private var appliedAudioPolicy: AudioPolicy? = null
+    private data class AudioPolicy(val requestFocus: Boolean, val noisy: Boolean, val boost: Boolean)
     private var currentEntry: StreamEntry? = null
     private var currentBookmark = 0L
     private var playedEntry = false
@@ -70,10 +83,12 @@ class PlaybackService : MediaSessionService() {
             .setMediaSourceFactory(StreamMediaSourceFactory(this) { store.state.value.settings })
             .setTrackSelector(selector)
             .build()
-        engine.setAudioAttributes(AudioAttributes.DEFAULT, true)
-        engine.setHandleAudioBecomingNoisy(true)
         engine.setWakeMode(C.WAKE_MODE_LOCAL)
         engine.addListener(PlaybackListener())
+        engine.setPlaybackSpeed(settings.defaultPlaybackSpeed.safePlaybackSpeed())
+        serviceScope.launch {
+            store.state.map { it.settings.audioPolicy() }.distinctUntilChanged().collect(::applyAudioPolicy)
+        }
         applyDefaults()
         val resume = PendingIntent.getActivity(
             this, 0,
@@ -102,6 +117,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        serviceScope.cancel()
         if (::engine.isInitialized) {
             writeBookmark(force = true)
             effects.release()
@@ -114,11 +130,26 @@ class PlaybackService : MediaSessionService() {
 
     private fun applyDefaults() {
         val settings = store.state.value.settings
+        applyAudioPolicy(settings.audioPolicy())
         engine.setPauseAtEndOfMediaItems(!settings.autoplayNext)
         engine.trackSelectionParameters = engine.trackSelectionParameters.buildUpon()
             .setPreferredAudioLanguage(settings.audioLanguage.takeIf { it.isNotBlank() })
             .setPreferredTextLanguage(settings.subtitleLanguage.takeIf { it.isNotBlank() })
             .build()
+    }
+
+    private fun AppSettings.audioPolicy() = AudioPolicy(
+        requireAudioFocus, pauseOnDisconnect, volumeBoostEnabled,
+    )
+
+    private fun applyAudioPolicy(policy: AudioPolicy) {
+        val previous = appliedAudioPolicy
+        if (previous?.requestFocus != policy.requestFocus) {
+            engine.setAudioAttributes(AudioAttributes.DEFAULT, policy.requestFocus)
+        }
+        if (previous?.noisy != policy.noisy) engine.setHandleAudioBecomingNoisy(policy.noisy)
+        if (previous?.boost != policy.boost && !policy.boost) effects.apply(100, null)
+        appliedAudioPolicy = policy
     }
 
     private fun writeBookmark(force: Boolean = false) {
@@ -137,11 +168,29 @@ class PlaybackService : MediaSessionService() {
             currentEntry?.takeIf { playedEntry && it.url.isNotBlank() }?.let {
                 store.recordPlayback(it, currentBookmark, false)
             }
-            currentEntry = mediaItem?.toStreamEntry()
+            // Restart/repeat of the same item should preserve the current manual choice.
+            val next = mediaItem?.toStreamEntry()
+            if (currentEntry?.id != next?.id || currentEntry?.url != next?.url) {
+                trackSelectionPending = store.state.value.settings.rememberTracks && next != null
+                trackMemory.reset(engine)
+            }
+            currentEntry = next
             currentBookmark = engine.currentPosition.coerceAtLeast(0)
             lastBookmarkWrite = currentBookmark
             playedEntry = false
             if (engine.isPlaying) markPlaying()
+        }
+
+        override fun onEvents(player: Player, events: Player.Events) {
+            if (!trackSelectionPending ||
+                !events.containsAny(Player.EVENT_TRACKS_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION) ||
+                player.currentTracks.groups.isEmpty()
+            ) return
+            // Mark in-flight before applying parameters, so a synchronous track event cannot recurse.
+            trackSelectionPending = false
+            if (store.state.value.settings.rememberTracks) {
+                trackSelectionPending = !trackMemory.restore(engine, currentEntry)
+            }
         }
 
         override fun onPositionDiscontinuity(
@@ -218,7 +267,10 @@ class PlaybackService : MediaSessionService() {
             }
             val result = when (customCommand.customAction) {
                 COMMAND_AUDIO -> {
-                    effects.apply(args.getInt("boost", 100), args.getIntArray("eq"))
+                    effects.apply(
+                        if (store.state.value.settings.volumeBoostEnabled) args.getInt("boost", 100) else 100,
+                        args.getIntArray("eq"),
+                    )
                     SessionResult(SessionResult.RESULT_SUCCESS)
                 }
                 COMMAND_SLEEP -> {
