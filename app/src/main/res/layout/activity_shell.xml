@@ -5,12 +5,13 @@
     android:layout_height="match_parent"
     android:background="?attr/colorSurface"
     android:orientation="vertical"
-    android:fitsSystemWindows="true">
+    android:fitsSystemWindows="true"
+    android:clipChildren="false">
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="64dp"
+        android:layout_height="70dp"
         android:gravity="center_vertical"
-        android:paddingStart="20dp"
+        android:paddingStart="24dp"
         android:paddingEnd="12dp">
         <TextView
             android:id="@+id/screen_title"
@@ -23,7 +24,7 @@
             android:maxLines="1"
             android:text="@string/app_name"
             android:textColor="?attr/colorOnSurface"
-            android:textSize="24sp" />
+            android:textSize="23sp" />
         <ImageButton
             android:id="@+id/toolbar_search"
             android:layout_width="48dp"
@@ -71,13 +72,17 @@
             <com.google.android.material.bottomnavigation.BottomNavigationView
                 android:id="@+id/bottom_nav"
                 android:layout_width="0dp"
-                android:layout_height="58dp"
+                android:layout_height="56dp"
                 android:layout_weight="1"
                 android:background="@drawable/library_dock_pill"
                 android:elevation="0dp"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
                 app:itemActiveIndicatorStyle="@style/LibraryDockIndicator"
                 app:itemHorizontalTranslationEnabled="false"
-                app:itemIconSize="24dp"
+                app:itemIconSize="23dp"
+                app:itemPaddingTop="4dp"
+                app:itemPaddingBottom="4dp"
                 app:itemRippleColor="?attr/colorControlHighlight"
                 app:labelVisibilityMode="unlabeled"
                 app:menu="@menu/tabs" />
@@ -89,6 +94,7 @@
                 android:contentDescription="Play last local media"
                 app:srcCompat="@drawable/player_ic_play"
                 app:fabSize="normal"
+                app:shapeAppearanceOverlay="@style/ShapeAppearance.LibraryPlay"
                 app:tint="?attr/colorOnPrimaryContainer"
                 app:backgroundTint="?attr/colorPrimaryContainer" />
         </LinearLayout>

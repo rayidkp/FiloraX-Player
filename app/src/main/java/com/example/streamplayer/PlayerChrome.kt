@@ -52,7 +52,8 @@ internal class PlayerChrome(
     private val footer = LinearLayout(host)
     private val transport = LinearLayout(host)
     private var timeoutSeconds = 3
-    private var materialYou = false
+    private var materialYou = true
+    private var interactions = PlayerInteractionSettings()
     private val lockBadge = FrameLayout(host)
     private val quickActions = linkedMapOf<String, View>()
     private val utilities = linkedMapOf<String, View>()
@@ -351,14 +352,15 @@ internal class PlayerChrome(
     }
 
     private fun setTimes(position: Long, total: Long) {
-        val end = if (total == 0L) "—" else formatPlayerTime(total)
+        val end = if (total == 0L) "—" else if (interactions.remainingTime)
+            "−${formatPlayerTime(total - position)}" else formatPlayerTime(total)
         time.text = "${formatPlayerTime(position)} / $end"
     }
 
     private fun progress(position: Long, total: Long): Int =
         if (total <= 0) 0 else (position.toDouble() / total * percent).roundToInt().coerceIn(0, percent)
 
-    private fun togglePlayback() {
+    fun togglePlayback() {
         val p = player ?: return
         if (p.playWhenReady && p.playbackState != Player.STATE_ENDED) p.pause()
         else {
@@ -416,6 +418,17 @@ internal class PlayerChrome(
         refresh()
     }
 
+    fun applyInteractionStyle(value: PlayerInteractionSettings) {
+        interactions = value
+        utilityRow.gravity = when (value.alignment) {
+            "center" -> Gravity.CENTER_HORIZONTAL
+            "right" -> Gravity.RIGHT
+            else -> Gravity.LEFT
+        }
+        applyControllerStyle()
+        drawTime()
+    }
+
     private fun applyControllerStyle() {
         val resource = if (materialYou) R.drawable.player_timeline_material else R.drawable.player_timeline
         seek.progressDrawable = androidx.appcompat.content.res.AppCompatResources.getDrawable(host, resource)
@@ -424,13 +437,13 @@ internal class PlayerChrome(
         seek.thumbOffset = dp(5)
         val onAccent = if (androidx.core.graphics.ColorUtils.calculateLuminance(accent) > .42)
             0xFF14141B.toInt() else Color.WHITE
-        play.background = if (materialYou) ripple(onAccent, accent, 22) else ripple(Color.WHITE, Color.TRANSPARENT, 32)
-        play.setColorFilter(if (materialYou) onAccent else Color.WHITE)
+        play.background = if (materialYou && !interactions.hideButtonBackgrounds) ripple(onAccent, accent, 22) else ripple(Color.WHITE, Color.TRANSPARENT, 32)
+        play.setColorFilter(if (materialYou && !interactions.hideButtonBackgrounds) onAccent else Color.WHITE)
         play.scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
         val playInset = dp(if (materialYou) 17 else 14)
         play.setPadding(playInset, playInset, playInset, playInset)
         listOf(previous, next).forEach {
-            it.background = if (materialYou) InsetDrawable(ripple(Color.WHITE, 0x50313138, 24), dp(3))
+            it.background = if (materialYou && !interactions.hideButtonBackgrounds) InsetDrawable(ripple(Color.WHITE, 0x50313138, 24), dp(3))
                 else ripple(Color.WHITE, Color.TRANSPARENT, 24)
         }
     }

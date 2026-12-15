@@ -148,7 +148,12 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
             SettingsPreference.PAUSE_DISCONNECT -> old.copy(pauseOnDisconnect = enabled)
             SettingsPreference.HEADSET_PANEL -> old.copy(systemVolumePanelOnHeadset = enabled)
             SettingsPreference.VOLUME_BOOST -> old.copy(volumeBoostEnabled = enabled)
+            SettingsPreference.CAPTION_SYSTEM -> old.copy(subtitlePreferences = old.subtitlePreferences.copy(useSystemStyle = enabled))
+            SettingsPreference.SUBTITLE_BOLD -> old.copy(subtitlePreferences = old.subtitlePreferences.copy(bold = enabled))
+            SettingsPreference.SUBTITLE_BACKGROUND -> old.copy(subtitlePreferences = old.subtitlePreferences.copy(background = enabled))
+            SettingsPreference.SUBTITLE_EMBEDDED -> old.copy(subtitlePreferences = old.subtitlePreferences.copy(embeddedStyles = enabled))
             SettingsPreference.LAST_PLAYED -> old.copy(localLastPlayed = enabled)
+            SettingsPreference.NETWORK_HISTORY -> old.copy(networkWatchHistory = enabled)
             SettingsPreference.BACKGROUND -> old.copy(backgroundPlay = enabled)
             else -> old
         }
@@ -171,10 +176,12 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
                 }
             }
             SettingsPreference.PLAYER_SHORTCUTS -> selectPlayerShortcuts(current.hiddenPlayerShortcuts)
-            SettingsPreference.CONTROLLER_TIMEOUT -> sliderSetting(
-                preference, current.controllerTimeoutSeconds.toFloat(), 1f, 15f, 1f, 4f,
-                { "${it.roundToInt()} s" },
-            ) { value -> update { it.copy(controllerTimeoutSeconds = value.roundToInt()) } }
+            SettingsPreference.PLAYER_INTERFACE, SettingsPreference.GESTURES -> showPlayerInteraction(
+                requireContext(), preference == SettingsPreference.GESTURES, current, ::update,
+            )
+            SettingsPreference.CONTROLLER_TIMEOUT -> editPlayerNumber(
+                requireContext(), "Controller timeout (0 = Off)", current.controllerTimeoutSeconds, 0, 600,
+            ) { value -> update { it.copy(controllerTimeoutSeconds = value) } }
             SettingsPreference.DEFAULT_SPEED -> sliderSetting(
                 preference, current.defaultPlaybackSpeed, 0.25f, 2f, 0.05f, 1f,
                 { "%.2f×".format(java.util.Locale.getDefault(), it) },
@@ -193,13 +200,22 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
                 }
             }
             SettingsPreference.EXCLUDED_FOLDERS -> manageExcludedFolders(current.localExcludedFolders)
+            SettingsPreference.NEW_MEDIA -> sliderSetting(
+                preference, current.localNewMediaDays.toFloat(), 0f, 30f, 1f, 0f,
+                { when (val days = it.roundToInt()) { 0 -> "Off"; 1 -> "1 day"; else -> "$days days" } },
+            ) { value -> update { it.copy(localNewMediaDays = value.roundToInt()) } }
+            SettingsPreference.WATCH_HISTORY -> setWatchHistory(!current.localWatchHistory)
             SettingsPreference.THUMBNAILS -> choice(
-                preference, arrayOf("Off", "First frame", "Choose position"),
-                if (!current.localGenerateThumbnails) 0 else if (current.localThumbnailMode == "first") 1 else 2,
+                preference, arrayOf("Off", "First frame", "Frame at position", "Smart"),
+                if (!current.localGenerateThumbnails) 0 else when (current.localThumbnailMode) {
+                    "first" -> 1; "hybrid" -> 3; else -> 2
+                },
             ) { index ->
-                if (index == 2) {
-                    // Wait until the choice dialog has closed before opening a second dialog.
-                    view?.post { if (isAdded && view != null) showThumbnailPosition(current.localThumbnailPositionPercent) }
+                if (index >= 2) {
+                    val mode = if (index == 3) "hybrid" else "position"
+                    view?.post {
+                        if (isAdded && view != null) showThumbnailPosition(current.localThumbnailPositionPercent, mode)
+                    }
                 } else {
                     update { it.copy(localGenerateThumbnails = index != 0,
                         localThumbnailMode = if (index == 1) "first" else it.localThumbnailMode) }
@@ -223,16 +239,55 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
                     update { it.copy(decoder = keys[index]) }
                 }
             }
-            SettingsPreference.SUBTITLE_LANGUAGE -> textSetting(preference, current.subtitleLanguage, hint = "ISO code") { value ->
-                update { it.copy(subtitleLanguage = value) }
+            SettingsPreference.SUBTITLE_LANGUAGE ->
+                showTrackLanguageChoice(requireContext(), preference.label, current.subtitleLanguage) { value ->
+                    update { it.copy(subtitleLanguage = value) }
+                }
+            SettingsPreference.AUDIO_LANGUAGE ->
+                showTrackLanguageChoice(requireContext(), preference.label, current.audioLanguage) { value ->
+                    update { it.copy(audioLanguage = value) }
+                }
+            SettingsPreference.SUBTITLE_ENCODING -> {
+                val options = SubtitlePreferences.encodings.entries.toList()
+                choice(preference, options.map { it.value }.toTypedArray(),
+                    options.indexOfFirst { it.key == current.subtitlePreferences.encoding }) { index ->
+                    editSubtitles { it.copy(encoding = options[index].key) }
+                }
             }
-            SettingsPreference.AUDIO_LANGUAGE -> textSetting(preference, current.audioLanguage, hint = "ISO code") { value ->
-                update { it.copy(audioLanguage = value) }
+            SettingsPreference.SUBTITLE_FONT -> {
+                val options = SubtitlePreferences.fonts.entries.toList()
+                choice(preference, options.map { it.value }.toTypedArray(),
+                    options.indexOfFirst { it.key == current.subtitlePreferences.font }) { index ->
+                    editSubtitles { it.copy(font = options[index].key) }
+                }
             }
+            SettingsPreference.SUBTITLE_SIZE -> sliderSetting(
+                preference, current.subtitlePreferences.sizeSp.toFloat(), 10f, 60f, 1f,
+                SubtitlePreferences().sizeSp.toFloat(), { "${it.roundToInt()} sp" },
+            ) { value -> editSubtitles { it.copy(sizeSp = value.roundToInt()) } }
+            SettingsPreference.SUBTITLE_POSITION -> sliderSetting(
+                preference, current.subtitlePreferences.verticalPercent.toFloat(),
+                SubtitlePreferences.MIN_HEIGHT_PERCENT.toFloat(), SubtitlePreferences.MAX_HEIGHT_PERCENT.toFloat(),
+                1f, 0f, { if (it == 0f) "Default" else "${it.roundToInt()}% higher" },
+            ) { value -> editSubtitles { it.copy(verticalPercent = value.roundToInt()) } }
+            SettingsPreference.SUBTITLE_POSITION_RESET -> editSubtitles { it.copy(verticalPercent = 0) }
             SettingsPreference.HISTORY -> MaterialAlertDialogBuilder(requireContext()).setTitle("Clear history?")
                 .setNegativeButton("Cancel", null).setPositiveButton("Clear") { _, _ ->
                     store.mutate { it.copy(history = emptyList()) }
                 }.show()
+            SettingsPreference.CLEAR_THUMBNAILS -> MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Clear thumbnail cache?")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Clear") { _, _ ->
+                    LocalThumbnailCache.clear()
+                    Toast.makeText(requireContext(), "Thumbnail cache cleared", Toast.LENGTH_SHORT).show()
+                }.show()
+            SettingsPreference.RESET_SETTINGS -> MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Reset settings?")
+                .setMessage("This restores default preferences. Playlists, watch history and media files stay unchanged.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Reset") { _, _ -> update { AppSettings() } }
+                .show()
             SettingsPreference.EXPORT -> exportBackup.launch("FiloraX-Player-backup.json")
             SettingsPreference.IMPORT -> MaterialAlertDialogBuilder(requireContext()).setTitle("Replace settings and playlists?")
                 .setNegativeButton("Cancel", null).setPositiveButton("Import") { _, _ ->
@@ -241,6 +296,9 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
             else -> Unit
         }
     }
+
+    private fun editSubtitles(change: (SubtitlePreferences) -> SubtitlePreferences) =
+        update { it.copy(subtitlePreferences = change(it.subtitlePreferences)) }
 
     private fun update(change: (AppSettings) -> AppSettings) = store.mutate { it.copy(settings = change(it.settings)) }
 
@@ -278,10 +336,23 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
         dialog.show()
     }
 
-    private fun showThumbnailPosition(current: Int) {
+    private fun setWatchHistory(enabled: Boolean) {
+        if (enabled) {
+            update { it.copy(localWatchHistory = true) }
+            return
+        }
+        MaterialAlertDialogBuilder(requireContext()).setTitle("Turn off watch history?")
+            .setMessage("This clears watched items and saved playback positions, and stops recording them.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Turn off") { _, _ ->
+                store.mutate { it.copy(settings = it.settings.copy(localWatchHistory = false), history = emptyList()) }
+            }.show()
+    }
+
+    private fun showThumbnailPosition(current: Int, mode: String) {
         sliderSetting(SettingsPreference.THUMBNAIL_POSITION, current.toFloat(), 1f, 99f, 1f, 25f,
             { "${it.roundToInt()}%" }) { value ->
-            update { it.copy(localGenerateThumbnails = true, localThumbnailMode = "position",
+            update { it.copy(localGenerateThumbnails = true, localThumbnailMode = mode,
                 localThumbnailPositionPercent = value.roundToInt()) }
         }
     }

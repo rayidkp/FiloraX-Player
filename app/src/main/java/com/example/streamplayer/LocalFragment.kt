@@ -18,7 +18,6 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.text.InputType
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import android.util.LruCache
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -50,6 +49,7 @@ class LocalFragment : Fragment() {
         val resolution: String = "",
         val members: List<Row>? = null,
         val folder: String = "",
+        val addedAtMs: Long = 0,
     )
     private var query = ""
     private var directory = ""
@@ -66,6 +66,11 @@ class LocalFragment : Fragment() {
     private var libraryBack: OnBackPressedCallback? = null
     private lateinit var selectButton: MaterialButton
     private lateinit var addButton: MaterialButton
+    private lateinit var selectionBar: LinearLayout
+    private lateinit var emptyState: LinearLayout
+    private lateinit var emptyTitle: TextView
+    private lateinit var accessButton: MaterialButton
+    private var loading = true
 
     private val documents = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isEmpty()) return@registerForActivityResult
@@ -103,25 +108,16 @@ class LocalFragment : Fragment() {
         val c = requireContext()
         val box = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
-            setPaddingRelative(dp(20), dp(8), dp(20), 0)
         }
-        val card = MaterialCardView(c).apply {
-            radius = dp(20).toFloat()
-            cardElevation = 0f
-            strokeWidth = dp(1)
-            setCardBackgroundColor(localFill(this))
-            setStrokeColor(localStroke(this))
-        }
-        val actions = LinearLayout(c).apply {
+        val surface = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
-            setPaddingRelative(dp(6), dp(2), dp(6), dp(2))
-        }
-        val controls = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL }
-        fun action(control: MaterialButton) {
-            controls.addView(control, LinearLayout.LayoutParams(0, -2, 1f).apply {
-                marginStart = dp(2)
-                marginEnd = dp(2)
-            })
+            clipToOutline = true
+            background = GradientDrawable().apply {
+                val radius = dp(25).toFloat()
+                cornerRadii = floatArrayOf(radius, radius, radius, radius, 0f, 0f, 0f, 0f)
+                setColor(MaterialColors.getColor(box, MaterialR.attr.colorSurfaceContainerLowest))
+            }
+            setPaddingRelative(dp(16), dp(10), dp(16), 0)
         }
         fun button(label: String, click: (View) -> Unit) = MaterialButton(c, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
             text = label
@@ -137,15 +133,7 @@ class LocalFragment : Fragment() {
             setTextColor(MaterialColors.getColor(this, MaterialR.attr.colorOnSurface))
             setOnClickListener(click)
         }
-        action(button("Browse") { openDocuments() })
-        action(button("Scan") {
-            val request = if (Build.VERSION.SDK_INT >= 33)
-                arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO)
-            else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-            val absent = request.filterNot { allowed(c, it) }
-            if (absent.isEmpty()) refresh() else permissions.launch(absent.toTypedArray())
-        })
-        selectButton = button("Select") {
+        selectButton = button("Done") {
             selecting = !selecting
             if (!selecting) picked.clear()
             syncSelection()
@@ -154,18 +142,19 @@ class LocalFragment : Fragment() {
             val entries = files.filter { it.item.url in picked }.map { it.item }
             if (entries.isNotEmpty()) host.addToPlaylist(entries)
         }
-        action(selectButton)
-        actions.addView(controls, LinearLayout.LayoutParams(-1, -2))
-        addButton.setTextColor(MaterialColors.getColor(addButton, MaterialR.attr.colorPrimary))
-        actions.addView(addButton, LinearLayout.LayoutParams(-1, -2))
-        card.addView(actions)
-        box.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(9) })
+        selectionBar = LinearLayout(c).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(selectButton, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(addButton, LinearLayout.LayoutParams(0, -2, 2f))
+        }
+        addButton.setTextColor(MaterialColors.getColor(addButton, androidx.appcompat.R.attr.colorPrimary))
+        surface.addView(selectionBar, LinearLayout.LayoutParams(-1, -2))
         location = TextView(c).apply {
             setPaddingRelative(dp(12), dp(8), dp(12), dp(8))
             visibility = View.GONE
             setOnClickListener { backUp() }
         }
-        box.addView(location)
+        surface.addView(location)
         val rows = Rows(c)
         adapter = rows
         grid = GridView(c).apply {
@@ -200,7 +189,34 @@ class LocalFragment : Fragment() {
                 true
             }
         }
-        box.addView(grid, LinearLayout.LayoutParams(-1, 0, 1f))
+        val content = FrameLayout(c)
+        content.addView(grid, FrameLayout.LayoutParams(-1, -1))
+        emptyTitle = TextView(c).apply {
+            text = "Local media"
+            textSize = 18f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(MaterialColors.getColor(this, MaterialR.attr.colorOnSurface))
+        }
+        accessButton = button("Allow media access") { openMediaPermissions() }.apply {
+            setTextColor(MaterialColors.getColor(this, androidx.appcompat.R.attr.colorPrimary))
+        }
+        emptyState = LinearLayout(c).apply {
+            visibility = View.GONE
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            addView(ImageView(c).apply {
+                setImageResource(R.drawable.ic_local_folder_tile)
+                imageTintList = ColorStateList.valueOf(MaterialColors.getColor(this, androidx.appcompat.R.attr.colorPrimary))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams(dp(64), dp(48)).apply { bottomMargin = dp(12) })
+            addView(emptyTitle)
+            addView(accessButton, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
+            addView(button("Browse files") { openDocuments() }, LinearLayout.LayoutParams(-2, -2))
+        }
+        content.addView(emptyState, FrameLayout.LayoutParams(-1, -1))
+        surface.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
+        box.addView(surface, LinearLayout.LayoutParams(-1, 0, 1f))
         return box
     }
 
@@ -254,8 +270,7 @@ class LocalFragment : Fragment() {
     private fun syncSelection() {
         if (adapter == null) return
         libraryBack?.isEnabled = selecting || query.isNotEmpty() || directory.isNotEmpty()
-        selectButton.text = if (selecting) "Done" else "Select"
-        addButton.visibility = if (selecting) View.VISIBLE else View.GONE
+        selectionBar.visibility = if (selecting) View.VISIBLE else View.GONE
         addButton.isEnabled = picked.isNotEmpty()
         adapter?.notifyDataSetChanged()
     }
@@ -270,17 +285,30 @@ class LocalFragment : Fragment() {
                 val seen = linkedMapOf<String, Row>()
                 for (entry in state.local) seen[entry.url] = readDocument(c, entry)
                 val legacy = Build.VERSION.SDK_INT < 33 && allowed(c, Manifest.permission.READ_EXTERNAL_STORAGE)
-                if (legacy || Build.VERSION.SDK_INT >= 33 && allowed(c, Manifest.permission.READ_MEDIA_VIDEO))
+                if (legacy || hasVideoAccess(c))
                     scan(c, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true).forEach { seen.putIfAbsent(it.item.url, it) }
                 if (legacy || Build.VERSION.SDK_INT >= 33 && allowed(c, Manifest.permission.READ_MEDIA_AUDIO))
                     scan(c, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, false).forEach { seen.putIfAbsent(it.item.url, it) }
                 seen.values.toList()
             }
             files = rows
+            loading = false
             heldSettings = store.state.value.settings
             render()
         }
     }
+
+    internal fun openMediaPermissions() {
+        val c = context ?: return
+        val absent = mediaPermissions().filterNot { allowed(c, it) }.toMutableList()
+        if (Build.VERSION.SDK_INT >= 34 && Manifest.permission.READ_MEDIA_VIDEO in absent)
+            absent.add(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        if (absent.isEmpty()) refresh() else permissions.launch(absent.toTypedArray())
+    }
+
+    private fun mediaPermissions() = if (Build.VERSION.SDK_INT >= 33)
+        arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO)
+    else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
 
     internal fun openDocuments() { documents.launch(arrayOf("video/*", "audio/*")) }
 
@@ -334,6 +362,16 @@ class LocalFragment : Fragment() {
         if (grid.numColumns != columns) grid.numColumns = columns
         location.visibility = if (directory.isEmpty() && query.isEmpty()) View.GONE else View.VISIBLE
         location.text = if (query.isNotEmpty()) "‹  $query" else "‹  ${directory.trimEnd('/').substringAfterLast('/')}"
+        val c = requireContext()
+        val anyAccess = hasVideoAccess(c) || mediaPermissions().any { allowed(c, it) }
+        val canRequestMore = mediaPermissions().any { !allowed(c, it) }
+        emptyState.visibility = if (!loading && a.items.isEmpty()) View.VISIBLE else View.GONE
+        accessButton.visibility = if (canRequestMore && query.isBlank()) View.VISIBLE else View.GONE
+        emptyTitle.text = when {
+            query.isNotBlank() -> "No matching media"
+            anyAccess -> "No media found"
+            else -> "Local media"
+        }
         syncSelection()
     }
 
@@ -357,8 +395,8 @@ class LocalFragment : Fragment() {
 
     private fun scan(c: Context, base: Uri, video: Boolean): List<Row> = runCatching {
         val pathColumn = if (Build.VERSION.SDK_INT >= 29) "relative_path" else "_data"
-        val cols = if (video) arrayOf("_id", "_display_name", "duration", "date_modified", "_size", pathColumn, "width", "height")
-            else arrayOf("_id", "_display_name", "duration", "date_modified", "_size", pathColumn)
+        val cols = if (video) arrayOf("_id", "_display_name", "duration", "date_modified", "_size", pathColumn, "width", "height", "date_added")
+            else arrayOf("_id", "_display_name", "duration", "date_modified", "_size", pathColumn, "date_added")
         val results = mutableListOf<Row>()
         c.contentResolver.query(base, cols, null, null, null)?.use { cur ->
             while (cur.moveToNext()) {
@@ -367,7 +405,8 @@ class LocalFragment : Fragment() {
                     cur.getLong(2), cur.getLong(3) * 1000, video,
                     cur.getString(5).orEmpty().let { if (Build.VERSION.SDK_INT >= 29) it.trim('/') + "/" else it.substringBeforeLast('/', "").trim('/') + "/" },
                     cur.getLong(4),
-                    if (video && cur.getInt(6) > 0 && cur.getInt(7) > 0) "${cur.getInt(6)}×${cur.getInt(7)}" else ""))
+                    if (video && cur.getInt(6) > 0 && cur.getInt(7) > 0) "${cur.getInt(6)}×${cur.getInt(7)}" else "",
+                    addedAtMs = cur.getLong(if (video) 8 else 6) * 1_000L))
             }
         }
         results
@@ -401,6 +440,13 @@ class LocalFragment : Fragment() {
         return Row(entry.copy(title = entry.title.ifBlank { name ?: uri.lastPathSegment ?: "Media" }), meta.first, meta.second, video || resolution.isNotEmpty(), "Picked files/", bytes, resolution)
     }
 
+    private fun hasVideoAccess(context: Context): Boolean = when {
+        Build.VERSION.SDK_INT >= 34 -> allowed(context, Manifest.permission.READ_MEDIA_VIDEO) ||
+            allowed(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        Build.VERSION.SDK_INT >= 33 -> allowed(context, Manifest.permission.READ_MEDIA_VIDEO)
+        else -> allowed(context, Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+
     private fun allowed(context: Context, permission: String) =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
@@ -412,7 +458,6 @@ class LocalFragment : Fragment() {
 
     private inner class Rows(private val context: Context) : BaseAdapter() {
         var items: List<Row> = emptyList()
-        private val cache = LruCache<String, Bitmap>(32)
         private val fallbackVideo = android.R.drawable.ic_media_play
         private val fallbackAudio = android.R.drawable.ic_lock_silent_mode_off
 
@@ -434,52 +479,55 @@ class LocalFragment : Fragment() {
             val last = store.state.value.history.firstOrNull()?.entry?.url == row.item.url
             val ext = row.item.title.substringAfterLast('.', "")
             holder.duration.text = buildList {
-                if (row.members != null) add("${row.members.size} files")
-                if (row.members != null && "folderDuration" in fields || row.members == null && "duration" in fields) add(durationText)
-                if ((row.members != null || "size" in fields) && row.bytes > 0) add(android.text.format.Formatter.formatShortFileSize(context, row.bytes))
+                if (row.members == null && "duration" in fields) add(durationText)
+                if (row.members == null && "size" in fields && row.bytes > 0) add(android.text.format.Formatter.formatShortFileSize(context, row.bytes))
                 if ("extension" in fields && row.members == null && ext.isNotEmpty()) add(ext.uppercase(Locale.ROOT))
                 if ("path" in fields && row.path.isNotEmpty()) add(row.path.trimEnd('/'))
                 if ("resolution" in fields && row.resolution.isNotEmpty()) add(row.resolution)
                 if ("playedProgress" in fields && history != null && row.duration > 0)
                     add("${((history.positionMs.toDouble() / row.duration) * 100).toInt().coerceIn(0, 100)}% played")
                 if (last && settings.localLastPlayed) add("Last played")
+                if (row.members == null && row.addedAtMs > 0 && settings.localNewMediaDays > 0 &&
+                    System.currentTimeMillis() - row.addedAtMs in 0L..(settings.localNewMediaDays * 86_400_000L)
+                ) add("New")
             }.joinToString(" · ")
             holder.duration.visibility = if (holder.duration.text.isBlank()) View.GONE else View.VISIBLE
+            holder.folderStats(buildList {
+                if (row.members != null) {
+                    if ("folderDuration" in fields) add(durationText)
+                    val noun = if (row.members.all { it.video }) "video" else "file"
+                    add("${row.members.size} $noun" + if (row.members.size == 1) "" else "s")
+                    if (row.bytes > 0) add(android.text.format.Formatter.formatShortFileSize(context, row.bytes))
+                }
+            })
             holder.check.visibility = if (selecting) View.VISIBLE else View.GONE
             holder.check.isChecked = (row.members ?: listOf(row)).all { it.item.url in picked }
             holder.card.setCardBackgroundColor(if (holder.check.isChecked) {
-                MaterialColors.layer(holder.card, MaterialR.attr.colorSurface, MaterialR.attr.colorPrimary, 0.14f)
+                MaterialColors.layer(holder.card, MaterialR.attr.colorSurface, androidx.appcompat.R.attr.colorPrimary, 0.14f)
             } else localFill(holder.card))
             val url = row.item.url
             holder.thumbnail.tag = url
             val thumbnail = row.members != null || "thumbnail" in fields
             holder.thumbnail.visibility = if (thumbnail) View.VISIBLE else View.GONE
-            holder.thumbnail.setImageResource(if (row.members != null) android.R.drawable.ic_menu_agenda else if (row.video) fallbackVideo else fallbackAudio)
+            holder.thumbnail.setImageResource(if (row.members != null) R.drawable.ic_local_folder_tile else if (row.video) fallbackVideo else fallbackAudio)
             holder.thumbnail.scaleType = ImageView.ScaleType.CENTER_INSIDE
-            holder.thumbnail.setColorFilter(MaterialColors.getColor(holder.thumbnail, MaterialR.attr.colorOnSurfaceVariant))
-            val thumbnailKey = "$url:${settings.localThumbnailMode}:${settings.localThumbnailPositionPercent}"
+            holder.thumbnail.background.alpha = if (row.members != null) 0 else 255
+            holder.thumbnail.setColorFilter(MaterialColors.getColor(holder.thumbnail,
+                if (row.members != null) androidx.appcompat.R.attr.colorPrimary else MaterialR.attr.colorOnSurfaceVariant))
+            val thumbnailKey = "$url:${row.date}:${settings.localThumbnailMode}:${settings.localThumbnailPositionPercent}"
+            val generation = LocalThumbnailCache.generation()
             holder.thumbnail.tag = thumbnailKey
-            val bitmap = if (settings.localGenerateThumbnails) cache.get(thumbnailKey) else null
+            val bitmap = if (settings.localGenerateThumbnails) LocalThumbnailCache.get(thumbnailKey, generation) else null
             if (bitmap != null) holder.displayBitmap(bitmap)
             else if (row.video && thumbnail && settings.localGenerateThumbnails) viewLifecycleOwner.lifecycleScope.launch {
                 val result = withContext(Dispatchers.IO) {
-                    val uri = Uri.parse(url)
-                    runCatching {
-                        val m = MediaMetadataRetriever()
-                        try {
-                            m.setDataSource(context, uri)
-                            val at = if (settings.localThumbnailMode == "first") 0L
-                                else row.duration * settings.localThumbnailPositionPercent.coerceIn(0, 100) * 10
-                            if (Build.VERSION.SDK_INT >= 27) m.getScaledFrameAtTime(at, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 144, 104)
-                            else m.getFrameAtTime(at)?.let { frame ->
-                                Bitmap.createScaledBitmap(frame, 144, 104, true).also { if (it !== frame) frame.recycle() }
-                            }
-                        } finally { m.release() }
-                    }.getOrNull()
+                    LocalThumbnailDecoder.load(context, Uri.parse(url), row.duration,
+                        settings.localThumbnailMode, settings.localThumbnailPositionPercent)
                 }
                 if (result != null) {
-                    cache.put(thumbnailKey, result)
-                    if (holder.thumbnail.tag == thumbnailKey) holder.displayBitmap(result)
+                    if (LocalThumbnailCache.put(thumbnailKey, result, generation)) {
+                        if (holder.thumbnail.tag == thumbnailKey) holder.displayBitmap(result)
+                    } else result.recycle()
                 }
             }
             return holder.root
@@ -491,6 +539,20 @@ class LocalFragment : Fragment() {
         val card = MaterialCardView(context)
         private val content = LinearLayout(context)
         private val labels = LinearLayout(context)
+        private val badges = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        private val badgeViews = List(3) {
+            TextView(context).apply badge@ {
+                maxLines = 1
+                textSize = 10f
+                setPaddingRelative(dp(5), dp(3), dp(5), dp(3))
+                setTextColor(MaterialColors.getColor(this, MaterialR.attr.colorOnSurfaceVariant))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(6).toFloat()
+                    setColor(MaterialColors.layer(this@badge, MaterialR.attr.colorSurface, MaterialR.attr.colorOnSurface, 0.09f))
+                }
+                badges.addView(this, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(4) })
+            }
+        }
         private var isGrid = false
         val thumbnail = ImageView(context)
         val title = TextView(context)
@@ -499,16 +561,16 @@ class LocalFragment : Fragment() {
         init {
             root.tag = this
             root.setPadding(0, 0, 0, dp(9))
-            card.radius = dp(20).toFloat()
+            card.radius = dp(16).toFloat()
             card.cardElevation = 0f
             card.isDuplicateParentStateEnabled = true
             card.strokeWidth = dp(1)
             card.setStrokeColor(localStroke(card))
             root.addView(card, FrameLayout.LayoutParams(-1, -2))
             card.addView(content)
-            val ripple = ColorStateList.valueOf(MaterialColors.layer(card, MaterialR.attr.colorSurface, MaterialR.attr.colorPrimary, 0.11f))
+            val ripple = ColorStateList.valueOf(MaterialColors.layer(card, MaterialR.attr.colorSurface, androidx.appcompat.R.attr.colorPrimary, 0.11f))
             card.foreground = RippleDrawable(ripple, null, GradientDrawable().apply {
-                cornerRadius = dp(20).toFloat()
+                cornerRadius = dp(16).toFloat()
                 setColor(android.graphics.Color.WHITE)
             })
             content.gravity = Gravity.CENTER_VERTICAL
@@ -531,10 +593,25 @@ class LocalFragment : Fragment() {
             duration.setTextColor(MaterialColors.getColor(duration, MaterialR.attr.colorOnSurfaceVariant))
             labels.addView(title)
             labels.addView(duration)
+            labels.addView(HorizontalScrollView(context).apply {
+                isHorizontalScrollBarEnabled = false
+                isFocusable = false
+                setPadding(0, dp(5), 0, 0)
+                addView(badges)
+            })
             content.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
             check.isClickable = false
             check.isFocusable = false
             content.addView(check)
+        }
+
+        fun folderStats(values: List<String>) {
+            (badges.parent as? View)?.visibility = if (values.isEmpty()) View.GONE else View.VISIBLE
+            badgeViews.forEachIndexed { index, badge ->
+                val value = values.getOrNull(index)
+                badge.text = value.orEmpty()
+                badge.visibility = if (value == null) View.GONE else View.VISIBLE
+            }
         }
 
         fun layout(grid: Boolean) {

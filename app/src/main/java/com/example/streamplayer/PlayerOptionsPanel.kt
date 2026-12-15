@@ -30,7 +30,7 @@ internal class PlayerOptionsPanel(private val context: Context) {
         val surface = MaterialColors.getColor(themed, MaterialR.attr.colorSurface, 0xFF18181B.toInt())
         val ink = MaterialColors.getColor(themed, MaterialR.attr.colorOnSurface, 0xFFFFFFFF.toInt())
         val subtle = MaterialColors.getColor(themed, MaterialR.attr.colorOnSurfaceVariant, ink)
-        val primary = MaterialColors.getColor(themed, MaterialR.attr.colorPrimary, ink)
+        val primary = MaterialColors.getColor(themed, androidx.appcompat.R.attr.colorPrimary, ink)
         val root = LinearLayout(themed).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(8), dp(16), dp(12))

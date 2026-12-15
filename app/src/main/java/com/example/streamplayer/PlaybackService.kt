@@ -38,6 +38,7 @@ import kotlin.math.roundToInt
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private lateinit var engine: ExoPlayer
+    private lateinit var selector: DefaultTrackSelector
     private var session: MediaSession? = null
     private val store by lazy { StreamStore.get(this) }
     private val handler = Handler(Looper.getMainLooper())
@@ -46,7 +47,10 @@ class PlaybackService : MediaSessionService() {
     private val trackMemory by lazy { PlaybackTrackMemory(this) }
     private var trackSelectionPending = false
     private var appliedAudioPolicy: AudioPolicy? = null
-    private data class AudioPolicy(val requestFocus: Boolean, val noisy: Boolean, val boost: Boolean)
+    private data class AudioPolicy(
+        val requestFocus: Boolean, val noisy: Boolean, val boost: Boolean, val tunnel: Boolean,
+        val audioLanguage: String, val subtitleLanguage: String,
+    )
     private var currentEntry: StreamEntry? = null
     private var currentBookmark = 0L
     private var playedEntry = false
@@ -77,7 +81,7 @@ class PlaybackService : MediaSessionService() {
                 else -> decoders
             }
         }
-        val selector = DefaultTrackSelector(this)
+        selector = DefaultTrackSelector(this)
         engine = ExoPlayer.Builder(this, renderers)
             .setLoadControl(load)
             .setMediaSourceFactory(StreamMediaSourceFactory(this) { store.state.value.settings })
@@ -132,14 +136,11 @@ class PlaybackService : MediaSessionService() {
         val settings = store.state.value.settings
         applyAudioPolicy(settings.audioPolicy())
         engine.setPauseAtEndOfMediaItems(!settings.autoplayNext)
-        engine.trackSelectionParameters = engine.trackSelectionParameters.buildUpon()
-            .setPreferredAudioLanguage(settings.audioLanguage.takeIf { it.isNotBlank() })
-            .setPreferredTextLanguage(settings.subtitleLanguage.takeIf { it.isNotBlank() })
-            .build()
     }
 
     private fun AppSettings.audioPolicy() = AudioPolicy(
-        requireAudioFocus, pauseOnDisconnect, volumeBoostEnabled,
+        requireAudioFocus, pauseOnDisconnect, volumeBoostEnabled, playerInteraction.tunneledPlayback,
+        audioLanguage, subtitleLanguage,
     )
 
     private fun applyAudioPolicy(policy: AudioPolicy) {
@@ -150,6 +151,20 @@ class PlaybackService : MediaSessionService() {
         if (previous?.noisy != policy.noisy) engine.setHandleAudioBecomingNoisy(policy.noisy)
         if (previous?.boost != policy.boost && !policy.boost) effects.apply(100, null)
         appliedAudioPolicy = policy
+        if (previous?.audioLanguage != policy.audioLanguage || previous?.subtitleLanguage != policy.subtitleLanguage) {
+            val parameters = engine.trackSelectionParameters
+            val changed = parameters.withLanguagePreferences(policy.audioLanguage, policy.subtitleLanguage)
+            if (parameters != changed) engine.trackSelectionParameters = changed
+        }
+        updateTunneling()
+    }
+
+    private fun updateTunneling() {
+        // Tunnel-capable hardware can skip the normal audio path. Prefer the
+        // user’s active EQ/boost rather than quietly bypassing its processing.
+        val wanted = appliedAudioPolicy?.tunnel == true && !effects.isProcessing
+        if (selector.parameters.tunnelingEnabled == wanted) return
+        selector.setParameters(selector.parameters.buildUpon().setTunnelingEnabled(wanted))
     }
 
     private fun writeBookmark(force: Boolean = false) {
@@ -271,6 +286,7 @@ class PlaybackService : MediaSessionService() {
                         if (store.state.value.settings.volumeBoostEnabled) args.getInt("boost", 100) else 100,
                         args.getIntArray("eq"),
                     )
+                    updateTunneling()
                     SessionResult(SessionResult.RESULT_SUCCESS)
                 }
                 COMMAND_SLEEP -> {
@@ -304,6 +320,7 @@ internal class PlaybackEffects {
     private var percent = 100
     private var gains = IntArray(5)
     private var audioSessionId = C.AUDIO_SESSION_ID_UNSET
+    val isProcessing: Boolean get() = percent != 100 || gains.any { it != 0 }
 
     fun attach(id: Int) {
         if (id == audioSessionId) return

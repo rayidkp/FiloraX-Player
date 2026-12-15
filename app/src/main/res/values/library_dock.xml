@@ -2,8 +2,9 @@
     <style name="ShapeAppearance.LibraryDockIndicator" parent=""><item name="cornerFamily">rounded</item><item name="cornerSize">50%</item></style>
     <style name="LibraryDockIndicator" parent="Widget.Material3.BottomNavigationView.ActiveIndicator">
         <item name="android:color">?attr/colorSecondaryContainer</item>
-        <item name="android:width">56dp</item>
-        <item name="android:height">46dp</item>
+        <item name="android:width">52dp</item>
+        <item name="android:height">48dp</item>
         <item name="shapeAppearance">@style/ShapeAppearance.LibraryDockIndicator</item>
     </style>
+    <style name="ShapeAppearance.LibraryPlay" parent=""><item name="cornerFamily">rounded</item><item name="cornerSize">17dp</item></style>
 </resources>

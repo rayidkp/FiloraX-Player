@@ -1,14 +1,14 @@
 package com.example.streamplayer
 
 import android.content.Intent
-import android.content.res.ColorStateList
 import android.net.Uri
 import android.view.View
 import androidx.core.view.isVisible
-import com.google.android.material.color.MaterialColors
-import com.google.android.material.R as MaterialR
 import android.os.Bundle
 import android.widget.Toast
+import androidx.core.view.WindowCompat
+import com.google.android.material.color.MaterialColors
+import com.google.android.material.R as MaterialR
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.fragment.app.Fragment
@@ -42,14 +42,13 @@ class MainActivity : AppCompatActivity() {
         StreamPalette.apply(this, appliedPalette)
         setContentView(R.layout.activity_shell)
         nav = findViewById(R.id.bottom_nav)
-        StreamPalette.applyChrome(this, nav, appliedPalette)
-        styleDock()
+        StreamPalette.applyChrome(this, nav)
         val dockContainer = findViewById<View>(R.id.tab_dock_container)
         val dock = findViewById<View>(R.id.tab_dock)
         dockContainer.addOnLayoutChangeListener { view, left, _, right, _, oldLeft, _, oldRight, _ ->
             if (right - left != oldRight - oldLeft) {
                 val available = (right - left - view.paddingStart - view.paddingEnd).coerceAtLeast(0)
-                val width = minOf(available, (480 * resources.displayMetrics.density).toInt())
+                val width = minOf(available, (312 * resources.displayMetrics.density).toInt())
                 if (width > 0 && dock.layoutParams.width != width) {
                     dock.layoutParams = dock.layoutParams.apply { this.width = width }
                 }
@@ -57,7 +56,17 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<View>(R.id.toolbar_search).setOnClickListener { library()?.openSearch() }
         findViewById<View>(R.id.toolbar_quick_settings).setOnClickListener { library()?.openQuickSettings() }
-        findViewById<View>(R.id.library_play).setOnClickListener { playLastLocal() }
+        findViewById<View>(R.id.library_play).apply {
+            setOnClickListener { playLastLocal() }
+            setOnLongClickListener {
+                val local = library() ?: return@setOnLongClickListener false
+                MaterialAlertDialogBuilder(this@MainActivity)
+                    .setItems(arrayOf("Browse files", "Manage media access")) { _, option ->
+                        if (option == 0) local.openDocuments() else local.openMediaPermissions()
+                    }.show()
+                true
+            }
+        }
         selectedTab = restoredTab(savedInstanceState)
         nav.menu.findItem(selectedTab).isChecked = true
         findViewById<android.view.View>(R.id.toolbar_action).setOnClickListener {
@@ -157,7 +166,7 @@ class MainActivity : AppCompatActivity() {
         val label = when {
             settings -> getString(R.string.tab_settings)
             locked -> "Locked folder"
-            overlay is LocalFragment -> getString(R.string.app_name)
+            overlay is LocalFragment -> getString(R.string.library_title)
             else -> nav.menu.findItem(selectedTab).title
         }
         findViewById<android.widget.TextView>(R.id.screen_title).text = label
@@ -170,21 +179,18 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.toolbar_search).isVisible = home
         findViewById<View>(R.id.toolbar_quick_settings).isVisible = home
         findViewById<View>(R.id.library_play).isVisible = home
-        findViewById<View>(R.id.tab_dock_container).isVisible = !settings && !locked
+        findViewById<View>(R.id.tab_dock_container).apply {
+            isVisible = !settings && !locked
+            val surface = MaterialColors.getColor(this, if (home) MaterialR.attr.colorSurfaceContainerLowest else MaterialR.attr.colorSurface)
+            setBackgroundColor(surface)
+            window.navigationBarColor = surface
+            WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars =
+                MaterialColors.isColorLight(surface)
+        }
     }
 
     private fun library(): LocalFragment? =
         supportFragmentManager.findFragmentById(R.id.tab_content) as? LocalFragment
-
-    private fun styleDock() {
-        fun color(attr: Int) = MaterialColors.getColor(nav, attr)
-        nav.backgroundTintList = ColorStateList.valueOf(color(MaterialR.attr.colorSurfaceContainer))
-        nav.setItemActiveIndicatorColor(ColorStateList.valueOf(color(MaterialR.attr.colorSecondaryContainer)))
-        nav.itemIconTintList = ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(color(MaterialR.attr.colorOnSecondaryContainer), color(MaterialR.attr.colorOnSurfaceVariant)),
-        )
-    }
 
     private fun playLastLocal() {
         val entry = store.state.value.history.firstOrNull {

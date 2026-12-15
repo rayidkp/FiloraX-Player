@@ -1,0 +1,77 @@
+package com.example.streamplayer
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.view.View
+import android.view.ViewGroup
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class LibrarySettingsTest {
+    @Test fun mediaLibraryAndGeneralShowTheirControls() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.findViewById<View>(R.id.toolbar_action).performClick()
+                activity.supportFragmentManager.executePendingTransactions()
+                val settings = activity.findViewById<View>(R.id.settings_cards)
+                fun open(label: String) {
+                    val card = settings.descendants().firstOrNull {
+                        it.contentDescription?.startsWith("$label,") == true
+                    }
+                    assertNotNull("Missing settings category: $label", card)
+                    assertTrue(card!!.performClick())
+                }
+                fun verify(vararg labels: String) {
+                    val text = settings.descendants().filterIsInstance<android.widget.TextView>()
+                        .map { it.text.toString() }.toSet()
+                    labels.forEach { assertTrue("Missing settings control: $it", it in text) }
+                }
+                open("Media library")
+                verify("Watch history", "Include network media", "Mark newly added media", "Generate thumbnails")
+                settings.descendants().first { it.contentDescription == "Back to settings" }.performClick()
+                open("General")
+                verify("Export backup", "Clear thumbnail cache", "Reset settings")
+            }
+        }
+    }
+
+    @Test fun clearingThumbnailCacheRejectsStaleDecodeResult() {
+        val image = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        try {
+            val old = LocalThumbnailCache.generation()
+            assertTrue(LocalThumbnailCache.put("test-thumbnail", image, old))
+            LocalThumbnailCache.clear()
+            assertNull(LocalThumbnailCache.get("test-thumbnail", LocalThumbnailCache.generation()))
+            assertFalse(LocalThumbnailCache.put("test-thumbnail", image, old))
+        } finally {
+            LocalThumbnailCache.clear()
+            image.recycle()
+        }
+    }
+
+    @Test fun smartThumbnailsDistinguishSolidFromDetailedFrames() {
+        val image = Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888)
+        try {
+            image.eraseColor(Color.BLACK)
+            assertTrue(LocalThumbnailDecoder.isNearlySolid(image))
+            for (x in 0 until 10) for (y in 0 until 20) image.setPixel(x, y, Color.WHITE)
+            assertFalse(LocalThumbnailDecoder.isNearlySolid(image))
+        } finally {
+            image.recycle()
+        }
+    }
+
+    private fun View.descendants(): Sequence<View> = sequence {
+        yield(this@descendants)
+        if (this@descendants is ViewGroup) for (index in 0 until childCount) {
+            yieldAll(getChildAt(index).descendants())
+        }
+    }
+}

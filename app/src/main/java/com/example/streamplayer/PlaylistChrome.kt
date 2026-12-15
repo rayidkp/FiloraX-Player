@@ -38,7 +38,7 @@ internal class PlaylistChrome(
     private val surface = MaterialColors.getColor(root, MaterialR.attr.colorSurface)
     private val ink = MaterialColors.getColor(root, MaterialR.attr.colorOnSurface)
     private val muted = MaterialColors.getColor(root, MaterialR.attr.colorOnSurfaceVariant)
-    private val accent = MaterialColors.getColor(root, MaterialR.attr.colorPrimary)
+    private val accent = MaterialColors.getColor(root, androidx.appcompat.R.attr.colorPrimary)
     private val border = MaterialColors.layer(surface, ink, .09f)
     private val fill = MaterialColors.layer(surface, ink, .045f)
     private val touch = MaterialColors.layer(fill, accent, .12f)

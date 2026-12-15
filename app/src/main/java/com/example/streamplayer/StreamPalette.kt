@@ -30,8 +30,7 @@ internal object StreamPalette {
         }
     }
 
-    fun applyChrome(activity: Activity, nav: NavigationBarView, palette: String) {
-        if (palette == "classic") return
+    fun applyChrome(activity: Activity, nav: NavigationBarView) {
         fun color(attr: Int) = MaterialColors.getColor(nav, attr)
         val surface = color(MaterialR.attr.colorSurface)
         val navigation = color(MaterialR.attr.colorSurfaceContainer)
@@ -48,10 +47,10 @@ internal object StreamPalette {
         activity.window.apply {
             setBackgroundDrawable(ColorDrawable(surface))
             statusBarColor = surface
-            navigationBarColor = navigation
+            navigationBarColor = surface
             WindowCompat.getInsetsController(this, decorView).apply {
                 isAppearanceLightStatusBars = MaterialColors.isColorLight(surface)
-                isAppearanceLightNavigationBars = MaterialColors.isColorLight(navigation)
+                isAppearanceLightNavigationBars = MaterialColors.isColorLight(surface)
             }
         }
     }

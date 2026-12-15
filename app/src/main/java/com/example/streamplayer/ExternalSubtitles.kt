@@ -2,6 +2,10 @@ package com.example.streamplayer
 
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Typeface
+import android.util.TypedValue
+import android.view.accessibility.CaptioningManager
+import androidx.media3.ui.SubtitleView
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -23,9 +27,30 @@ internal class ExternalSubtitles(private val host: PlayerActivity, private val v
     private var extensionById = Bundle()
     private var delays = Bundle()
     private var rendered = Bundle()
-    private var styleSize = 1
+    private var styleSize = -1
+    private var preferences = SubtitlePreferences()
+    private var pip = false
     private var styleColor = 0
     private var request = 0
+
+    init {
+        view.subtitleView?.addOnLayoutChangeListener { _, _, _, _, bottom, _, _, _, oldBottom ->
+            if (bottom != oldBottom) applyPosition()
+        }
+    }
+
+    fun setPreferences(value: SubtitlePreferences) {
+        if (preferences != value) {
+            if (preferences.sizeSp != value.sizeSp) styleSize = -1
+            preferences = value
+        }
+        applyStyle()
+    }
+
+    fun setInPip(value: Boolean) {
+        pip = value
+        applyStyle()
+    }
 
     fun refreshForItem(id: String?) {
         val item = host.controller?.currentMediaItem ?: return
@@ -103,9 +128,13 @@ internal class ExternalSubtitles(private val host: PlayerActivity, private val v
     }
 
     fun styleDialog() {
+        if (preferences.useSystemStyle) {
+            host.showMessage("Using Android caption style")
+            return
+        }
         host.dialog("Subtitle style", arrayOf("Size", "Color")) { option ->
-            if (option == 0) host.dialog("Subtitle size", SIZES, styleSize) {
-                styleSize = it
+            if (option == 0) host.dialog("Subtitle size", SIZES, styleSize + 1) {
+                styleSize = it - 1
                 applyStyle()
             } else host.dialog("Subtitle color", LABELS, styleColor) {
                 styleColor = it
@@ -115,17 +144,43 @@ internal class ExternalSubtitles(private val host: PlayerActivity, private val v
     }
 
     private fun applyStyle() {
+        val prefs = preferences
+        val userCaptions = host.getSystemService(CaptioningManager::class.java).takeIf { prefs.useSystemStyle }
+        val family = when (prefs.font) {
+            "sans" -> "sans-serif"
+            "serif" -> "serif"
+            "mono" -> "monospace"
+            else -> null
+        }
         view.subtitleView?.apply {
-            setFractionalTextSize(floatArrayOf(.038f, .0533f, .070f, .090f)[styleSize])
-            setStyle(CaptionStyleCompat(
-                COLORS[styleColor], Color.argb(160, 0, 0, 0), Color.TRANSPARENT,
-                CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, null,
-            ))
+            val normal = CaptionStyleCompat(
+                COLORS[styleColor], if (prefs.background) Color.BLACK else Color.TRANSPARENT, Color.TRANSPARENT,
+                CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK,
+                Typeface.create(family, if (prefs.bold) Typeface.BOLD else Typeface.NORMAL),
+            )
+            setStyle(userCaptions?.userStyle?.let(CaptionStyleCompat::createFromCaptionStyle) ?: normal)
+            setApplyEmbeddedStyles(prefs.embeddedStyles)
+            setApplyEmbeddedFontSizes(prefs.embeddedStyles)
+            val userScale = userCaptions?.fontScale ?: 1f
+            when {
+                pip || userCaptions != null ->
+                    setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * userScale)
+                styleSize >= 0 -> setFractionalTextSize(floatArrayOf(.038f, .0533f, .070f, .090f)[styleSize])
+                else -> setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, prefs.sizeSp.toFloat())
+            }
+        }
+        applyPosition()
+    }
+
+    private fun applyPosition() {
+        view.subtitleView?.let { subtitle ->
+            subtitle.translationY = if (pip) 0f else -(subtitle.height * preferences.verticalPercent / 100f)
         }
     }
 
     private fun updateFile(id: String, source: Uri, ext: String, offset: Int) {
         val seq = ++request
+        val charset = preferences.encoding
         Thread({
             val transformed = runCatching {
                 val input = host.contentResolver.openInputStream(source)
@@ -141,12 +196,12 @@ internal class ExternalSubtitles(private val host: PlayerActivity, private val v
                     }
                     out.toByteArray()
                 }
-                val data = bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF")
+                val data = SubtitleTextDecoder.decode(bytes, charset)
                 if (ext == "vtt") require(data.startsWith("WEBVTT"))
                 else require(data.lineSequence().any { TIMING.matches(it) })
                 val output = File(host.filesDir, "external-subtitles").apply { mkdirs() }
                 val key = java.security.MessageDigest.getInstance("SHA-256")
-                    .digest("$id|$source|$offset".toByteArray()).take(16)
+                    .digest("$id|$source|$offset|$charset".toByteArray()).take(16)
                     .joinToString("") { "%02x".format(it) }
                 File(output, "$key.$ext").apply {
                     writeText(if (offset == 0) data else shiftTimings(data, ext, offset))
@@ -194,13 +249,13 @@ internal class ExternalSubtitles(private val host: PlayerActivity, private val v
         extensionById = state?.getBundle("subtitleExtensions") ?: Bundle()
         delays = state?.getBundle("subtitleDelays") ?: Bundle()
         rendered = state?.getBundle("subtitleRendered") ?: Bundle()
-        styleSize = state?.getInt("subtitleSize", 1)?.coerceIn(SIZES.indices) ?: 1
+        styleSize = state?.getInt("subtitleSize", -1)?.coerceIn(-1, 3) ?: -1
         styleColor = state?.getInt("subtitleColor", 0)?.coerceIn(COLORS.indices) ?: 0
         applyStyle()
     }
 
     companion object {
-        private val SIZES = arrayOf("Small", "Normal", "Large", "Extra large")
+        private val SIZES = arrayOf("Use settings", "Small", "Normal", "Large", "Extra large")
         private val LABELS = arrayOf("White", "Yellow", "Cyan", "Green")
         private val COLORS = intArrayOf(Color.WHITE, Color.YELLOW, Color.CYAN, Color.GREEN)
         private const val MAX_SUBTITLE_BYTES = 8 * 1024 * 1024

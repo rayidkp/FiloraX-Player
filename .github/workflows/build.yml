@@ -12,7 +12,14 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: 8.9 }
+        with: { gradle-version: 8.13 }
+      - name: Install Android compilation SDK
+        shell: bash
+        run: |
+          set -eu
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          manager="$(find "$sdk/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)"
+          "$manager" --sdk_root="$sdk" --install 'platforms;android-36.1'
       - run: gradle --no-daemon testReleaseUnitTest assembleRelease
       - name: Verify APK identity
         run: |

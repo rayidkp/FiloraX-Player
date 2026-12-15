@@ -30,11 +30,23 @@ object StreamJson {
         put("bufferMs", s.bufferMs); put("timeoutMs", s.timeoutMs); put("decoder", s.decoder)
         put("autoplayNext", s.autoplayNext); put("resumePlayback", s.resumePlayback); put("backgroundPlay", s.backgroundPlay)
         put("subtitleLanguage", s.subtitleLanguage); put("audioLanguage", s.audioLanguage); put("localSort", s.localSort)
+        put("subtitlePreferences", JSONObject().apply {
+            val p = s.subtitlePreferences
+            put("encoding", p.encoding)
+            put("systemStyle", p.useSystemStyle)
+            put("font", p.font)
+            put("bold", p.bold)
+            put("sizeSp", p.sizeSp)
+            put("background", p.background)
+            put("embeddedStyles", p.embeddedStyles)
+            put("verticalPercent", p.verticalPercent)
+        })
         put("palette", s.palette)
         put("controllerLayoutVersion", 3)
         put("hiddenPlayerShortcuts", JSONArray(s.hiddenPlayerShortcuts.sorted()))
         put("materialYouControls", s.materialYouControls)
         put("controllerTimeoutSeconds", s.controllerTimeoutSeconds)
+        put("playerInteraction", s.playerInteraction.toJson())
         put("resumeMode", s.resumeMode)
         put("defaultPlaybackSpeed", s.defaultPlaybackSpeed.toDouble())
         put("autoPip", s.autoPip)
@@ -52,6 +64,9 @@ object StreamJson {
         put("localExcludedFolders", JSONArray(s.localExcludedFolders.sorted()))
         put("localGenerateThumbnails", s.localGenerateThumbnails)
         put("localLastPlayed", s.localLastPlayed)
+        put("localNewMediaDays", s.localNewMediaDays)
+        put("localWatchHistory", s.localWatchHistory)
+        put("networkWatchHistory", s.networkWatchHistory)
         put("localThumbnailMode", s.localThumbnailMode)
         put("localThumbnailPositionPercent", s.localThumbnailPositionPercent)
     }
@@ -63,6 +78,19 @@ object StreamJson {
         autoplayNext = o.optBoolean("autoplayNext", true), resumePlayback = o.optBoolean("resumePlayback", true),
         backgroundPlay = o.optBoolean("backgroundPlay", false), subtitleLanguage = o.optString("subtitleLanguage"),
         audioLanguage = o.optString("audioLanguage"),
+        subtitlePreferences = o.optJSONObject("subtitlePreferences")?.let {
+            SubtitlePreferences(
+                encoding = it.optString("encoding").takeIf(SubtitlePreferences.encodings::containsKey) ?: "",
+                useSystemStyle = it.optBoolean("systemStyle", false),
+                font = it.optString("font").takeIf(SubtitlePreferences.fonts::containsKey) ?: "default",
+                bold = it.optBoolean("bold", true),
+                sizeSp = it.optInt("sizeSp", 20).coerceIn(10, 60),
+                background = it.optBoolean("background", false),
+                embeddedStyles = it.optBoolean("embeddedStyles", true),
+                verticalPercent = it.optInt("verticalPercent", 0)
+                    .coerceIn(SubtitlePreferences.MIN_HEIGHT_PERCENT, SubtitlePreferences.MAX_HEIGHT_PERCENT),
+            )
+        } ?: SubtitlePreferences(),
         localSort = o.option("localSort", "name", "duration", "date", "size", "location"),
         palette = o.optString("palette", "classic").takeIf(playerPaletteLabels::containsKey) ?: "classic",
         hiddenPlayerShortcuts = o.optJSONArray("hiddenPlayerShortcuts")?.let { stored ->
@@ -72,8 +100,9 @@ object StreamJson {
             } else (hidden.intersect(configurablePlayerShortcutIds) +
                 if (o.optInt("controllerLayoutVersion") == 2 && hidden.isEmpty()) defaultHiddenPlayerShortcuts else emptySet())
         } ?: defaultHiddenPlayerShortcuts,
-        materialYouControls = o.optBoolean("materialYouControls", false),
-        controllerTimeoutSeconds = o.optInt("controllerTimeoutSeconds", 4).coerceIn(1, 15),
+        materialYouControls = o.optBoolean("materialYouControls", true),
+        controllerTimeoutSeconds = o.optInt("controllerTimeoutSeconds", 4).coerceIn(0, 600),
+        playerInteraction = PlayerInteractionSettings.fromJson(o.optJSONObject("playerInteraction")),
         resumeMode = o.option("resumeMode", if (o.optBoolean("resumePlayback", true)) "ask" else "never", "ask", "always", "never"),
         defaultPlaybackSpeed = o.optDouble("defaultPlaybackSpeed", 1.0).takeIf { it.isFinite() }
             ?.coerceIn(0.25, 2.0)?.toFloat() ?: 1f,
@@ -92,7 +121,10 @@ object StreamJson {
         localExcludedFolders = o.optJSONArray("localExcludedFolders")?.strings(2_000).orEmpty(),
         localGenerateThumbnails = o.optBoolean("localGenerateThumbnails", true),
         localLastPlayed = o.optBoolean("localLastPlayed", true),
-        localThumbnailMode = o.option("localThumbnailMode", "position", "first"),
+        localNewMediaDays = o.optInt("localNewMediaDays", 0).coerceIn(0, 30),
+        localWatchHistory = o.optBoolean("localWatchHistory", true),
+        networkWatchHistory = o.optBoolean("networkWatchHistory", true),
+        localThumbnailMode = o.option("localThumbnailMode", "position", "first", "hybrid"),
         localThumbnailPositionPercent = o.optInt("localThumbnailPositionPercent", 25).coerceIn(0, 100),
     )
     private fun JSONObject.option(key: String, fallback: String, vararg allowed: String): String =

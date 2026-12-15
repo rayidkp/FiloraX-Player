@@ -29,25 +29,33 @@ internal enum class SettingsSection(
 ) {
     APPEARANCE("Appearance", "Theme, color palette", R.drawable.ic_settings_appearance, listOf(SettingsPreference.THEME, SettingsPreference.PALETTE)),
     PLAYBACK("Player", "Controls, playback, orientation", R.drawable.ic_settings_playback,
-        listOf(SettingsPreference.PLAYER_SHORTCUTS, SettingsPreference.MATERIAL_CONTROLS, SettingsPreference.CONTROLLER_TIMEOUT, SettingsPreference.RESUME,
+        listOf(SettingsPreference.PLAYER_INTERFACE, SettingsPreference.GESTURES, SettingsPreference.PLAYER_SHORTCUTS, SettingsPreference.MATERIAL_CONTROLS, SettingsPreference.CONTROLLER_TIMEOUT, SettingsPreference.RESUME,
             SettingsPreference.DEFAULT_SPEED, SettingsPreference.AUTOPLAY, SettingsPreference.AUTO_PIP,
             SettingsPreference.BACKGROUND, SettingsPreference.REMEMBER_BRIGHTNESS, SettingsPreference.REMEMBER_SELECTIONS,
             SettingsPreference.ORIENTATION, SettingsPreference.DECODER)),
     NETWORK("Network", "User agent, buffer, timeout", R.drawable.ic_settings_network,
         listOf(SettingsPreference.USER_AGENT, SettingsPreference.CUSTOM_AGENT, SettingsPreference.BUFFER, SettingsPreference.TIMEOUT)),
-    LANGUAGES("Audio", "Languages, audio focus, volume", R.drawable.ic_settings_captions,
-        listOf(SettingsPreference.AUDIO_LANGUAGE, SettingsPreference.SUBTITLE_LANGUAGE, SettingsPreference.AUDIO_FOCUS,
-            SettingsPreference.PAUSE_DISCONNECT, SettingsPreference.HEADSET_PANEL, SettingsPreference.VOLUME_BOOST)),
+    LANGUAGES("Audio", "Language, audio focus, volume", R.drawable.player_ic_music_note,
+        listOf(SettingsPreference.AUDIO_LANGUAGE, SettingsPreference.AUDIO_FOCUS, SettingsPreference.PAUSE_DISCONNECT,
+            SettingsPreference.HEADSET_PANEL, SettingsPreference.VOLUME_BOOST)),
+    SUBTITLES("Subtitles", "Language, encoding, appearance", R.drawable.ic_settings_captions,
+        listOf(SettingsPreference.SUBTITLE_LANGUAGE, SettingsPreference.SUBTITLE_ENCODING, SettingsPreference.CAPTION_SYSTEM,
+            SettingsPreference.SUBTITLE_FONT, SettingsPreference.SUBTITLE_BOLD, SettingsPreference.SUBTITLE_SIZE,
+            SettingsPreference.SUBTITLE_BACKGROUND, SettingsPreference.SUBTITLE_EMBEDDED, SettingsPreference.SUBTITLE_POSITION,
+            SettingsPreference.SUBTITLE_POSITION_RESET)),
     LIBRARY("Media library", "Folders, thumbnails, playback markers", R.drawable.ic_settings_media_library,
-        listOf(SettingsPreference.LAST_PLAYED, SettingsPreference.EXCLUDED_FOLDERS, SettingsPreference.THUMBNAILS)),
-    DATA("Data & privacy", "History, import, export", R.drawable.ic_settings_privacy,
-        listOf(SettingsPreference.HISTORY, SettingsPreference.EXPORT, SettingsPreference.IMPORT))
+        listOf(SettingsPreference.LAST_PLAYED, SettingsPreference.NEW_MEDIA, SettingsPreference.EXCLUDED_FOLDERS,
+            SettingsPreference.WATCH_HISTORY, SettingsPreference.NETWORK_HISTORY, SettingsPreference.THUMBNAILS)),
+    DATA("General", "History, backups, reset", R.drawable.ic_settings_privacy,
+        listOf(SettingsPreference.HISTORY, SettingsPreference.EXPORT, SettingsPreference.IMPORT, SettingsPreference.CLEAR_THUMBNAILS, SettingsPreference.RESET_SETTINGS))
 }
 
 internal enum class SettingsPreference(val label: String, val toggle: Boolean = false) {
     THEME("Theme"),
     PALETTE("Color palette"),
     PLAYER_SHORTCUTS("Player controls"),
+    PLAYER_INTERFACE("Player interface"),
+    GESTURES("Gestures"),
     MATERIAL_CONTROLS("Material You controls", true),
     USER_AGENT("Default user agent"),
     CUSTOM_AGENT("Custom user agent"),
@@ -67,15 +75,29 @@ internal enum class SettingsPreference(val label: String, val toggle: Boolean = 
     HEADSET_PANEL("System volume panel with headset", true),
     VOLUME_BOOST("Enable volume boost", true),
     LAST_PLAYED("Show last-played marker", true),
+    NEW_MEDIA("Mark newly added media"),
+    WATCH_HISTORY("Watch history"),
+    NETWORK_HISTORY("Include network media", true),
     EXCLUDED_FOLDERS("Excluded folders"),
     THUMBNAILS("Generate thumbnails"),
     THUMBNAIL_POSITION("Thumbnail position"),
     BACKGROUND("Background play", true),
-    SUBTITLE_LANGUAGE("Subtitle language"),
-    AUDIO_LANGUAGE("Audio language"),
+    SUBTITLE_LANGUAGE("Preferred subtitle language"),
+    SUBTITLE_ENCODING("Subtitle text encoding"),
+    CAPTION_SYSTEM("Use Android caption style", true),
+    SUBTITLE_FONT("Subtitle font"),
+    SUBTITLE_BOLD("Bold subtitle text", true),
+    SUBTITLE_SIZE("Subtitle size"),
+    SUBTITLE_BACKGROUND("Subtitle background", true),
+    SUBTITLE_EMBEDDED("Apply embedded styles", true),
+    SUBTITLE_POSITION("Subtitle position"),
+    SUBTITLE_POSITION_RESET("Reset subtitle position"),
+    AUDIO_LANGUAGE("Preferred audio language"),
     HISTORY("Clear history"),
     EXPORT("Export backup"),
-    IMPORT("Import backup");
+    IMPORT("Import backup"),
+    CLEAR_THUMBNAILS("Clear thumbnail cache"),
+    RESET_SETTINGS("Reset settings");
 
     fun summary(value: AppSettings): String = when (this) {
         THEME -> value.theme.replaceFirstChar { it.uppercase() }
@@ -84,16 +106,22 @@ internal enum class SettingsPreference(val label: String, val toggle: Boolean = 
         CUSTOM_AGENT -> value.customUserAgent.ifBlank { "Not set" }
         BUFFER -> "${value.bufferMs / 1000} s"
         TIMEOUT -> "${value.timeoutMs / 1000} s"
-        CONTROLLER_TIMEOUT -> "${value.controllerTimeoutSeconds} s"
+        CONTROLLER_TIMEOUT -> if (value.controllerTimeoutSeconds == 0) "Off" else "${value.controllerTimeoutSeconds} s"
         RESUME -> when (value.resumeMode) { "always" -> "Always"; "never" -> "Never"; else -> "Ask" }
         DEFAULT_SPEED -> "${value.defaultPlaybackSpeed}×"
         ORIENTATION -> when (value.playerOrientation) { "portrait" -> "Portrait"; "landscape" -> "Landscape"; "device" -> "Follow device"; else -> "Follow video" }
         EXCLUDED_FOLDERS -> if (value.localExcludedFolders.isEmpty()) "None" else value.localExcludedFolders.size.toString()
-        THUMBNAILS -> if (!value.localGenerateThumbnails) "Off" else when (value.localThumbnailMode) { "position" -> "${value.localThumbnailPositionPercent}% into video"; else -> "First frame" }
+        NEW_MEDIA -> when (value.localNewMediaDays) { 0 -> "Off"; 1 -> "1 day"; else -> "${value.localNewMediaDays} days" }
+        WATCH_HISTORY -> if (value.localWatchHistory) "On" else "Off"
+        THUMBNAILS -> if (!value.localGenerateThumbnails) "Off" else when (value.localThumbnailMode) { "position" -> "${value.localThumbnailPositionPercent}% into video"; "hybrid" -> "Smart · ${value.localThumbnailPositionPercent}% fallback"; else -> "First frame" }
         THUMBNAIL_POSITION -> "${value.localThumbnailPositionPercent}%"
         DECODER -> value.decoder.replaceFirstChar { it.uppercase() }
-        SUBTITLE_LANGUAGE -> value.subtitleLanguage.ifBlank { "System default" }
-        AUDIO_LANGUAGE -> value.audioLanguage.ifBlank { "System default" }
+        SUBTITLE_LANGUAGE -> preferredLanguageLabel(value.subtitleLanguage)
+        AUDIO_LANGUAGE -> preferredLanguageLabel(value.audioLanguage)
+        SUBTITLE_ENCODING -> SubtitlePreferences.encodings[value.subtitlePreferences.encoding].orEmpty()
+        SUBTITLE_FONT -> SubtitlePreferences.fonts[value.subtitlePreferences.font].orEmpty()
+        SUBTITLE_SIZE -> "${value.subtitlePreferences.sizeSp} sp"
+        SUBTITLE_POSITION -> value.subtitlePreferences.verticalPercent.let { if (it == 0) "Default" else "$it% higher" }
         else -> ""
     }
 
@@ -107,7 +135,12 @@ internal enum class SettingsPreference(val label: String, val toggle: Boolean = 
         PAUSE_DISCONNECT -> value.pauseOnDisconnect
         HEADSET_PANEL -> value.systemVolumePanelOnHeadset
         VOLUME_BOOST -> value.volumeBoostEnabled
+        CAPTION_SYSTEM -> value.subtitlePreferences.useSystemStyle
+        SUBTITLE_BOLD -> value.subtitlePreferences.bold
+        SUBTITLE_BACKGROUND -> value.subtitlePreferences.background
+        SUBTITLE_EMBEDDED -> value.subtitlePreferences.embeddedStyles
         LAST_PLAYED -> value.localLastPlayed
+        NETWORK_HISTORY -> value.networkWatchHistory
         BACKGROUND -> value.backgroundPlay
         else -> false
     }
@@ -118,7 +151,7 @@ internal class SettingsCards(private val root: LinearLayout) {
     private val surface = MaterialColors.getColor(root, MaterialR.attr.colorSurface)
     private val onSurface = MaterialColors.getColor(root, MaterialR.attr.colorOnSurface)
     private val muted = MaterialColors.getColor(root, MaterialR.attr.colorOnSurfaceVariant)
-    private val accent = MaterialColors.getColor(root, MaterialR.attr.colorPrimary)
+    private val accent = MaterialColors.getColor(root, androidx.appcompat.R.attr.colorPrimary)
     private val rows = mutableMapOf<SettingsPreference, Row>()
     private var appearanceSummary: TextView? = null
     private var appearanceCard: MaterialCardView? = null
@@ -195,7 +228,7 @@ internal class SettingsCards(private val root: LinearLayout) {
                     setOnCheckedChangeListener { _, state -> switch(preference, state) }
                 }
                 row.addView(control)
-                row.setOnClickListener { control.toggle() }
+                row.setOnClickListener { if (control.isEnabled) control.toggle() }
                 row.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 labels.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                 rows[preference] = Row(subtitle, control)
@@ -217,12 +250,21 @@ internal class SettingsCards(private val root: LinearLayout) {
             appearanceCard?.contentDescription = "Appearance, ${it.text}"
         }
         for ((preference, row) in rows) {
+            val overridable = preference == SettingsPreference.SUBTITLE_SIZE || preference == SettingsPreference.SUBTITLE_FONT ||
+                preference == SettingsPreference.SUBTITLE_BOLD || preference == SettingsPreference.SUBTITLE_BACKGROUND
+            val enabled = !overridable || !settings.subtitlePreferences.useSystemStyle
+            (row.subtitle.parent?.parent as? View)?.apply {
+                isEnabled = enabled
+                alpha = if (enabled) 1f else .5f
+            }
+            row.control?.isEnabled = enabled
             val value = preference.summary(settings)
             row.subtitle.text = value
             row.subtitle.isVisible = value.isNotEmpty()
             if (row.control != null) {
                 row.control.setOnCheckedChangeListener(null)
                 row.control.isChecked = preference.isChecked(settings)
+                row.control.isEnabled = preference != SettingsPreference.NETWORK_HISTORY || settings.localWatchHistory
                 row.control.setOnCheckedChangeListener { _, state -> switch(preference, state) }
             }
         }

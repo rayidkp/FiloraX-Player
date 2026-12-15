@@ -39,7 +39,7 @@ class HistoryFragment : Fragment(R.layout.fragment_history) {
         val lockedIcon = view.findViewById<View>(R.id.historyLockedIcon)
         lockedIcon.background = GradientDrawable().apply {
             cornerRadius = dp(14).toFloat()
-            setColor(MaterialColors.layer(locked, MaterialR.attr.colorSurface, MaterialR.attr.colorPrimary, 0.13f))
+            setColor(MaterialColors.layer(locked, MaterialR.attr.colorSurface, androidx.appcompat.R.attr.colorPrimary, 0.13f))
         }
         val bar = view.findViewById<LinearLayout>(R.id.historyToolbar)
         bar.addView(TextView(context).apply {
@@ -101,7 +101,7 @@ class HistoryFragment : Fragment(R.layout.fragment_history) {
         card.setCardBackgroundColor(MaterialColors.layer(card, MaterialR.attr.colorSurface, MaterialR.attr.colorOnSurface, 0.045f))
         card.setStrokeColor(MaterialColors.layer(card, MaterialR.attr.colorSurface, MaterialR.attr.colorOnSurface, 0.09f))
         card.rippleColor = ColorStateList.valueOf(
-            MaterialColors.layer(card, MaterialR.attr.colorSurface, MaterialR.attr.colorPrimary, 0.11f)
+            MaterialColors.layer(card, MaterialR.attr.colorSurface, androidx.appcompat.R.attr.colorPrimary, 0.11f)
         )
     }
 

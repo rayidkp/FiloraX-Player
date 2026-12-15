@@ -109,6 +109,9 @@ class PlayerActivity : AppCompatActivity() {
     internal var aspect = 0
         private set
     private var videoZoom = 1f
+    private var panX = 0f
+    private var panY = 0f
+    internal val interactionSettings get() = store.state.value.settings.playerInteraction
     internal var locked = false
         private set
     internal var showStats = false
@@ -228,7 +231,10 @@ class PlayerActivity : AppCompatActivity() {
         setAspect(savedInstanceState?.getInt(STATE_ASPECT, 0) ?: 0)
         videoZoom = savedInstanceState?.getFloat(STATE_ZOOM)?.takeIf { it.isFinite() }
             ?.coerceIn(1f, MAX_VIDEO_ZOOM) ?: 1f
+        panX = savedInstanceState?.getFloat(STATE_PAN_X)?.takeIf { it.isFinite() } ?: 0f
+        panY = savedInstanceState?.getFloat(STATE_PAN_Y)?.takeIf { it.isFinite() } ?: 0f
         applyVideoZoom()
+        playerView.post { applyVideoZoom() }
         setScreenLock(savedInstanceState?.getBoolean(STATE_LOCK, false) ?: false)
         showStats = savedInstanceState?.getBoolean(STATE_STATS, false) ?: false
         subtitles.restore(savedInstanceState.takeUnless { isPrivatePlayback })
@@ -316,6 +322,8 @@ class PlayerActivity : AppCompatActivity() {
         restoreSpeed?.let { outState.putFloat(STATE_SPEED, it) }
         outState.putInt(STATE_ASPECT, aspect)
         outState.putFloat(STATE_ZOOM, videoZoom)
+        outState.putFloat(STATE_PAN_X, panX)
+        outState.putFloat(STATE_PAN_Y, panY)
         outState.putBoolean(STATE_LOCK, locked)
         outState.putBoolean(STATE_STATS, showStats)
         controls.save(outState)
@@ -370,8 +378,11 @@ class PlayerActivity : AppCompatActivity() {
         c.setMediaItems(entries.map { subtitles.restoreEntry(it).toMediaItem() }, index, time.coerceAtLeast(0))
         PlaybackLaunches.activeId = id
         c.shuffleModeEnabled = (if (reuse) restoreShuffle else null) ?: intent.getBooleanExtra(EXTRA_SHUFFLE, false)
+        val queueRepeat = intent.getIntExtra(EXTRA_REPEAT, Player.REPEAT_MODE_OFF)
         c.repeatMode = ((if (reuse) restoreRepeat else null)
-            ?: intent.getIntExtra(EXTRA_REPEAT, Player.REPEAT_MODE_OFF)).coerceIn(0, 2)
+            ?: (if (entries.size > 1 || queueRepeat != Player.REPEAT_MODE_OFF) queueRepeat
+                else interactionSettings.defaultRepeat)).coerceIn(0, 2)
+        if (!reuse) setAspect(interactionSettings.defaultAspect)
         c.setPlaybackSpeed(
             ((if (reuse) restoreSpeed else null) ?: store.state.value.settings.defaultPlaybackSpeed).safePlaybackSpeed(),
         )
@@ -424,6 +435,7 @@ class PlayerActivity : AppCompatActivity() {
                 setPlaybackSpeed(settings.defaultPlaybackSpeed.safePlaybackSpeed())
                 setAudioAttributes(AudioAttributes.DEFAULT, settings.requireAudioFocus)
                 setHandleAudioBecomingNoisy(settings.pauseOnDisconnect)
+                trackSelectionParameters = trackSelectionParameters.withLanguagePreferences(settings)
             }
             privateEngine = player
             controller = player
@@ -480,12 +492,18 @@ class PlayerActivity : AppCompatActivity() {
     private fun applyPlayerPreferences(settings: AppSettings) {
         val previous = appliedSettings
         appliedSettings = settings
+        if (previous?.subtitlePreferences != settings.subtitlePreferences) {
+            subtitles.setPreferences(settings.subtitlePreferences)
+        }
         if (previous?.hiddenPlayerShortcuts != settings.hiddenPlayerShortcuts ||
             previous?.palette != settings.palette
         ) applyControllerPreferences(settings.hiddenPlayerShortcuts, settings.palette)
         if (previous?.controllerTimeoutSeconds != settings.controllerTimeoutSeconds ||
             previous?.materialYouControls != settings.materialYouControls
         ) chrome.setControllerBehavior(settings.controllerTimeoutSeconds, settings.materialYouControls)
+        if (previous?.playerInteraction != settings.playerInteraction) {
+            chrome.applyInteractionStyle(settings.playerInteraction)
+        }
         if (previous?.playerOrientation != settings.playerOrientation) {
             manualOrientation = null
             updateOrientation()
@@ -520,7 +538,7 @@ class PlayerActivity : AppCompatActivity() {
         val frost = 0xFFB9C6EF.toInt()
         chrome.setAccentColor(paletteContext?.let {
             // Foreground chrome sits on black for both light and dark app modes.
-            MaterialColors.getColor(it, com.google.android.material.R.attr.colorPrimary, frost)
+            MaterialColors.getColor(it, androidx.appcompat.R.attr.colorPrimary, frost)
         } ?: frost)
     }
 
@@ -742,6 +760,8 @@ class PlayerActivity : AppCompatActivity() {
 
     internal fun resetVideoZoom() {
         videoZoom = 1f
+        panX = 0f
+        panY = 0f
         applyVideoZoom()
     }
 
@@ -754,6 +774,15 @@ class PlayerActivity : AppCompatActivity() {
         showGestureFeedback(GestureFeedback.Side.Center, "${(videoZoom * 100f).roundToInt()}%")
     }
 
+    internal fun togglePlaybackState() = chrome.togglePlayback()
+
+    internal fun panVideoBy(dx: Float, dy: Float) {
+        if (locked || isInPictureInPictureMode || videoZoom <= 1f || !dx.isFinite() || !dy.isFinite()) return
+        panX += dx
+        panY += dy
+        applyVideoZoom()
+    }
+
     private fun applyVideoZoom() {
         // Transform only the output surface. Keeping SurfaceView preserves secure/HDR playback;
         // PlayerView still lays out captions, overlays and buffering at their normal scale.
@@ -761,6 +790,12 @@ class PlayerActivity : AppCompatActivity() {
         playerView.videoSurfaceView?.apply {
             scaleX = scale
             scaleY = scale
+            val maxX = (width * (videoZoom - 1f) * .5f).coerceAtLeast(0f)
+            val maxY = (height * (videoZoom - 1f) * .5f).coerceAtLeast(0f)
+            if (width > 0) panX = panX.coerceIn(-maxX, maxX)
+            if (height > 0) panY = panY.coerceIn(-maxY, maxY)
+            translationX = if (isInPictureInPictureMode) 0f else panX
+            translationY = if (isInPictureInPictureMode) 0f else panY
         }
     }
 
@@ -859,6 +894,7 @@ class PlayerActivity : AppCompatActivity() {
         chrome.suppress(inPip)
         applyAspect()
         applyVideoZoom()
+        subtitles.setInPip(inPip)
         if (inPip) statusView.visibility = View.GONE
         if (!inPip) {
             updateOrientation()
@@ -897,6 +933,8 @@ class PlayerActivity : AppCompatActivity() {
         private const val STATE_SPEED = "savedSpeed"
         private const val STATE_ASPECT = "savedAspect"
         private const val STATE_ZOOM = "savedVideoZoom"
+        private const val STATE_PAN_X = "savedVideoPanX"
+        private const val STATE_PAN_Y = "savedVideoPanY"
         private const val MAX_VIDEO_ZOOM = 4f
         private const val STATE_LOCK = "savedLock"
         private const val STATE_STATS = "savedStats"

@@ -71,6 +71,12 @@ class StreamStore private constructor(context: Context) {
     }
     fun recordPlayback(entry: StreamEntry, positionMs: Long, markPlayed: Boolean = false) {
         mutate { current ->
+            // Evaluate alongside the write so already-queued playback callbacks
+            // cannot repopulate history after the user has switched it off.
+            val local = android.net.Uri.parse(entry.url).scheme in setOf("content", "file")
+            if (!current.settings.localWatchHistory || (!local && !current.settings.networkWatchHistory) ||
+                entry.referencesVault(app)
+            ) return@mutate current
             val index = current.history.indexOfFirst { it.entry.url == entry.url }
             val history = current.history.toMutableList()
             val previous = history.getOrNull(index)
