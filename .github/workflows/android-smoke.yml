@@ -46,7 +46,19 @@ jobs:
           for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
             adb shell settings put global "$scale" 0
           done
-      - run: gradle --no-daemon connectedDebugAndroidTest
+      - name: Build and run the on-device test
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          adb="$sdk/platform-tools/adb"
+          gradle --no-daemon assembleDebug assembleDebugAndroidTest
+          "$adb" install -t app/build/outputs/apk/debug/app-debug.apk
+          "$adb" install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          mkdir -p app/build/outputs/androidTest-results
+          "$adb" shell am instrument -w -r com.example.streamplayer.test/androidx.test.runner.AndroidJUnitRunner \
+            | tee app/build/outputs/androidTest-results/instrumentation.txt
+          grep -F 'OK (1 test)' app/build/outputs/androidTest-results/instrumentation.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
