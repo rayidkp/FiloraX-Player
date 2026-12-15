@@ -68,7 +68,7 @@ class GestureFeedbackTest {
                             abs(host.window.attributes.screenBrightness - .36f) < .01f)
                         drag(host, .15f, .55f, .15f, .31f)
                         assertTrue("Brightness drag changes real window brightness", host.window.attributes.screenBrightness > .60f)
-                        assertTrue(hud(host).contentDescription.orEmpty().startsWith("Brightness"))
+                        assertTrue(hud(host).contentDescription?.toString().orEmpty().startsWith("Brightness"))
                         assertFalse("Controller must hide during a gesture", timelineVisible(host))
                     }
                     await(scenario, "brightness fade in") { hud(it).isShown && hud(it).alpha >= .95f }
@@ -78,7 +78,7 @@ class GestureFeedbackTest {
                         deviceAudio.setStreamVolume(AudioManager.STREAM_MUSIC, (deviceAudio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) / 3).coerceAtLeast(1), 0)
                         val startVolume = deviceAudio.getStreamVolume(AudioManager.STREAM_MUSIC)
                         drag(host, .84f, .55f, .84f, .32f)
-                        assertTrue(hud(host).contentDescription.orEmpty().startsWith("Volume"))
+                        assertTrue(hud(host).contentDescription?.toString().orEmpty().startsWith("Volume"))
                         assertTrue("Volume changes the Android media stream", deviceAudio.getStreamVolume(AudioManager.STREAM_MUSIC) > startVolume)
                         assertFalse(timelineVisible(host))
                     }
@@ -89,8 +89,8 @@ class GestureFeedbackTest {
                     await(scenario, "known starting position") { abs((it.controller?.currentPosition ?: 0L) - 8_000L) < 800L }
                     scenario.onActivity { host ->
                         drag(host, .21f, .41f, .53f, .414f)
-                        assertTrue("Scrub shows signed difference and total", hud(host).contentDescription.orEmpty().contains("Seek +") &&
-                            hud(host).contentDescription.orEmpty().contains(" / 00:32"))
+                        assertTrue("Scrub shows signed difference and total", hud(host).contentDescription?.toString().orEmpty().contains("Seek +") &&
+                            hud(host).contentDescription?.toString().orEmpty().contains(" / 00:32"))
                     }
                     await(scenario, "scrub committed to Media3") { (it.controller?.currentPosition ?: 0L) >= 15_000L }
                     await(scenario, "scrub fade in") { hud(it).isShown && hud(it).alpha >= .95f }
@@ -115,7 +115,7 @@ class GestureFeedbackTest {
                         pinch(host)
                         val surface = host.findViewById<PlayerView>(R.id.player).videoSurfaceView!!
                         assertTrue("Pinch scales the playback surface", surface.scaleX > 1.15f)
-                        assertTrue(hud(host).contentDescription.orEmpty().startsWith("Zoom"))
+                        assertTrue(hud(host).contentDescription?.toString().orEmpty().startsWith("Zoom"))
                         host.setScreenLock(true)
                         val brightness = host.window.attributes.screenBrightness
                         val scale = surface.scaleX
