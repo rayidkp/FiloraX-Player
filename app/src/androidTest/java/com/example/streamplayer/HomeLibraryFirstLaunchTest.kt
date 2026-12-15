@@ -12,6 +12,9 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import android.widget.GridView
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.media3.common.Player
@@ -34,13 +37,27 @@ class HomeLibraryFirstLaunchTest {
         val context = runner.targetContext
         val resolver = context.contentResolver
         val folder = "FiloraX Camera"
+        val videoName = "smoke-test.mp4"
+        val soundFolder = "FiloraX Audio Only"
+        val soundName = "smoke-audio.wav"
         val clip = checkNotNull(resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, "smoke-test.mp4")
+            put(MediaStore.Video.Media.DISPLAY_NAME, videoName)
             put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/$folder")
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }))
+        var audio: Uri? = null
         try {
+            audio = checkNotNull(resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
+                put(MediaStore.Audio.Media.DISPLAY_NAME, soundName)
+                put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/$soundFolder")
+                put(MediaStore.Audio.Media.MIME_TYPE, "audio/wav")
+                put(MediaStore.Audio.Media.IS_PENDING, 1)
+            }))
+            checkNotNull(resolver.openOutputStream(audio)).use { it.write(silentWav()) }
+            assertTrue(resolver.update(audio, ContentValues().apply {
+                put(MediaStore.Audio.Media.IS_PENDING, 0)
+            }, null, null) > 0)
             checkNotNull(resolver.openOutputStream(clip)).use { it.write(Base64.decode(VIDEO, Base64.DEFAULT)) }
             resolver.update(clip, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
             runner.runOnMainSync { AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES) }
@@ -68,9 +85,41 @@ class HomeLibraryFirstLaunchTest {
                     }
                     ready
                 }
-                scenario.onActivity { capture(it, "library-folders.png") }
+                scenario.onActivity { host ->
+                    val decor = host.window.decorView
+                    val labels = text(decor)
+                    assertFalse("Home must hide folders containing only audio", soundFolder in labels)
+                    assertFalse("Home must not show audio files", soundName in labels)
+                    assertTrue(host.findViewById<View>(R.id.tab_dock_container).isShown)
+                    capture(host, "library-folders.png")
+                    val grid = descendants(decor).filterIsInstance<GridView>().single { it.isShown }
+                    val index = (0 until grid.childCount).first { folder in text(grid.getChildAt(it)) }
+                    val position = grid.firstVisiblePosition + index
+                    assertTrue("Folder row must open on tap",
+                        grid.performItemClick(grid.getChildAt(index), position, grid.adapter.getItemId(position)))
+                }
+                waitUntil {
+                    var opened = false
+                    scenario.onActivity { host -> opened = videoName in text(host.window.decorView) }
+                    opened
+                }
+                scenario.onActivity { host ->
+                    val toolbarTitle = host.findViewById<TextView>(R.id.screen_title)
+                    assertTrue("Folder name must replace the Home title", toolbarTitle.text.toString() == folder)
+                    val back = host.findViewById<View>(R.id.toolbar_folder_back)
+                    assertTrue("Folder has a toolbar back action", back.isShown)
+                    assertFalse("Folder hides the main navigation dock", host.findViewById<View>(R.id.tab_dock_container).isShown)
+                    assertTrue("Folder shows its Play action", descendants(host.window.decorView)
+                        .any { it.isShown && it.contentDescription == "Play folder" })
+                    capture(host, "library-folder-detail.png")
+                    assertTrue(back.performClick())
+                    assertTrue("Returning restores the navigation dock", host.findViewById<View>(R.id.tab_dock_container).isShown)
+                    assertFalse("Home hides the folder back button", back.isShown)
+                    assertTrue(toolbarTitle.text == host.getString(R.string.library_title))
+                }
             }
         } finally {
+            audio?.let { resolver.delete(it, null, null) }
             resolver.delete(clip, null, null)
         }
     }
@@ -122,6 +171,23 @@ class HomeLibraryFirstLaunchTest {
             val event = MotionEvent.obtain(now, now + index * 32, action, x, positions[index], 0)
             try { host.dispatchTouchEvent(event) } finally { event.recycle() }
         }
+    }
+
+    private fun descendants(view: View): Sequence<View> = sequence {
+        yield(view)
+        if (view is ViewGroup) for (index in 0 until view.childCount) {
+            yieldAll(descendants(view.getChildAt(index)))
+        }
+    }
+
+    private fun silentWav(): ByteArray {
+        val samples = 800
+        return ByteBuffer.allocate(44 + samples * 2).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray(Charsets.US_ASCII)); putInt(36 + samples * 2)
+            put("WAVEfmt ".toByteArray(Charsets.US_ASCII)); putInt(16)
+            putShort(1); putShort(1); putInt(8_000); putInt(16_000); putShort(2); putShort(16)
+            put("data".toByteArray(Charsets.US_ASCII)); putInt(samples * 2)
+        }.array()
     }
 
     private fun waitUntil(where: () -> Boolean) {

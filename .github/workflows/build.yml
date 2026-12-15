@@ -40,3 +40,22 @@ jobs:
           name: unit-test-results
           path: app/build/test-results/testReleaseUnitTest/*.xml
           if-no-files-found: ignore
+      - name: Build a side-by-side test APK
+        if: github.ref_name == 'streamplayer-v1.7'
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle --no-daemon -PfiloraxPreview=true assembleRelease
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          aapt="$(find "$sdk/build-tools" -type f -name aapt | sort -V | tail -1)"
+          "$aapt" dump badging app/build/outputs/apk/release/app-release.apk | tee preview-badging.txt
+          grep -F "package: name='com.filorax.player.v17test'" preview-badging.txt
+          grep -F "application-label:'FiloraX Test'" preview-badging.txt
+          mkdir -p preview-dist
+          cp app/build/outputs/apk/release/app-release.apk preview-dist/FiloraX-Test-v1.7.apk
+      - uses: actions/upload-artifact@v4
+        if: github.ref_name == 'streamplayer-v1.7'
+        with:
+          name: FiloraX-Test-1.7
+          path: preview-dist/FiloraX-Test-v1.7.apk
+          if-no-files-found: error

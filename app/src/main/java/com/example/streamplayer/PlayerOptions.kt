@@ -85,7 +85,12 @@ internal class PlayerOptions(
     fun selectTrack(title: String, type: Int) {
         val p = host.controller ?: return
         if (type == C.TRACK_TYPE_AUDIO || type == C.TRACK_TYPE_TEXT) {
-            AudioTrackPicker.show(host, p, type)
+            val canImport = type == C.TRACK_TYPE_TEXT && !host.isPrivatePlayback
+            AudioTrackPicker.show(
+                host, p, type,
+                openLocal = if (canImport) host::browseSubtitles else null,
+                delay = if (canImport) subtitles.delayControl() else null,
+            )
             return
         }
         val choices = p.currentTracks.groups.filter { it.type == type }.flatMap { group ->

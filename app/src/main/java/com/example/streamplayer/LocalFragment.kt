@@ -17,6 +17,7 @@ import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.text.InputType
+import android.text.TextUtils
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import android.view.Gravity
 import android.view.View
@@ -30,6 +31,7 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
+import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.google.android.material.R as MaterialR
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -69,6 +71,7 @@ class LocalFragment : Fragment() {
     private lateinit var selectionBar: LinearLayout
     private lateinit var emptyState: LinearLayout
     private lateinit var emptyTitle: TextView
+    private lateinit var folderPlay: FloatingActionButton
     private lateinit var accessButton: MaterialButton
     private var loading = true
 
@@ -77,6 +80,7 @@ class LocalFragment : Fragment() {
         val resolver = requireContext().contentResolver
         val usable = uris.mapNotNull { uri ->
             try {
+                if (resolver.getType(uri)?.startsWith("audio/") == true) return@mapNotNull null
                 resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 StreamEntry(url = uri.toString())
             } catch (_: SecurityException) {
@@ -191,6 +195,14 @@ class LocalFragment : Fragment() {
         }
         val content = FrameLayout(c)
         content.addView(grid, FrameLayout.LayoutParams(-1, -1))
+        folderPlay = FloatingActionButton(c).apply {
+            contentDescription = "Play folder"
+            setImageResource(R.drawable.ic_play)
+            backgroundTintList = ColorStateList.valueOf(MaterialColors.getColor(this, androidx.appcompat.R.attr.colorPrimary))
+            imageTintList = ColorStateList.valueOf(MaterialColors.getColor(this, MaterialR.attr.colorOnPrimary))
+            visibility = View.GONE
+            setOnClickListener { playOpenFolder() }
+        }
         emptyTitle = TextView(c).apply {
             text = "Local media"
             gravity = Gravity.CENTER
@@ -216,6 +228,10 @@ class LocalFragment : Fragment() {
             addView(button("Browse files") { openDocuments() }, LinearLayout.LayoutParams(-2, -2))
         }
         content.addView(emptyState, FrameLayout.LayoutParams(-1, -1))
+        content.addView(folderPlay, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
+            marginEnd = dp(8)
+            bottomMargin = dp(10)
+        })
         surface.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
         box.addView(surface, LinearLayout.LayoutParams(-1, 0, 1f))
         return box
@@ -252,7 +268,27 @@ class LocalFragment : Fragment() {
         reload = null
         adapter = null
         libraryBack = null
+        (activity as? MainActivity)?.updateLibraryFolder(null)
         super.onDestroyView()
+    }
+
+    internal fun isLibraryVideo(url: String): Boolean = files.any { it.video && it.item.url == url }
+
+    internal val openFolderTitle: String?
+        get() = directory.trimEnd('/').substringAfterLast('/').takeIf(String::isNotBlank)
+
+    internal fun closeFolder(): Boolean {
+        if (directory.isEmpty()) return false
+        backUp()
+        return true
+    }
+
+    internal fun playOpenFolder(): Boolean {
+        if (directory.isEmpty()) return false
+        val queue = adapter?.items.orEmpty().filter { it.members == null }.map { it.item }
+        if (queue.isEmpty()) return false
+        host.playEntries(queue, startIndex = 0)
+        return true
     }
 
     private fun backUp() {
@@ -273,6 +309,9 @@ class LocalFragment : Fragment() {
         libraryBack?.isEnabled = selecting || query.isNotEmpty() || directory.isNotEmpty()
         selectionBar.visibility = if (selecting) View.VISIBLE else View.GONE
         addButton.isEnabled = picked.isNotEmpty()
+        folderPlay.visibility = if (!selecting && directory.isNotEmpty() &&
+            adapter?.items?.any { it.members == null } == true) View.VISIBLE else View.GONE
+        grid.setPadding(0, 0, 0, dp(if (folderPlay.visibility == View.VISIBLE) 84 else 22))
         adapter?.notifyDataSetChanged()
     }
 
@@ -284,12 +323,15 @@ class LocalFragment : Fragment() {
         reload = viewLifecycleOwner.lifecycleScope.launch {
             val rows = withContext(Dispatchers.IO) {
                 val seen = linkedMapOf<String, Row>()
-                for (entry in state.local) seen[entry.url] = readDocument(c, entry)
+                for (entry in state.local) {
+                    val mime = runCatching { c.contentResolver.getType(Uri.parse(entry.url)) }.getOrNull()
+                    if (mime?.startsWith("audio/") == true) continue
+                    val row = readDocument(c, entry)
+                    if (row.video) seen[entry.url] = row
+                }
                 val legacy = Build.VERSION.SDK_INT < 33 && allowed(c, Manifest.permission.READ_EXTERNAL_STORAGE)
                 if (legacy || hasVideoAccess(c))
                     scan(c, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true).forEach { seen.putIfAbsent(it.item.url, it) }
-                if (legacy || Build.VERSION.SDK_INT >= 33 && allowed(c, Manifest.permission.READ_MEDIA_AUDIO))
-                    scan(c, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, false).forEach { seen.putIfAbsent(it.item.url, it) }
                 seen.values.toList()
             }
             files = rows
@@ -308,10 +350,10 @@ class LocalFragment : Fragment() {
     }
 
     private fun mediaPermissions() = if (Build.VERSION.SDK_INT >= 33)
-        arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO)
+        arrayOf(Manifest.permission.READ_MEDIA_VIDEO)
     else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
 
-    internal fun openDocuments() { documents.launch(arrayOf("video/*", "audio/*")) }
+    internal fun openDocuments() { documents.launch(arrayOf("video/*")) }
 
     internal fun openSearch() {
         val field = EditText(requireContext()).apply {
@@ -343,7 +385,8 @@ class LocalFragment : Fragment() {
         val filtered = files.filter {
             val path = it.path.trim('/').lowercase(Locale.ROOT)
             excluded.none { blocked -> path == blocked || path.startsWith("$blocked/") || (Build.VERSION.SDK_INT < 29 && (path.endsWith("/$blocked") || path.contains("/$blocked/"))) } &&
-                (query.isBlank() || it.item.title.contains(query, true) || it.path.contains(query, true))
+                (query.isBlank() || (it.item.title.contains(query, true) || it.path.contains(query, true)) &&
+                    (directory.isBlank() || it.path.startsWith(directory)))
         }
         val comparator = when (settings.localSort) {
             "duration" -> compareBy<Row> { it.duration }
@@ -359,10 +402,11 @@ class LocalFragment : Fragment() {
             settings.localView == "videos" -> visibleFiles.filter { it.video }
             else -> localRows(visibleFiles, settings.localView == "tree", order)
         }
-        val columns = if (settings.localLayout == "grid") if (resources.configuration.screenWidthDp >= 600) 3 else 2 else 1
+        val columns = if (directory.isEmpty() && settings.localLayout == "grid") if (resources.configuration.screenWidthDp >= 600) 3 else 2 else 1
         if (grid.numColumns != columns) grid.numColumns = columns
-        location.visibility = if (directory.isEmpty() && query.isEmpty()) View.GONE else View.VISIBLE
-        location.text = if (query.isNotEmpty()) "‹  $query" else "‹  ${directory.trimEnd('/').substringAfterLast('/')}"
+        location.visibility = if (query.isEmpty()) View.GONE else View.VISIBLE
+        location.text = "‹  $query"
+        host.updateLibraryFolder(openFolderTitle)
         val c = requireContext()
         val anyAccess = hasVideoAccess(c) || mediaPermissions().any { allowed(c, it) }
         val canRequestMore = mediaPermissions().any { !allowed(c, it) }
@@ -475,18 +519,19 @@ class LocalFragment : Fragment() {
                 else String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60)
             val settings = store.state.value.settings
             val folder = row.members != null
-            holder.layout(settings.localLayout == "grid", folder)
+            val detail = directory.isNotEmpty() && !folder
+            holder.layout(directory.isEmpty() && settings.localLayout == "grid", folder, detail)
             val fields = settings.localFields
             val history = store.state.value.history.firstOrNull { it.entry.url == row.item.url }
             val last = store.state.value.history.firstOrNull()?.entry?.url == row.item.url
             val ext = row.item.title.substringAfterLast('.', "")
             holder.duration.text = buildList {
-                if (row.members == null && "duration" in fields) add(durationText)
-                if (row.members == null && "size" in fields && row.bytes > 0) add(android.text.format.Formatter.formatShortFileSize(context, row.bytes))
+                if (!detail && row.members == null && "duration" in fields) add(durationText)
+                if (!detail && row.members == null && "size" in fields && row.bytes > 0) add(android.text.format.Formatter.formatShortFileSize(context, row.bytes))
                 if ("extension" in fields && row.members == null && ext.isNotEmpty()) add(ext.uppercase(Locale.ROOT))
                 if ("path" in fields && row.path.isNotEmpty()) add(row.path.trimEnd('/'))
-                if ("resolution" in fields && row.resolution.isNotEmpty()) add(row.resolution)
-                if ("playedProgress" in fields && history != null && row.duration > 0)
+                if (!detail && "resolution" in fields && row.resolution.isNotEmpty()) add(row.resolution)
+                if (!detail && "playedProgress" in fields && history != null && row.duration > 0)
                     add("${((history.positionMs.toDouble() / row.duration) * 100).toInt().coerceIn(0, 100)}% played")
                 if (last && settings.localLastPlayed) add("Last played")
                 if (row.members == null && row.addedAtMs > 0 && settings.localNewMediaDays > 0 &&
@@ -495,23 +540,30 @@ class LocalFragment : Fragment() {
             }.joinToString(" · ")
             holder.duration.visibility = if (holder.duration.text.isBlank()) View.GONE else View.VISIBLE
             holder.folderDuration.text = durationText
-            holder.folderDuration.visibility = if (folder && "folderDuration" in fields && seconds > 0) View.VISIBLE else View.GONE
+            holder.folderDuration.visibility = if (seconds > 0 &&
+                (detail || folder && "folderDuration" in fields)) View.VISIBLE else View.GONE
+            holder.playedProgress.visibility = if (detail && history != null && history.positionMs > 0 && row.duration > 0) View.VISIBLE else View.GONE
+            holder.playedProgress.progress = if (history != null && row.duration > 0)
+                ((history.positionMs.toDouble() / row.duration) * 1000).toInt().coerceIn(0, 1000) else 0
             holder.folderStats(buildList {
                 if (row.members != null) {
                     val noun = if (row.members.all { it.video }) "video" else "file"
                     add("${row.members.size} $noun" + if (row.members.size == 1) "" else "s")
                     if (row.bytes > 0) add(android.text.format.Formatter.formatShortFileSize(context, row.bytes))
+                } else if (detail) {
+                    if (row.bytes > 0) add(android.text.format.Formatter.formatShortFileSize(context, row.bytes))
+                    if (row.resolution.isNotBlank()) add(row.resolution)
                 }
             })
             holder.check.visibility = if (selecting) View.VISIBLE else View.GONE
             holder.check.isChecked = (row.members ?: listOf(row)).all { it.item.url in picked }
             holder.card.setCardBackgroundColor(if (holder.check.isChecked) {
                 MaterialColors.layer(holder.card, MaterialR.attr.colorSurface, androidx.appcompat.R.attr.colorPrimary, 0.14f)
-            } else if (folder) android.graphics.Color.TRANSPARENT else localFill(holder.card))
-            holder.card.strokeWidth = if (folder) 0 else dp(1)
+            } else if (folder || detail) android.graphics.Color.TRANSPARENT else localFill(holder.card))
+            holder.card.strokeWidth = if (folder || detail) 0 else dp(1)
             val url = row.item.url
             holder.thumbnail.tag = url
-            val thumbnail = row.members != null || "thumbnail" in fields
+            val thumbnail = detail || row.members != null || "thumbnail" in fields
             holder.thumbnail.visibility = if (thumbnail) View.VISIBLE else View.GONE
             holder.thumbnail.setImageResource(if (row.members != null) R.drawable.ic_local_folder_tile else if (row.video) fallbackVideo else fallbackAudio)
             holder.thumbnail.scaleType = if (folder) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_INSIDE
@@ -567,6 +619,13 @@ class LocalFragment : Fragment() {
             setTextColor(android.graphics.Color.WHITE)
             background = GradientDrawable().apply { cornerRadius = dp(5).toFloat(); setColor(0xD9100D0C.toInt()) }
         }
+        val playedProgress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000
+            visibility = View.GONE
+            progressTintList = ColorStateList.valueOf(MaterialColors.getColor(this, androidx.appcompat.R.attr.colorPrimary))
+            progressBackgroundTintList = ColorStateList.valueOf(MaterialColors.getColor(this, MaterialR.attr.colorSurfaceContainerHigh))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
         val title = TextView(context)
         val duration = TextView(context)
         val check = CheckBox(context)
@@ -599,6 +658,7 @@ class LocalFragment : Fragment() {
                 marginEnd = dp(8)
                 bottomMargin = dp(7)
             })
+            art.addView(playedProgress, FrameLayout.LayoutParams(-1, dp(4), Gravity.BOTTOM))
             content.addView(art, LinearLayout.LayoutParams(dp(58), dp(46)))
             labels.orientation = LinearLayout.VERTICAL
             labels.setPaddingRelative(dp(12), 0, 0, 0)
@@ -631,15 +691,19 @@ class LocalFragment : Fragment() {
             }
         }
 
-        fun layout(grid: Boolean, folder: Boolean) {
+        fun layout(grid: Boolean, folder: Boolean, detail: Boolean) {
             content.orientation = if (grid) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             content.gravity = if (grid) Gravity.START else Gravity.CENTER_VERTICAL
-            content.setPaddingRelative(dp(if (folder) 2 else 14), dp(5), dp(12), dp(5))
+            content.setPaddingRelative(dp(if (folder || detail) 2 else 14), dp(5), dp(8), dp(5))
             labels.setPaddingRelative(if (grid) 0 else dp(12), if (grid) dp(7) else 0, 0, 0)
-            art.layoutParams = if (grid) LinearLayout.LayoutParams(-1, dp(88))
+            val previewWidth = ((resources.configuration.screenWidthDp - 60) * .45f).toInt().coerceIn(96, 160)
+            art.layoutParams = if (detail) LinearLayout.LayoutParams(dp(previewWidth), dp((previewWidth * .625f).toInt()))
+                else if (grid) LinearLayout.LayoutParams(-1, dp(88))
                 else if (folder) LinearLayout.LayoutParams(dp(104), dp(78))
                 else LinearLayout.LayoutParams(dp(58), dp(46))
             labels.layoutParams = if (grid) LinearLayout.LayoutParams(-1, -2) else LinearLayout.LayoutParams(0, -2, 1f)
+            title.maxLines = if (detail) 1 else 2
+            title.ellipsize = if (detail) TextUtils.TruncateAt.END else null
             title.textSize = if (folder) 17f else 16f
             title.typeface = Typeface.create(if (folder) "sans-serif" else "sans-serif-medium", Typeface.NORMAL)
         }

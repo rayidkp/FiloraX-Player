@@ -9,15 +9,11 @@ import androidx.media3.ui.SubtitleView
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
-import android.widget.LinearLayout
-import android.widget.SeekBar
-import android.widget.TextView
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.io.File
 import java.util.Locale
 
@@ -92,39 +88,27 @@ internal class ExternalSubtitles(private val host: PlayerActivity, private val v
         }
     }
 
+    /** Scope every edit to the item that owned the file when the selector opened. */
+    fun delayControl(): SubtitleDelayControl? {
+        if (host.isPrivatePlayback) return null
+        val id = host.controller?.currentMediaItem?.mediaId ?: return null
+        val raw = sourceById.getString(id) ?: return null
+        val ext = extensionById.getString(id) ?: "srt"
+        return SubtitleDelayControl(delays.getInt(id, 0)) { millis ->
+            if (host.controller?.currentMediaItem?.mediaId == id) {
+                updateFile(id, Uri.parse(raw), ext, millis.coerceIn(-SubtitleDelayValue.LIMIT_MS, SubtitleDelayValue.LIMIT_MS),
+                    announce = false)
+            }
+        }
+    }
+
     fun delayDialog() {
-        val id = host.controller?.currentMediaItem?.mediaId
-        val raw = id?.let { sourceById.getString(it) }
-        if (id == null || raw == null) {
+        val delay = delayControl()
+        if (delay == null) {
             host.showMessage("Open an external subtitle file first")
             return
         }
-        val ext = extensionById.getString(id) ?: "srt"
-        val default = delays.getInt(id, 0)
-        val area = LinearLayout(host).apply {
-            orientation = LinearLayout.VERTICAL
-            val pad = (24 * resources.displayMetrics.density).toInt()
-            setPadding(pad, 0, pad, 0)
-        }
-        val label = TextView(host)
-        val seek = SeekBar(host).apply {
-            max = 100
-            progress = ((default + 5_000) / 100).coerceIn(0, max)
-            contentDescription = "Subtitle delay"
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
-                    label.text = "%+.1f s".format((progress - 50) / 10.0)
-                }
-                override fun onStartTrackingTouch(bar: SeekBar) = Unit
-                override fun onStopTrackingTouch(bar: SeekBar) = Unit
-            })
-        }
-        label.text = "%+.1f s".format(default / 1000.0)
-        area.addView(label)
-        area.addView(seek, LinearLayout.LayoutParams(-1, -2))
-        MaterialAlertDialogBuilder(host).setTitle("External subtitle delay").setView(area)
-            .setPositiveButton("Apply") { _, _ -> updateFile(id, Uri.parse(raw), ext, (seek.progress - 50) * 100) }
-            .setNegativeButton(android.R.string.cancel, null).show()
+        AudioTrackPicker.showDelay(host, delay)
     }
 
     fun styleDialog() {
@@ -178,7 +162,7 @@ internal class ExternalSubtitles(private val host: PlayerActivity, private val v
         }
     }
 
-    private fun updateFile(id: String, source: Uri, ext: String, offset: Int) {
+    private fun updateFile(id: String, source: Uri, ext: String, offset: Int, announce: Boolean = true) {
         val seq = ++request
         val charset = preferences.encoding
         Thread({
@@ -230,7 +214,7 @@ internal class ExternalSubtitles(private val host: PlayerActivity, private val v
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                     .clearOverridesOfType(C.TRACK_TYPE_TEXT).build()
                 if (player.playbackState == androidx.media3.common.Player.STATE_IDLE) player.prepare()
-                host.showMessage("Subtitles loaded")
+                if (announce) host.showMessage("Subtitles loaded")
             }
         }, "subtitle-file").start()
     }

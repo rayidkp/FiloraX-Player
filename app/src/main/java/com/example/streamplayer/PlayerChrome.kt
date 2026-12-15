@@ -266,11 +266,13 @@ internal class PlayerChrome(
         if (hidden) show() else if (!forceControls) setVisible(false)
     }
 
-    private fun setVisible(value: Boolean) {
+    fun hideForGesture() { if (!hidden && !locked && !suppressed) setVisible(false, immediate = true) }
+
+    private fun setVisible(value: Boolean, immediate: Boolean = false) {
         hidden = !value
         val normal = value && !locked && !suppressed
         val lock = value && locked && !suppressed
-        listOf(header, footer, transport).forEach { fadeVisibility(it, normal, immediate = locked || suppressed) }
+        listOf(header, footer, transport).forEach { fadeVisibility(it, normal, immediate = immediate || locked || suppressed) }
         fadeVisibility(lockBadge, lock, immediate = !locked || suppressed)
         handler.removeCallbacks(hide)
         handler.removeCallbacks(tick)

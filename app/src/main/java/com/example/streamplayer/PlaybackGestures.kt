@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
+import android.view.ViewConfiguration
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackParameters
@@ -21,6 +22,8 @@ internal class PlaybackGestures(private val host: PlayerActivity) {
     private val audio = host.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private enum class Direction { None, Seek, Volume, Brightness }
     private var direction = Direction.None
+    private val touchSlop = ViewConfiguration.get(host).scaledTouchSlop.toFloat()
+    private var acceptedSingleDown = -1L
     private var startVolume = 0f
     private var startBrightness = .5f
     private var startPosition = 0L
@@ -46,7 +49,9 @@ internal class PlaybackGestures(private val host: PlayerActivity) {
             seekPosition = null
             focusX = detector.focusX
             focusY = detector.focusY
-            return preferences.pinchZoom || preferences.pan
+            val enabled = preferences.pinchZoom || preferences.pan
+            if (enabled) host.showCurrentZoom()
+            return enabled
         }
 
         override fun onScale(detector: ScaleGestureDetector): Boolean {
@@ -66,40 +71,42 @@ internal class PlaybackGestures(private val host: PlayerActivity) {
         override fun onDown(event: MotionEvent): Boolean = true
 
         override fun onSingleTapConfirmed(event: MotionEvent): Boolean {
-            if (!pinched && !host.locked && !host.isInPictureInPictureMode) host.toggleController()
+            if (event.downTime != acceptedSingleDown && !pinched && !host.locked &&
+                !host.isInPictureInPictureMode) host.toggleController()
+            return true
+        }
+
+        override fun onSingleTapUp(event: MotionEvent): Boolean {
+            val player = host.controller ?: return true
+            val location = event.x / width()
+            val side = if (location < .5f) -1L else 1L
+            val now = SystemClock.elapsedRealtime()
+            val mode = preferences.doubleTap
+            // Once a double tap starts a sequence, every nearby tap on the same side adds a step.
+            if (!host.locked && !host.isInPictureInPictureMode &&
+                (mode == "seek" || mode == "both" && location !in 0.33f..0.67f) &&
+                lastDoubleDirection * side > 0L && now - lastTapTime in 0L..430L &&
+                lastDoubleItem == player.currentMediaItem?.mediaId && player.isCurrentMediaItemSeekable) {
+                acceptedSingleDown = event.downTime
+                tapSeek(player, side)
+            }
             return true
         }
 
         override fun onDoubleTap(event: MotionEvent): Boolean {
             val player = host.controller ?: return true
             if (host.locked || host.isInPictureInPictureMode) return true
-            val settings = preferences
+            val mode = preferences.doubleTap
             val location = event.x / width()
-            if (settings.doubleTap == "off") {
+            if (mode == "off") {
                 host.toggleController()
                 return true
             }
-            if (settings.doubleTap == "play" || (settings.doubleTap == "both" && location in 0.33f..0.67f)) {
+            if (mode == "play" || (mode == "both" && location in 0.33f..0.67f)) {
                 host.togglePlaybackState()
                 return true
             }
-            if (!player.isCurrentMediaItemSeekable) return true
-            val diff = settings.seekSeconds * (if (location < .5f) -1000L else 1000L)
-            val now = SystemClock.elapsedRealtime()
-            val itemId = player.currentMediaItem?.mediaId
-            val repeating = diff == lastDoubleDirection && now - lastTapTime < 700L && itemId == lastDoubleItem
-            val observed = player.currentPosition
-            val baseline = lastDoubleTarget?.takeIf { repeating && abs(it - observed) < abs(diff) * 2L } ?: observed
-            val goal = (baseline + diff).coerceIn(0L, duration(player) ?: Long.MAX_VALUE)
-            player.seekTo(goal)
-            repeatedSeek = (if (repeating) repeatedSeek else 0L) + goal - baseline
-            lastTapTime = now
-            lastDoubleTarget = goal
-            lastDoubleDirection = diff
-            lastDoubleItem = itemId
-            val sign = if (diff > 0L) "+" else "−"
-            val side = if (diff > 0L) GestureFeedback.Side.Right else GestureFeedback.Side.Left
-            host.showGestureFeedback(side, "$sign${abs(repeatedSeek) / 1000} s")
+            if (player.isCurrentMediaItemSeekable) tapSeek(player, if (location < .5f) -1L else 1L)
             return true
         }
 
@@ -113,7 +120,7 @@ internal class PlaybackGestures(private val host: PlayerActivity) {
             val original = player.playbackParameters
             temporarySpeed = player to original
             player.playbackParameters = original.withSpeed(rate)
-            host.showGestureFeedback(GestureFeedback.Side.Center, "${rate}×", keepVisible = true)
+            host.showGestureFeedback(GestureFeedback.Style.Speed, "${rate}×")
         }
 
         override fun onScroll(first: MotionEvent?, current: MotionEvent, dx: Float, dy: Float): Boolean {
@@ -128,11 +135,17 @@ internal class PlaybackGestures(private val host: PlayerActivity) {
             val w = width()
             val h = host.window.decorView.height.coerceAtLeast(1)
             if (direction == Direction.None) {
+                val ax = abs(x)
+                val ay = abs(y)
+                val dominant = maxOf(ax, ay)
+                if (dominant < touchSlop * 1.35f ||
+                    dominant < minOf(ax, ay) * 1.23f && dominant < touchSlop * 2.6f) return true
                 direction = when {
-                    abs(x) > abs(y) -> Direction.Seek
+                    ax >= ay -> Direction.Seek
                     first.x >= w / 2f -> Direction.Volume
                     else -> Direction.Brightness
                 }
+                lastTapTime = 0L
             }
             val settings = preferences
             when (direction) {
@@ -142,24 +155,45 @@ internal class PlaybackGestures(private val host: PlayerActivity) {
                     val position = (startPosition + (x / w * span * settings.seekSensitivity * 2f).toLong())
                         .coerceIn(0L, duration ?: Long.MAX_VALUE)
                     seekPosition = position
-                    val offset = position - startPosition
-                    val sign = if (offset < 0) "−" else "+"
-                    host.showGestureFeedback(GestureFeedback.Side.Center,
-                        "${formatPlayerTime(position)}  ($sign${formatPlayerTime(abs(offset))})",
-                        duration?.let { position.toFloat() / it })
+                    host.showGestureFeedback(
+                        GestureFeedback.Style.Scrub,
+                        formatSeekDelta(position - startPosition),
+                        "${formatPlayerTime(position)} / ${duration?.let(::formatPlayerTime) ?: "—"}",
+                        duration?.let { position.toFloat() / it },
+                    )
                 }
                 Direction.Volume -> if (settings.volumeSwipe) updateVolume(y / h * settings.volumeSensitivity * 2f)
                 Direction.Brightness -> if (settings.brightnessSwipe) {
                     val amount = (startBrightness - y / h * 3.6f * settings.brightnessSensitivity).coerceIn(.02f, 1f)
                     host.applyGestureBrightness(amount)
-                    host.showGestureFeedback(GestureFeedback.Side.Left,
-                        "☀  ${(amount * 100).roundToInt()}%", amount)
+                    val percent = (amount * 100).roundToInt()
+                    host.showGestureFeedback(GestureFeedback.Style.Brightness, "$percent%", progress = amount, level = percent)
                 }
                 Direction.None -> Unit
             }
             return true
         }
     })
+
+    private fun tapSeek(player: Player, side: Long) {
+        val diff = preferences.seekSeconds * 1000L * side
+        val now = SystemClock.elapsedRealtime()
+        val item = player.currentMediaItem?.mediaId
+        val repeat = diff == lastDoubleDirection && item == lastDoubleItem && now - lastTapTime in 0L..700L
+        val observed = player.currentPosition
+        val baseline = lastDoubleTarget?.takeIf { repeat && abs(it - observed) < abs(diff) * 2L } ?: observed
+        val goal = (baseline + diff).coerceIn(0L, duration(player) ?: Long.MAX_VALUE)
+        player.seekTo(goal)
+        repeatedSeek = (if (repeat) repeatedSeek else 0L) + goal - baseline
+        lastDoubleTarget = goal
+        lastDoubleDirection = diff
+        lastDoubleItem = item
+        lastTapTime = now
+        host.showGestureFeedback(
+            if (side < 0L) GestureFeedback.Style.Back else GestureFeedback.Style.Forward, formatSeekDelta(repeatedSeek),
+        )
+        if (!down) host.releaseGestureFeedback()
+    }
 
     private fun updateVolume(distance: Float) {
         if (audio.isVolumeFixed) return
@@ -177,7 +211,8 @@ internal class PlaybackGestures(private val host: PlayerActivity) {
         pendingBoost = boost.takeIf { host.volumeBoostEnabled }
         if (SystemClock.elapsedRealtime() - lastBoostWrite >= 55L) flushBoost()
         val shown = if (boost > 100) boost else (volume - min) * 100 / range
-        host.showGestureFeedback(GestureFeedback.Side.Right, "Vol  $shown%", shown / 100f)
+        host.showGestureFeedback(GestureFeedback.Style.Volume, "$shown%", progress = shown / 100f,
+            level = shown, muted = host.controller?.volume == 0f || shown == 0)
     }
 
     private fun flushBoost() {
@@ -194,7 +229,6 @@ internal class PlaybackGestures(private val host: PlayerActivity) {
         if (host.controller === player) {
             player.playbackParameters = original
         }
-        host.hideGestureFeedback()
     }
 
     private fun headsetConnected(): Boolean = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
@@ -241,8 +275,13 @@ internal class PlaybackGestures(private val host: PlayerActivity) {
             if (p != null && p.currentMediaItem?.mediaId == streamId) seekPosition?.let(p::seekTo)
         }
         if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
-            if (event.actionMasked == MotionEvent.ACTION_UP) flushBoost()
-            else pendingBoost = null
+            if (event.actionMasked == MotionEvent.ACTION_UP) {
+                flushBoost()
+                host.releaseGestureFeedback()
+            } else {
+                pendingBoost = null
+                host.hideGestureFeedback()
+            }
             releaseTemporarySpeed()
             seekPosition = null
             down = false
@@ -259,6 +298,7 @@ internal class PlaybackGestures(private val host: PlayerActivity) {
         seekPosition = null
         lastDoubleTarget = null
         lastTapTime = 0L
+        host.hideGestureFeedback()
     }
 
     private fun cancelDetector(detector: GestureDetector) = cancellation { detector.onTouchEvent(it) }
@@ -283,3 +323,5 @@ internal fun formatPlayerTime(ms: Long): String {
     return if (seconds >= 3600) "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60)
     else "%02d:%02d".format(seconds / 60, seconds % 60)
 }
+
+internal fun formatSeekDelta(ms: Long): String = (if (ms < 0L) "−" else "+") + formatPlayerTime(abs(ms))

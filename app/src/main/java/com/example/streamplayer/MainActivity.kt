@@ -56,6 +56,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        findViewById<View>(R.id.toolbar_folder_back).setOnClickListener { library()?.closeFolder() }
         findViewById<View>(R.id.toolbar_search).setOnClickListener { library()?.openSearch() }
         findViewById<View>(R.id.toolbar_quick_settings).setOnClickListener { library()?.openQuickSettings() }
         findViewById<View>(R.id.library_play).apply {
@@ -164,14 +165,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    internal fun updateLibraryFolder(title: String?) {
+        if (::nav.isInitialized && library()?.openFolderTitle == title) updateHeader()
+    }
+
     private fun updateHeader() {
         val overlay = supportFragmentManager.findFragmentById(R.id.tab_content)
         val settings = overlay is SettingsFragment
         val locked = overlay is LockedFolderFragment
+        val openFolder = (overlay as? LocalFragment)?.openFolderTitle
         val label = when {
             settings -> getString(R.string.tab_settings)
             locked -> "Locked folder"
-            overlay is LocalFragment -> getString(R.string.library_title)
+            overlay is LocalFragment -> openFolder ?: getString(R.string.library_title)
             else -> nav.menu.findItem(selectedTab).title
         }
         findViewById<android.widget.TextView>(R.id.screen_title).text = label
@@ -183,9 +189,10 @@ class MainActivity : AppCompatActivity() {
         val home = overlay is LocalFragment
         findViewById<View>(R.id.toolbar_search).isVisible = home
         findViewById<View>(R.id.toolbar_quick_settings).isVisible = home
-        findViewById<View>(R.id.library_play).isVisible = home
+        findViewById<View>(R.id.toolbar_folder_back).isVisible = home && openFolder != null
+        findViewById<View>(R.id.library_play).isVisible = home && openFolder == null
         findViewById<View>(R.id.tab_dock_container).apply {
-            isVisible = !settings && !locked
+            isVisible = !settings && !locked && openFolder == null
             val surface = MaterialColors.getColor(this, if (home) MaterialR.attr.colorSurfaceContainerLowest else MaterialR.attr.colorSurface)
             setBackgroundColor(surface)
             window.navigationBarColor = surface
@@ -198,8 +205,9 @@ class MainActivity : AppCompatActivity() {
         supportFragmentManager.findFragmentById(R.id.tab_content) as? LocalFragment
 
     private fun playLastLocal() {
+        val local = library()
         val entry = store.state.value.history.firstOrNull {
-            Uri.parse(it.entry.url).scheme in setOf("file", "content") && isOrdinaryEntry(it.entry)
+            isOrdinaryEntry(it.entry) && local?.isLibraryVideo(it.entry.url) == true
         }?.entry
         if (entry != null) playEntries(listOf(entry)) else library()?.openDocuments()
     }

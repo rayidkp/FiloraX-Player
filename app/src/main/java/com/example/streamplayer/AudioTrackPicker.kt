@@ -1,158 +1,302 @@
 package com.example.streamplayer
 
+import android.app.Dialog
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.text.InputType
 import android.view.Gravity
-import android.view.ViewGroup
-import android.widget.ImageView
+import android.view.View
+import android.view.Window
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.annotation.OptIn
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.C
-import androidx.media3.common.Format
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
+import com.google.android.material.R as MaterialR
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import java.util.Locale
-import kotlin.math.min
+import com.google.android.material.radiobutton.MaterialRadioButton
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
+import kotlin.math.roundToInt
 
+internal data class SubtitleDelayControl(val millis: Int, val apply: (Int) -> Unit)
+
+@OptIn(UnstableApi::class)
 internal object AudioTrackPicker {
-    private data class Item(val group: Tracks.Group?, val index: Int, val title: String, val detail: String = "", val disabled: Boolean = false)
+    private data class Item(val name: String, val group: Tracks.Group? = null, val index: Int = -1, val disable: Boolean = false)
 
-    fun show(host: PlayerActivity, player: Player, type: Int) {
-        val subtitles = type == C.TRACK_TYPE_TEXT
-        val tracks = player.currentTracks.groups.filter { it.type == type }.flatMap { group ->
-            (0 until group.length).filter(group::isTrackSupported).map { group to it }
-        }.mapIndexed { n, (group, index) ->
-            val format = group.getTrackFormat(index)
-            val language = language(format.language)
-            val title = format.label?.trim()?.takeIf { it.isNotEmpty() } ?: language ?: "Track ${n + 1}"
-            val details = if (subtitles) {
-                listOfNotNull(language?.takeUnless { it.equals(title, ignoreCase = true) },
-                    "Forced".takeIf { (format.selectionFlags and C.SELECTION_FLAG_FORCED) != 0 })
-            } else {
-                listOfNotNull(language?.takeUnless { it.equals(title, ignoreCase = true) }, codec(format), channels(format.channelCount))
+    fun show(
+        host: PlayerActivity, player: Player, type: Int,
+        openLocal: (() -> Unit)? = null, delay: SubtitleDelayControl? = null,
+    ): Dialog {
+        val text = type == C.TRACK_TYPE_TEXT
+        val items = buildList {
+            add(Item("Disable", disable = true))
+            add(Item("Auto"))
+            for (group in player.currentTracks.groups.filter { it.type == type }) {
+                for (i in 0 until group.length) {
+                    if (!group.isTrackSupported(i)) continue
+                    val format = group.getTrackFormat(i)
+                    val ordinal = size - 1
+                    add(Item(if (text) TrackLabels.subtitle(format, ordinal) else TrackLabels.audio(format, ordinal), group, i))
+                }
             }
-            Item(group, index, title, details.joinToString(" · "))
         }
-        val choices = buildList {
-            add(Item(null, -1, "Auto"))
-            if (subtitles) add(Item(null, -1, "Off", disabled = true))
-            addAll(tracks)
+        val params = player.trackSelectionParameters
+        val override = params.overrides.values.firstOrNull { it.mediaTrackGroup.type == type }
+        val checked = if (type in params.disabledTrackTypes) 0 else items.indexOfFirst {
+            val group = it.group ?: return@indexOfFirst false
+            if (override != null) group.mediaTrackGroup == override.mediaTrackGroup && it.index in override.trackIndices
+            else group.isTrackSelected(it.index)
+        }.takeIf { it >= 0 } ?: 1
+
+        val card = TrackPanel(host, if (text) "Subtitles" else "Audio tracks")
+        items.forEachIndexed { index, item ->
+            card.addRadio(item.name, index == checked) {
+                val selection = player.trackSelectionParameters.buildUpon()
+                    .clearOverridesOfType(type)
+                    .setTrackTypeDisabled(type, item.disable)
+                item.group?.let { selection.setOverrideForType(TrackSelectionOverride(it.mediaTrackGroup, item.index)) }
+                player.trackSelectionParameters = selection.build()
+                host.rememberCurrentTrackSelection(type)
+                card.dismiss()
+            }
         }
-        val parameters = player.trackSelectionParameters
-        val active = parameters.overrides.values.firstOrNull { it.mediaTrackGroup.type == type }
-        val selection = if (subtitles && type in parameters.disabledTrackTypes) 1 else choices.indexOfFirst {
-            active != null && it.group?.mediaTrackGroup == active.mediaTrackGroup && it.index in active.trackIndices
-        }.coerceAtLeast(0)
-        val surface = MaterialColors.getColor(host, com.google.android.material.R.attr.colorOnSurface, Color.WHITE)
-        val accent = MaterialColors.getColor(host, androidx.appcompat.R.attr.colorPrimary, 0xffffd760.toInt())
-        fun dp(value: Int) = (value * host.resources.displayMetrics.density).toInt()
-        lateinit var dialog: androidx.appcompat.app.AlertDialog
-        val area = LinearLayout(host).apply {
+        if (text && !host.isPrivatePlayback && openLocal != null) {
+            card.addDelay(delay)
+            card.addPill("Open local subtitle") {
+                card.dismiss()
+                openLocal()
+            }
+        }
+        return card.show()
+    }
+
+    fun showDelay(host: PlayerActivity, delay: SubtitleDelayControl): Dialog {
+        val card = TrackPanel(host, "Subtitle delay")
+        card.addDelay(delay)
+        return card.show()
+    }
+
+    private class TrackPanel(private val host: PlayerActivity, name: String) {
+        private val dialog = Dialog(host)
+        private val labelColor = MaterialColors.getColor(host, MaterialR.attr.colorOnSurface, Color.WHITE)
+        private val accent = MaterialColors.getColor(host, MaterialR.attr.colorPrimary, 0xffb9c6ef.toInt())
+        private val surface = MaterialColors.getColor(host, MaterialR.attr.colorSurface, 0xff151517.toInt())
+        private val content = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), 0, dp(12), dp(10))
+            setPadding(dp(16), dp(12), dp(16), dp(14))
+            isFocusableInTouchMode = true
+            clipToOutline = true
+            background = GradientDrawable().apply {
+                cornerRadius = dp(23).toFloat()
+                setColor(surface)
+            }
         }
-        for ((i, item) in choices.withIndex()) {
-            val checked = i == selection
-            val row = LinearLayout(host).apply {
+        private val choices = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
+        private val list = ScrollView(host).apply {
+            visibility = View.GONE
+            isFillViewport = false
+            addView(choices, android.widget.FrameLayout.LayoutParams(-1, -2))
+        }
+
+        init {
+            dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+            dialog.setContentView(content)
+            dialog.setCanceledOnTouchOutside(true)
+            content.addView(TextView(host).apply {
+                text = name
+                textSize = 24f
+                setTextColor(labelColor)
+                setTypeface(typeface, Typeface.BOLD)
                 gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = dp(48)
-                setPadding(dp(10), dp(4), dp(10), dp(4))
-                isClickable = true
-                isFocusable = true
-                isSelected = checked
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(10).toFloat()
-                    setColor(if (checked) (accent and 0x00ffffff) or 0x24000000 else Color.TRANSPARENT)
-                }
-                contentDescription = listOf(item.title, item.detail).filter(String::isNotBlank).joinToString(", ")
-                setOnClickListener {
-                    val parameters = player.trackSelectionParameters.buildUpon()
-                        .clearOverridesOfType(type)
-                        .setTrackTypeDisabled(type, item.disabled)
-                    item.group?.let { parameters.setOverrideForType(TrackSelectionOverride(it.mediaTrackGroup, item.index)) }
-                    player.trackSelectionParameters = parameters.build()
-                    host.rememberCurrentTrackSelection(type)
-                    dialog.dismiss()
+                minHeight = dp(48)
+                ViewCompat.setAccessibilityHeading(this, true)
+            })
+            content.addView(list, LinearLayout.LayoutParams(-1, -2, 1f))
+        }
+
+        fun addRadio(label: String, checked: Boolean, select: () -> Unit) {
+            list.visibility = View.VISIBLE
+            val radio = MaterialRadioButton(host).apply {
+                text = label
+                isChecked = checked
+                textSize = 15f
+                buttonTintList = ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                    intArrayOf(accent, labelColor),
+                )
+                setTextColor(labelColor)
+                minHeight = dp(46)
+                compoundDrawablePadding = dp(8)
+                maxLines = 3
+                setOnClickListener { select() }
+            }
+            choices.addView(radio, LinearLayout.LayoutParams(-1, -2))
+            if (checked) list.post {
+                if (radio.bottom > list.height) list.scrollTo(0, radio.top)
+            }
+        }
+
+        fun addPill(label: String, run: () -> Unit) {
+            content.addView(MaterialButton(host).apply {
+                text = label
+                isAllCaps = false
+                cornerRadius = dp(24)
+                backgroundTintList = ColorStateList.valueOf(accent)
+                setTextColor(MaterialColors.getColor(host, MaterialR.attr.colorOnPrimary, Color.BLACK))
+                minHeight = dp(48)
+                setOnClickListener { run() }
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        }
+
+        fun addDelay(delay: SubtitleDelayControl?) {
+            val bar = LinearLayout(host).apply { gravity = Gravity.CENTER_VERTICAL }
+            val field = TextInputLayout(host).apply {
+                hint = "Subtitle delay"
+                boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+                suffixText = "s"
+                setBoxCornerRadii(dp(14).toFloat(), dp(14).toFloat(), dp(14).toFloat(), dp(14).toFloat())
+                isEnabled = delay != null
+            }
+            val input = TextInputEditText(field.context).apply {
+                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
+                imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                setSingleLine(true)
+                setText(SubtitleDelayValue.format(delay?.millis ?: 0))
+                isEnabled = delay != null
+            }
+            field.addView(input, LinearLayout.LayoutParams(-1, -2))
+            var value = delay?.millis ?: 0
+            var applied = value
+            val applyFromButtons = Runnable {
+                if (value != applied) {
+                    delay?.apply?.invoke(value)
+                    applied = value
                 }
             }
-            val text = LinearLayout(host).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(TextView(host).apply {
-                    this.text = item.title
-                    textSize = 15f
-                    maxLines = 2
-                    setTextColor(surface)
-                    if (checked) setTypeface(typeface, Typeface.BOLD)
-                    importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                })
-                if (item.detail.isNotBlank()) addView(TextView(host).apply {
-                    this.text = item.detail
-                    textSize = 12f
-                    maxLines = 2
-                    setTextColor((surface and 0x00ffffff) or 0xb5000000.toInt())
-                    importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                })
+            fun bump(increment: Int) {
+                val current = SubtitleDelayValue.parse(input.text?.toString().orEmpty()) ?: value
+                value = (current + increment).coerceIn(-SubtitleDelayValue.LIMIT_MS, SubtitleDelayValue.LIMIT_MS)
+                input.setText(SubtitleDelayValue.format(value))
+                field.error = null
+                input.removeCallbacks(applyFromButtons)
+                input.postDelayed(applyFromButtons, 450L)
             }
-            row.addView(text, LinearLayout.LayoutParams(0, -2, 1f))
-            row.addView(ImageView(host).apply {
-                if (checked) {
-                    setImageResource(R.drawable.ic_audio_track_checked)
-                    imageTintList = ColorStateList.valueOf(accent)
+            fun submit(): Boolean {
+                val parsed = SubtitleDelayValue.parse(input.text?.toString().orEmpty())
+                if (parsed == null) {
+                    field.error = "Use −60 to 60 seconds"
+                    return false
                 }
-                importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, LinearLayout.LayoutParams(dp(22), dp(22)))
-            area.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(2) })
+                value = parsed
+                input.removeCallbacks(applyFromButtons)
+                applyFromButtons.run()
+                field.error = null
+                return true
+            }
+            input.setOnEditorActionListener { _, action, _ ->
+                if (action != EditorInfo.IME_ACTION_DONE) false
+                else if (!submit()) true
+                else {
+                    androidx.core.view.WindowInsetsControllerCompat(requireNotNull(dialog.window), input)
+                        .hide(WindowInsetsCompat.Type.ime())
+                    input.clearFocus()
+                    true
+                }
+            }
+            fun roundButton(label: String, description: String, step: Int) = MaterialButton(host).apply {
+                text = label
+                contentDescription = description
+                isAllCaps = false
+                textSize = 19f
+                setPadding(0, 0, 0, 0)
+                minWidth = dp(44)
+                cornerRadius = dp(24)
+                isEnabled = delay != null
+                setOnClickListener { bump(step) }
+            }
+            bar.addView(roundButton("−", "Decrease subtitle delay", -SubtitleDelayValue.STEP_MS),
+                LinearLayout.LayoutParams(dp(46), dp(48)).apply { marginEnd = dp(6) })
+            bar.addView(field, LinearLayout.LayoutParams(0, -2, 1f))
+            bar.addView(roundButton("+", "Increase subtitle delay", SubtitleDelayValue.STEP_MS),
+                LinearLayout.LayoutParams(dp(46), dp(48)).apply { marginStart = dp(6) })
+            content.addView(bar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+            if (delay != null) {
+                content.addView(TextView(host).apply {
+                    text = "Apply delay"
+                    minHeight = dp(48)
+                    gravity = Gravity.CENTER_VERTICAL or Gravity.END
+                    setTextColor(accent)
+                    setPadding(0, 0, dp(8), 0)
+                    val style = android.util.TypedValue()
+                    if (host.theme.resolveAttribute(android.R.attr.selectableItemBackground, style, true)) {
+                        setBackgroundResource(style.resourceId)
+                    }
+                    isFocusable = true
+                    setOnClickListener { submit() }
+                }, LinearLayout.LayoutParams(-1, -2))
+                dialog.setOnDismissListener {
+                    input.removeCallbacks(applyFromButtons)
+                    // A click on + or - is an explicit edit even if the panel is closed before debounce.
+                    applyFromButtons.run()
+                }
+            }
         }
-        val body = LinearLayout(host)
-        val scroll = ScrollView(host).apply { addView(area); isFillViewport = false }
-        val availableHeight = host.window.decorView.height.takeIf { it > 0 } ?: host.resources.displayMetrics.heightPixels
-        val maxHeight = min(dp(350), (availableHeight * .52f).toInt()).coerceAtLeast(dp(76))
-        body.addView(scroll, ViewGroup.LayoutParams(-1, if (choices.size * dp(51) > maxHeight) maxHeight else -2))
-        dialog = MaterialAlertDialogBuilder(host).setTitle(if (subtitles) "Subtitles" else "Audio")
-            .setView(body).create()
-        dialog.show()
-        if (selection > 0) scroll.post {
-            val selectedRow = area.getChildAt(selection)
-            if (selectedRow.bottom > scroll.height) scroll.scrollTo(0, selectedRow.top)
+
+        fun show(): Dialog {
+            // The panel owns only its window. The underlying fullscreen video stays visible and undimmed.
+            val window = requireNotNull(dialog.window)
+            window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+            val hostView = host.window.decorView
+            val safe = ViewCompat.getRootWindowInsets(hostView)?.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+            )
+            val width = hostView.width.takeIf { it > 0 } ?: host.resources.displayMetrics.widthPixels
+            val height = hostView.height.takeIf { it > 0 } ?: host.resources.displayMetrics.heightPixels
+            val wide = width > height && width >= dp(540)
+            val safeW = (width - (safe?.left ?: 0) - (safe?.right ?: 0)).coerceAtLeast(dp(240))
+            val safeH = (height - (safe?.top ?: 0) - (safe?.bottom ?: 0)).coerceAtLeast(dp(180))
+            val panelWidth = if (wide) (safeW * .45f).roundToInt().coerceIn(dp(265), dp(520))
+                else minOf(safeW - dp(16), dp(480))
+            val panelHeight = if (wide) safeH - dp(16) else minOf(dp(460), (safeH * .68f).roundToInt())
+            // Measure portrait content so a short audio list does not reserve empty space.
+            if (!wide) content.measure(
+                View.MeasureSpec.makeMeasureSpec(panelWidth, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(panelHeight, View.MeasureSpec.AT_MOST),
+            )
+            content.requestFocus()
+            dialog.show()
+            window.setGravity(if (wide) Gravity.RIGHT or Gravity.CENTER_VERTICAL else Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+            window.attributes = window.attributes.apply {
+                x = if (wide) dp(8) else 0
+                y = if (wide) 0 else dp(8)
+            }
+            window.setLayout(panelWidth, if (wide) panelHeight else content.measuredHeight.coerceAtLeast(dp(120)))
+            WindowInsetsControllerCompat(window, window.decorView).apply {
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.systemBars())
+            }
+            return dialog
         }
-    }
 
-    private fun language(code: String?): String? {
-        val clean = code?.trim()?.takeIf { it.isNotEmpty() && !it.equals("und", true) } ?: return null
-        val locale = Locale.forLanguageTag(clean.replace('_', '-'))
-        return locale.getDisplayLanguage(Locale.getDefault()).takeIf { it.isNotBlank() } ?: clean
-    }
-
-    private fun channels(count: Int) = when (count) {
-        1 -> "Mono"
-        2 -> "Stereo"
-        6 -> "5.1"
-        8 -> "7.1"
-        in 3..64 -> "$count ch"
-        else -> null
-    }
-
-    private fun codec(format: Format) = when (format.sampleMimeType) {
-        "audio/mp4a-latm" -> "AAC"
-        "audio/ac3" -> "AC-3"
-        "audio/eac3" -> "E-AC-3"
-        "audio/eac3-joc" -> "E-AC-3 Atmos"
-        "audio/ac4" -> "AC-4"
-        "audio/opus" -> "Opus"
-        "audio/vorbis" -> "Vorbis"
-        "audio/flac" -> "FLAC"
-        "audio/mpeg" -> "MP3"
-        "audio/raw" -> "PCM"
-        "audio/true-hd" -> "TrueHD"
-        "audio/vnd.dts" -> "DTS"
-        "audio/vnd.dts.hd" -> "DTS-HD"
-        else -> format.sampleMimeType?.removePrefix("audio/")?.takeUnless { it.isBlank() || it == "unknown" }
-            ?: format.codecs?.takeIf(String::isNotBlank)
+        fun dismiss() = dialog.dismiss()
+        private fun dp(value: Int) = (value * host.resources.displayMetrics.density).roundToInt()
     }
 }

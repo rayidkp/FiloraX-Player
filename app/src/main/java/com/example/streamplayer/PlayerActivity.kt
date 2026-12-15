@@ -536,9 +536,11 @@ class PlayerActivity : AppCompatActivity() {
             "lavender" -> ContextThemeWrapper(this, R.style.StreamPalette_Lavender)
             else -> null
         }
-        chrome.setAccentColor(MaterialColors.getColor(
+        val accent = MaterialColors.getColor(
             paletteContext ?: this, androidx.appcompat.R.attr.colorPrimary, 0xFFF6B3A9.toInt(),
-        ))
+        )
+        chrome.setAccentColor(accent)
+        gestureFeedback.setAccent(accent)
     }
 
     @Suppress("DEPRECATION")
@@ -620,13 +622,16 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     internal fun showGestureFeedback(
-        side: GestureFeedback.Side, message: String, progress: Float? = null, keepVisible: Boolean = false,
+        style: GestureFeedback.Style, label: String, detail: String = "", progress: Float? = null,
+        level: Int = 0, muted: Boolean = false,
     ) {
         if (!locked && !isInPictureInPictureMode && !persistentError) {
-            gestureFeedback.show(side, message, progress, keepVisible)
+            chrome.hideForGesture()
+            gestureFeedback.show(style, label, detail, progress, level, muted)
         }
     }
 
+    internal fun releaseGestureFeedback() = gestureFeedback.release()
     internal fun hideGestureFeedback() = gestureFeedback.hide()
 
     internal fun applyGestureBrightness(amount: Float) {
@@ -767,11 +772,14 @@ class PlayerActivity : AppCompatActivity() {
     internal fun scaleVideoBy(factor: Float) {
         if (locked || isInPictureInPictureMode || !factor.isFinite() || factor <= 0f) return
         val next = (videoZoom * factor).coerceIn(1f, MAX_VIDEO_ZOOM)
-        if (next == videoZoom) return
-        videoZoom = next
-        applyVideoZoom()
-        showGestureFeedback(GestureFeedback.Side.Center, "${(videoZoom * 100f).roundToInt()}%")
+        if (next != videoZoom) {
+            videoZoom = next
+            applyVideoZoom()
+        }
+        showGestureFeedback(GestureFeedback.Style.Zoom, "${(videoZoom * 100f).roundToInt()}%")
     }
+
+    internal fun showCurrentZoom() = showGestureFeedback(GestureFeedback.Style.Zoom, "${(videoZoom * 100f).roundToInt()}%")
 
     internal fun togglePlaybackState() = chrome.togglePlayback()
 

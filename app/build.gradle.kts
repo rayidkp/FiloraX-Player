@@ -3,18 +3,21 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val filoraxPreview = providers.gradleProperty("filoraxPreview").orNull == "true"
+
 android {
     namespace = "com.example.streamplayer"
     compileSdk {
         version = release(36) { minorApiLevel = 1 }
     }
     defaultConfig {
-        applicationId = "com.filorax.player"
+        applicationId = if (filoraxPreview) "com.filorax.player.v17test" else "com.filorax.player"
+        manifestPlaceholders["filoraxLabel"] = if (filoraxPreview) "FiloraX Test" else "@string/app_name"
         minSdk = 24
         targetSdk = 34
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 8
-        versionName = "1.6"
+        versionCode = 9
+        versionName = "1.7"
     }
     buildTypes {
         release {
