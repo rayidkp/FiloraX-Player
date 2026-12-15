@@ -30,4 +30,18 @@ class StreamJsonTest {
         assertEquals(current.history, imported.history)
         assertEquals(current.home, imported.home)
     }
+    @Test fun controllerAndPaletteSettingsSurviveBackupAndRestore() {
+        val settings = AppSettings(palette = "ocean", hiddenPlayerShortcuts = setOf("speed", "queue"))
+        val restored = StreamJson.restoreBackup(StreamJson.backup(LibraryState(settings)), LibraryState())
+        assertEquals(settings, restored.settings)
+        val noneHidden = settings.copy(hiddenPlayerShortcuts = emptySet())
+        assertEquals(noneHidden, StreamJson.decode(StreamJson.encode(LibraryState(noneHidden))).settings)
+    }
+    @Test fun oldBackupsGetCompactControllerAndClassicPalette() {
+        val old = org.json.JSONObject("""{"version":1,"settings":{"theme":"light"},"playlists":[]}""")
+        val settings = StreamJson.restoreBackup(old, LibraryState()).settings
+        assertEquals("light", settings.theme)
+        assertEquals("classic", settings.palette)
+        assertEquals(defaultHiddenPlayerShortcuts, settings.hiddenPlayerShortcuts)
+    }
 }

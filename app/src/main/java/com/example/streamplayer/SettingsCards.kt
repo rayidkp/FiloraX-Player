@@ -27,9 +27,9 @@ internal enum class SettingsSection(
     @DrawableRes val icon: Int,
     val preferences: List<SettingsPreference>,
 ) {
-    APPEARANCE("Appearance", "Theme", R.drawable.ic_settings_appearance, listOf(SettingsPreference.THEME)),
-    PLAYBACK("Playback", "Autoplay, resume, decoder", R.drawable.ic_settings_playback,
-        listOf(SettingsPreference.AUTOPLAY, SettingsPreference.RESUME, SettingsPreference.BACKGROUND, SettingsPreference.DECODER)),
+    APPEARANCE("Appearance", "Theme, color palette", R.drawable.ic_settings_appearance, listOf(SettingsPreference.THEME, SettingsPreference.PALETTE)),
+    PLAYBACK("Playback", "Player controls, autoplay, decoder", R.drawable.ic_settings_playback,
+        listOf(SettingsPreference.PLAYER_SHORTCUTS, SettingsPreference.AUTOPLAY, SettingsPreference.RESUME, SettingsPreference.BACKGROUND, SettingsPreference.DECODER)),
     NETWORK("Network", "User agent, buffer, timeout", R.drawable.ic_settings_network,
         listOf(SettingsPreference.USER_AGENT, SettingsPreference.CUSTOM_AGENT, SettingsPreference.BUFFER, SettingsPreference.TIMEOUT)),
     LANGUAGES("Audio & subtitles", "Preferred languages", R.drawable.ic_settings_captions,
@@ -40,6 +40,8 @@ internal enum class SettingsSection(
 
 internal enum class SettingsPreference(val label: String, val toggle: Boolean = false) {
     THEME("Theme"),
+    PALETTE("Color palette"),
+    PLAYER_SHORTCUTS("Player controls"),
     USER_AGENT("Default user agent"),
     CUSTOM_AGENT("Custom user agent"),
     BUFFER("Buffer size"),
@@ -56,6 +58,7 @@ internal enum class SettingsPreference(val label: String, val toggle: Boolean = 
 
     fun summary(value: AppSettings): String = when (this) {
         THEME -> value.theme.replaceFirstChar { it.uppercase() }
+        PALETTE -> playerPaletteLabels[value.palette] ?: "Classic"
         USER_AGENT -> value.defaultUserAgent
         CUSTOM_AGENT -> value.customUserAgent.ifBlank { "Not set" }
         BUFFER -> "${value.bufferMs / 1000} s"
@@ -174,7 +177,7 @@ internal class SettingsCards(private val root: LinearLayout) {
 
     fun update(settings: AppSettings, switch: (SettingsPreference, Boolean) -> Unit) {
         appearanceSummary?.let {
-            it.text = "${SettingsPreference.THEME.summary(settings)} theme"
+            it.text = "${SettingsPreference.THEME.summary(settings)} · ${SettingsPreference.PALETTE.summary(settings)}"
             appearanceCard?.contentDescription = "Appearance, ${it.text}"
         }
         for ((preference, row) in rows) {

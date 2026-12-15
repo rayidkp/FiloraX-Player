@@ -130,6 +130,14 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
                     update { it.copy(theme = keys[index]) }
                 }
             }
+            SettingsPreference.PALETTE -> {
+                val palettes = playerPaletteLabels.filterKeys { it != "dynamic" || StreamPalette.wallpaperAvailable() }
+                val keys = palettes.keys.toList()
+                choice(preference, palettes.values.toTypedArray(), keys.indexOf(current.palette)) { index ->
+                    update { it.copy(palette = keys[index]) }
+                }
+            }
+            SettingsPreference.PLAYER_SHORTCUTS -> selectPlayerShortcuts(current.hiddenPlayerShortcuts)
             SettingsPreference.USER_AGENT -> choice(preference, agentOptions, agentOptions.indexOf(current.defaultUserAgent)) { index ->
                 update { it.copy(defaultUserAgent = agentOptions[index]) }
             }
@@ -176,6 +184,27 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
                 dialog.dismiss()
             }
             .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun selectPlayerShortcuts(hidden: Set<String>) {
+        val options = PlayerChrome.SHORTCUT_IDS.entries.toList()
+        val checked = BooleanArray(options.size) { options[it].key !in hidden }
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(SettingsPreference.PLAYER_SHORTCUTS.label)
+            .setMultiChoiceItems(options.map { it.value }.toTypedArray(), checked) { _, index, value ->
+                checked[index] = value
+            }
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("Reset") { _, _ ->
+                update { it.copy(hiddenPlayerShortcuts = defaultHiddenPlayerShortcuts) }
+            }
+            .setPositiveButton("Save") { _, _ ->
+                update { state ->
+                    state.copy(hiddenPlayerShortcuts = options.filterIndexed { index, _ -> !checked[index] }
+                        .map { it.key }.toSet())
+                }
+            }
             .show()
     }
 

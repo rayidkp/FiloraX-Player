@@ -28,6 +28,14 @@ data class StreamPlaylist(
     val items: List<StreamEntry> = emptyList(),
 )
 data class HistoryEntry(val entry: StreamEntry, val playedAt: Long, val positionMs: Long)
+internal val defaultHiddenPlayerShortcuts = setOf(
+    "queue", "speed", "aspect", "repeat", "pip", "mute", "rotate", "audio_effects", "shuffle",
+)
+internal val playerPaletteLabels = linkedMapOf(
+    "classic" to "Classic", "dynamic" to "Wallpaper", "ocean" to "Ocean",
+    "forest" to "Forest", "lavender" to "Lavender",
+)
+
 data class AppSettings(
     val theme: String = "dark",
     val defaultUserAgent: String = "Default",
@@ -41,6 +49,8 @@ data class AppSettings(
     val subtitleLanguage: String = "",
     val audioLanguage: String = "",
     val localSort: String = "name",
+    val palette: String = "classic",
+    val hiddenPlayerShortcuts: Set<String> = defaultHiddenPlayerShortcuts,
 )
 data class LibraryState(
     val settings: AppSettings = AppSettings(),

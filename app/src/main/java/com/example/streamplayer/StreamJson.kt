@@ -30,6 +30,8 @@ object StreamJson {
         put("bufferMs", s.bufferMs); put("timeoutMs", s.timeoutMs); put("decoder", s.decoder)
         put("autoplayNext", s.autoplayNext); put("resumePlayback", s.resumePlayback); put("backgroundPlay", s.backgroundPlay)
         put("subtitleLanguage", s.subtitleLanguage); put("audioLanguage", s.audioLanguage); put("localSort", s.localSort)
+        put("palette", s.palette)
+        put("hiddenPlayerShortcuts", JSONArray(s.hiddenPlayerShortcuts.sorted()))
     }
     private fun settings(o: JSONObject) = AppSettings(
         theme = o.optString("theme", "dark"),
@@ -39,6 +41,11 @@ object StreamJson {
         autoplayNext = o.optBoolean("autoplayNext", true), resumePlayback = o.optBoolean("resumePlayback", true),
         backgroundPlay = o.optBoolean("backgroundPlay", false), subtitleLanguage = o.optString("subtitleLanguage"),
         audioLanguage = o.optString("audioLanguage"), localSort = o.optString("localSort", "name"),
+        palette = o.optString("palette", "classic").takeIf(playerPaletteLabels::containsKey) ?: "classic",
+        hiddenPlayerShortcuts = o.optJSONArray("hiddenPlayerShortcuts")?.let { stored ->
+            (0 until stored.length()).mapNotNull { stored.opt(it) as? String }
+                .filter { it.length in 1..32 }.take(32).toSet()
+        } ?: defaultHiddenPlayerShortcuts,
     )
     fun backup(s: LibraryState) = JSONObject().apply {
         put("version", 1); put("settings", settings(s.settings)); put("playlists", JSONArray(s.playlists.map(::playlist)))

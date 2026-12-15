@@ -38,7 +38,14 @@ internal class PlayerOptions(
         actions += "Aspect ratio" to {
             host.dialog("Aspect ratio", PlayerActivity.ASPECTS, host.aspect, host::setAspect)
         }
+        actions += (if (host.aspect == 1) "Fit to screen" else "Fill screen") to { host.cycleScreenFit() }
+        actions += "Reset zoom" to { host.resetVideoZoom() }
+        if (p.mediaItemCount > 1) {
+            actions += "Queue" to { host.showQueue() }
+            actions += (if (p.shuffleModeEnabled) "Disable shuffle" else "Enable shuffle") to { host.toggleShuffle() }
+        }
         actions += "Repeat" to { selectRepeat() }
+        actions += "Rotate video" to { host.rotatePlayback() }
         actions += "Follow device rotation" to { host.followDeviceRotation() }
         actions += (if (p.volume <= 0.001f) "Unmute" else "Mute") to { toggleMute() }
         actions += "Lock screen" to { host.setScreenLock(true) }
@@ -62,6 +69,10 @@ internal class PlayerOptions(
 
     fun selectTrack(title: String, type: Int) {
         val p = host.controller ?: return
+        if (type == C.TRACK_TYPE_AUDIO) {
+            AudioTrackPicker.show(host, p)
+            return
+        }
         val choices = p.currentTracks.groups.filter { it.type == type }.flatMap { group ->
             (0 until group.length).filter { group.isTrackSupported(it) }.map { index ->
                 val f = group.getTrackFormat(index)
@@ -71,8 +82,6 @@ internal class PlayerOptions(
                 if (type == C.TRACK_TYPE_VIDEO) {
                     if (f.height > 0) titleParts.add("${f.height}p")
                     if (f.bitrate > 0) titleParts.add("${f.bitrate / 1000} kbps")
-                } else if (type == C.TRACK_TYPE_AUDIO && f.channelCount > 0) {
-                    titleParts.add("${f.channelCount} ch")
                 }
                 if (titleParts.isEmpty()) titleParts.add("Track ${index + 1}")
                 Choice(group, index, titleParts.joinToString(" · "))

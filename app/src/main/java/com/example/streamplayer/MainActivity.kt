@@ -21,10 +21,15 @@ class MainActivity : AppCompatActivity() {
     internal val store by lazy { StreamStore.get(this) }
     private lateinit var nav: BottomNavigationView
     private var selectedTab = R.id.tab_home
+    private var appliedPalette = "classic"
+    private var paletteRecreationPosted = false
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        appliedPalette = StreamPalette.effective(store.state.value.settings.palette)
+        StreamPalette.apply(this, appliedPalette)
         setContentView(R.layout.activity_shell)
         nav = findViewById(R.id.bottom_nav)
+        StreamPalette.applyChrome(this, nav, appliedPalette)
         selectedTab = savedInstanceState?.getInt("tab", R.id.tab_home) ?: R.id.tab_home
         nav.menu.findItem(selectedTab).isChecked = true
         findViewById<android.view.View>(R.id.open_history).setOnClickListener { openHistory() }
@@ -37,7 +42,7 @@ class MainActivity : AppCompatActivity() {
         if (savedInstanceState == null) switchTab(selectedTab) else updateHeader()
         lifecycleScope.launch {
             store.ready.first { it }
-            store.state.collect { updateTheme(it.settings.theme) }
+            store.state.collect { updateAppearance(it.settings) }
         }
         if (savedInstanceState == null) handleIncoming(intent)
     }
@@ -68,13 +73,25 @@ class MainActivity : AppCompatActivity() {
                 customUserAgent = store.state.value.settings.customUserAgent))
         }
     }
-    private fun updateTheme(theme: String) {
-        val mode = when (theme) {
+    private fun updateAppearance(settings: AppSettings) {
+        val mode = when (settings.theme) {
             "light" -> AppCompatDelegate.MODE_NIGHT_NO
             "system" -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
             else -> AppCompatDelegate.MODE_NIGHT_YES
         }
         if (AppCompatDelegate.getDefaultNightMode() != mode) AppCompatDelegate.setDefaultNightMode(mode)
+        if (StreamPalette.effective(settings.palette) != appliedPalette && !paletteRecreationPosted) {
+            paletteRecreationPosted = true
+            // A simultaneous theme change may already have asked AppCompat to recreate us.
+            // React to the latest persisted palette rather than a stale intermediate choice.
+            nav.postOnAnimation {
+                paletteRecreationPosted = false
+                if (!isFinishing && !isDestroyed && !isChangingConfigurations &&
+                    StreamPalette.effective(store.state.value.settings.palette) != appliedPalette) {
+                    recreate()
+                }
+            }
+        }
     }
     private fun updateHeader() {
         val history = supportFragmentManager.backStackEntryCount > 0

@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="StreamPalette.Ocean" parent="">
+        <item name="colorPrimary">#00639A</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#CDE5FF</item>
+        <item name="colorOnPrimaryContainer">#001D32</item>
+        <item name="colorSecondary">#4F6171</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSecondaryContainer">#D2E5F8</item>
+        <item name="colorOnSecondaryContainer">#0C1D29</item>
+        <item name="colorTertiary">#67587B</item>
+        <item name="colorOnTertiary">#FFFFFF</item>
+        <item name="colorTertiaryContainer">#EBDDFF</item>
+        <item name="colorOnTertiaryContainer">#221534</item>
+        <item name="colorSurface">#F6F9FF</item>
+        <item name="colorOnSurface">#171C22</item>
+        <item name="colorSurfaceVariant">#DCE4EE</item>
+        <item name="colorOnSurfaceVariant">#404751</item>
+        <item name="colorOutline">#717882</item>
+        <item name="colorOutlineVariant">#C0C7D1</item>
+        <item name="colorSurfaceContainerLowest">#FFFFFF</item>
+        <item name="colorSurfaceContainerLow">#F3F6FC</item>
+        <item name="colorSurfaceContainer">#EAEEF5</item>
+        <item name="colorSurfaceContainerHigh">#E4E8EF</item>
+        <item name="colorSurfaceContainerHighest">#DEE3EA</item>
+        <item name="colorSurfaceDim">#D6DCE5</item>
+        <item name="colorSurfaceBright">#F6F9FF</item>
+    </style>
+    <style name="StreamPalette.Forest" parent="">
+        <item name="colorPrimary">#2E683D</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#B8F3C3</item>
+        <item name="colorOnPrimaryContainer">#00210B</item>
+        <item name="colorSecondary">#4E6352</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSecondaryContainer">#D1E8D4</item>
+        <item name="colorOnSecondaryContainer">#0C1F13</item>
+        <item name="colorTertiary">#3B646A</item>
+        <item name="colorOnTertiary">#FFFFFF</item>
+        <item name="colorTertiaryContainer">#BEEAF0</item>
+        <item name="colorOnTertiaryContainer">#001F24</item>
+        <item name="colorSurface">#F6FBF4</item>
+        <item name="colorOnSurface">#181D19</item>
+        <item name="colorSurfaceVariant">#DCE5DA</item>
+        <item name="colorOnSurfaceVariant">#404940</item>
+        <item name="colorOutline">#707970</item>
+        <item name="colorOutlineVariant">#C0C9BF</item>
+        <item name="colorSurfaceContainerLowest">#FFFFFF</item>
+        <item name="colorSurfaceContainerLow">#F0F6EE</item>
+        <item name="colorSurfaceContainer">#E8F0E6</item>
+        <item name="colorSurfaceContainerHigh">#E2EAE0</item>
+        <item name="colorSurfaceContainerHighest">#DCE5DA</item>
+        <item name="colorSurfaceDim">#D4DED3</item>
+        <item name="colorSurfaceBright">#F6FBF4</item>
+    </style>
+    <style name="StreamPalette.Lavender" parent="">
+        <item name="colorPrimary">#6750A4</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#E9DDFF</item>
+        <item name="colorOnPrimaryContainer">#22055D</item>
+        <item name="colorSecondary">#605873</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSecondaryContainer">#E6DFF6</item>
+        <item name="colorOnSecondaryContainer">#1C162B</item>
+        <item name="colorTertiary">#79506A</item>
+        <item name="colorOnTertiary">#FFFFFF</item>
+        <item name="colorTertiaryContainer">#FFD8EA</item>
+        <item name="colorOnTertiaryContainer">#301126</item>
+        <item name="colorSurface">#FCF8FF</item>
+        <item name="colorOnSurface">#1D1A23</item>
+        <item name="colorSurfaceVariant">#E6E0EB</item>
+        <item name="colorOnSurfaceVariant">#49454F</item>
+        <item name="colorOutline">#7B7480</item>
+        <item name="colorOutlineVariant">#CBC4D0</item>
+        <item name="colorSurfaceContainerLowest">#FFFFFF</item>
+        <item name="colorSurfaceContainerLow">#F7F2FC</item>
+        <item name="colorSurfaceContainer">#F0EBF6</item>
+        <item name="colorSurfaceContainerHigh">#EAE5F1</item>
+        <item name="colorSurfaceContainerHighest">#E4DFEB</item>
+        <item name="colorSurfaceDim">#DCD7E4</item>
+        <item name="colorSurfaceBright">#FCF8FF</item>
+    </style>
+</resources>

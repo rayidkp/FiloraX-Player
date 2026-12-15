@@ -18,34 +18,22 @@ internal class PlaybackGestures(private val host: PlayerActivity) {
     private var startPosition = 0L
     private var seekPosition: Long? = null
     private var pinched = false
-    private var scaleFactor = 1f
 
     private val scale = ScaleGestureDetector(host, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
             pinched = true
             seekPosition = null
-            scaleFactor = 1f
             return true
         }
 
         override fun onScale(detector: ScaleGestureDetector): Boolean {
-            scaleFactor *= detector.scaleFactor
+            host.scaleVideoBy(detector.scaleFactor)
             return true
         }
-
-        override fun onScaleEnd(detector: ScaleGestureDetector) {
-            when {
-                scaleFactor > 1.08f -> {
-                    host.setAspect(1)
-                    host.showMessage("Fill")
-                }
-                scaleFactor < .92f -> {
-                    host.setAspect(0)
-                    host.showMessage("Fit")
-                }
-            }
-        }
-    })
+    }).apply {
+        isQuickScaleEnabled = false // Double-tap remains seek, rather than entering one-finger zoom.
+        isStylusScaleEnabled = false
+    }
 
     private val gesture = GestureDetector(host, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(event: MotionEvent): Boolean = true
@@ -117,6 +105,19 @@ internal class PlaybackGestures(private val host: PlayerActivity) {
                     ) / 255f
                 }.getOrDefault(.5f)
             startPosition = host.controller?.currentPosition ?: 0L
+        }
+        if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN && !pinched) {
+            pinched = true
+            seekPosition = null
+            // Cancel pending single-tap/scrub callbacks as soon as a second pointer arrives.
+            MotionEvent.obtain(event).also { cancel ->
+                try {
+                    cancel.action = MotionEvent.ACTION_CANCEL
+                    gesture.onTouchEvent(cancel)
+                } finally {
+                    cancel.recycle()
+                }
+            }
         }
         scale.onTouchEvent(event)
         if (!pinched) gesture.onTouchEvent(event)

@@ -33,9 +33,9 @@ internal class PlayerChrome(
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private val targets = mutableListOf<View>()
-    private val title = text(16f)
+    private val title = text(15f)
     private val time = timeLabel()
-    private val shade = View(host).apply { setBackgroundColor(0x27000000) }
+    private val shade = View(host).apply { setBackgroundColor(0x1E000000) }
     private val percent = 1_000
     private var player: Player? = null
     private var scrubbing = false
@@ -48,7 +48,15 @@ internal class PlayerChrome(
     private val footer = LinearLayout(host)
     private val transport = LinearLayout(host)
     private val lockBadge = FrameLayout(host)
-    private val wide = mutableListOf<View>()
+    private val quickActions = linkedMapOf<String, View>()
+    private val utilities = linkedMapOf<String, View>()
+    private lateinit var utilityRow: LinearLayout
+    private lateinit var timeRow: LinearLayout
+    private lateinit var rotateButton: View
+    private var hiddenShortcuts = defaultHiddenPlayerShortcuts
+    private var layerWidth = 0
+    private var sideInsets = 0
+    private var accent = DEFAULT_ACCENT
     private val hide = Runnable { setVisible(false) }
     private val tick = object : Runnable {
         override fun run() {
@@ -66,14 +74,16 @@ internal class PlayerChrome(
     private val previous: ImageButton
     private val next: ImageButton
     private val pip: ImageButton
+    private val fullscreen: ImageButton
     private val shuffle: ImageButton
+    private val mute: ImageButton
     private val repeat: ImageButton
     private val seek = SeekBar(host).apply {
         max = percent
         contentDescription = "Playback position"
         progressDrawable = androidx.appcompat.content.res.AppCompatResources.getDrawable(host, R.drawable.player_timeline)
         thumb = androidx.appcompat.content.res.AppCompatResources.getDrawable(host, R.drawable.player_timeline_thumb)
-        thumbOffset = dp(7)
+        thumbOffset = dp(6)
         minHeight = dp(32)
         splitTrack = false
         setPadding(dp(7), 0, dp(7), 0)
@@ -94,17 +104,17 @@ internal class PlayerChrome(
         title.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         title.setPadding(dp(4), 0, dp(4), 0)
         header.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(icon(R.drawable.player_ic_queue, "Queue", ::showQueue), width(44))
-        wide += icon(R.drawable.player_ic_speed, "Playback speed", host::showPlaybackSpeed)
-        wide += icon(R.drawable.player_ic_audio, "Audio track") { host.showPlaybackTrack(C.TRACK_TYPE_AUDIO) }
-        wide += icon(R.drawable.player_ic_captions, "Subtitle track") { host.showPlaybackTrack(C.TRACK_TYPE_TEXT) }
-        wide.forEach { header.addView(it, width(44)) }
+        quickActions["audio"] = icon(R.drawable.player_ic_audio, "Audio track") { host.showPlaybackTrack(C.TRACK_TYPE_AUDIO) }
+        quickActions["subtitles"] = icon(R.drawable.player_ic_captions, "Subtitle track") { host.showPlaybackTrack(C.TRACK_TYPE_TEXT) }
+        quickActions["queue"] = icon(R.drawable.player_ic_queue, "Queue", ::showQueue)
+        quickActions["speed"] = icon(R.drawable.player_ic_speed, "Playback speed", host::showPlaybackSpeed)
+        quickActions.values.forEach { header.addView(it, width(44)) }
         menuAnchor = icon(R.drawable.player_ic_more, "More playback options", host::showPlaybackOptions)
         header.addView(menuAnchor, width(44))
 
         transport.orientation = LinearLayout.HORIZONTAL
         transport.gravity = Gravity.CENTER
-        transport.setPadding(dp(8), dp(3), dp(8), dp(3))
+        transport.setPadding(dp(8), 0, dp(8), 0)
         layer.addView(transport, position(-2, -2, Gravity.CENTER))
         previous = icon(R.drawable.player_ic_previous, "Previous item") {
             player?.let { if (it.hasPreviousMediaItem()) it.seekToPreviousMediaItem() else it.seekTo(0L) }
@@ -112,9 +122,10 @@ internal class PlayerChrome(
         transport.addView(previous, width(48, 50))
         play = icon(R.drawable.player_ic_play, "Play", ::togglePlayback).apply {
             scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setPadding(dp(15), dp(15), dp(15), dp(15))
+            background = ripple(Color.WHITE, 0x26000000, 36)
         }
-        transport.addView(play, width(64, 64).apply { setMargins(dp(22), 0, dp(22), 0) })
+        transport.addView(play, width(66, 66).apply { setMargins(dp(19), 0, dp(19), 0) })
         next = icon(R.drawable.player_ic_next, "Next item") {
             player?.takeIf { it.hasNextMediaItem() }?.seekToNextMediaItem()
         }
@@ -122,31 +133,36 @@ internal class PlayerChrome(
 
         footer.orientation = LinearLayout.VERTICAL
         footer.gravity = Gravity.START
-        footer.setPadding(dp(12), dp(15), dp(12), dp(5))
-        footer.background = fade(GradientDrawable.Orientation.BOTTOM_TOP, 0xD9000000.toInt())
+        footer.setPadding(dp(13), dp(12), dp(13), dp(6))
+        footer.background = fade(GradientDrawable.Orientation.BOTTOM_TOP, 0xE0000000.toInt())
         layer.addView(footer, position(-1, -2, Gravity.BOTTOM))
-        val timeAndRotation = LinearLayout(host).apply {
+        timeRow = LinearLayout(host).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(7), 0, 0, 0)
         }
-        timeAndRotation.addView(time, LinearLayout.LayoutParams(0, -2, 1f))
-        timeAndRotation.addView(icon(R.drawable.player_ic_rotate, "Rotate video", host::rotatePlayback), width(48))
-        footer.addView(timeAndRotation, LinearLayout.LayoutParams(-1, dp(42)))
-        footer.addView(seek, LinearLayout.LayoutParams(-1, dp(36)))
+        timeRow.addView(time, LinearLayout.LayoutParams(0, -2, 1f))
+        rotateButton = icon(R.drawable.player_ic_rotate, "Rotate video", host::rotatePlayback)
+        timeRow.addView(rotateButton, width(44, 42))
+        footer.addView(timeRow, LinearLayout.LayoutParams(-1, dp(40)))
+        footer.addView(seek, LinearLayout.LayoutParams(-1, dp(35)))
         targets += seek
-        val utility = LinearLayout(host).apply { gravity = Gravity.START; orientation = LinearLayout.HORIZONTAL }
-        utility.addView(icon(R.drawable.player_ic_lock, "Lock controls") { host.setScreenLock(true) }, width(48))
-        utility.addView(icon(R.drawable.player_ic_aspect, "Aspect ratio", host::showPlaybackAspect), width(48))
+        utilityRow = LinearLayout(host).apply { gravity = Gravity.START; orientation = LinearLayout.HORIZONTAL }
+        fullscreen = icon(R.drawable.player_ic_fullscreen, "Fill screen", host::cycleScreenFit)
+        utilities["fullscreen"] = fullscreen
+        utilities["lock"] = icon(R.drawable.player_ic_lock, "Lock controls") { host.setScreenLock(true) }
+        utilities["aspect"] = icon(R.drawable.player_ic_aspect, "Aspect ratio", host::showPlaybackAspect)
         pip = icon(R.drawable.player_ic_pip, "Picture-in-picture", host::startPip)
-        utility.addView(pip, width(48))
-        utility.addView(icon(R.drawable.player_ic_headphones, "Equalizer and volume boost", host::showPlaybackAudio), width(48))
+        utilities["pip"] = pip
+        utilities["audio_effects"] = icon(R.drawable.player_ic_headphones,
+            "Equalizer and volume boost", host::showPlaybackAudio)
         repeat = icon(R.drawable.player_ic_repeat, "Repeat mode", host::showPlaybackRepeat)
-        utility.addView(repeat, width(48))
-        shuffle = icon(R.drawable.player_ic_shuffle, "Enable shuffle") {
-            player?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled }
-        }
-        utility.addView(shuffle, width(48))
-        footer.addView(utility, LinearLayout.LayoutParams(-1, -2))
+        utilities["repeat"] = repeat
+        shuffle = icon(R.drawable.player_ic_shuffle, "Enable shuffle", ::toggleShuffle)
+        utilities["shuffle"] = shuffle
+        mute = icon(R.drawable.player_ic_audio, "Mute", host::togglePlaybackMute)
+        utilities["mute"] = mute
+        utilities.values.forEach { utilityRow.addView(it, width(48)) }
+        footer.addView(utilityRow, LinearLayout.LayoutParams(-1, -2))
 
         layer.addView(lockBadge, position(-2, -2, Gravity.TOP or Gravity.END))
         val unlock = icon(R.drawable.player_ic_unlock, "Unlock controls") { host.setScreenLock(false) }
@@ -176,19 +192,27 @@ internal class PlayerChrome(
         })
 
         layer.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
-            if (right - left != oldRight - oldLeft) resize(right - left)
+            if (right - left != oldRight - oldLeft) {
+                layerWidth = right - left
+                applyShortcutVisibility()
+            }
         }
         ViewCompat.setOnApplyWindowInsetsListener(layer) { _, insets ->
-            val cut = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            val cut = insets.getInsets(
+                WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.systemBars(),
+            )
             header.setPadding(dp(4) + cut.left, cut.top, dp(5) + cut.right, 0)
             header.layoutParams = position(-1, dp(58) + cut.top, Gravity.TOP)
-            footer.setPadding(dp(12) + cut.left, dp(15), dp(12) + cut.right, dp(5) + cut.bottom)
+            sideInsets = cut.left + cut.right
+            footer.setPadding(dp(13) + cut.left, dp(12), dp(13) + cut.right, dp(6) + cut.bottom)
+            applyShortcutVisibility()
             lockBadge.layoutParams = position(-2, -2, Gravity.TOP or Gravity.END).apply {
                 topMargin = dp(6) + cut.top
                 marginEnd = dp(6) + cut.right
             }
             insets
         }
+        applyShortcutVisibility()
     }
 
     fun bind(value: Player?) {
@@ -263,13 +287,18 @@ internal class PlayerChrome(
         showState(next, p?.hasNextMediaItem() == true)
         showState(previous, p?.let { it.hasPreviousMediaItem() || it.isCurrentMediaItemSeekable } == true)
         showState(pip, host.hasPip())
+        val muted = (p?.volume ?: 1f) <= .001f
+        mute.setImageResource(if (muted) R.drawable.player_ic_mute else R.drawable.player_ic_audio)
+        mute.contentDescription = if (muted) "Unmute" else "Mute"
+        mute.setColorFilter(if (muted) accent else Color.WHITE)
         val shuffled = p?.shuffleModeEnabled == true
-        shuffle.setColorFilter(if (shuffled) ACCENT else Color.WHITE)
+        shuffle.setColorFilter(if (shuffled) accent else Color.WHITE)
         shuffle.contentDescription = if (shuffled) "Disable shuffle" else "Enable shuffle"
         showState(shuffle, p != null && p.mediaItemCount > 1)
         val repeatMode = p?.repeatMode ?: Player.REPEAT_MODE_OFF
         repeat.setImageResource(if (repeatMode == Player.REPEAT_MODE_ONE) R.drawable.player_ic_one else R.drawable.player_ic_repeat)
-        repeat.setColorFilter(if (repeatMode != Player.REPEAT_MODE_OFF) ACCENT else Color.WHITE)
+        repeat.setColorFilter(if (repeatMode != Player.REPEAT_MODE_OFF) accent else Color.WHITE)
+        refreshFit()
         title.text = p?.currentMediaItem?.mediaMetadata?.title?.takeIf { it.isNotBlank() } ?: "StreamPlayer"
         drawTime()
         scheduleHide()
@@ -306,7 +335,7 @@ internal class PlayerChrome(
         }
     }
 
-    private fun showQueue() {
+    fun showQueue() {
         val p = player ?: return
         if (p.mediaItemCount == 0) return
         val names = Array(p.mediaItemCount) { index ->
@@ -316,9 +345,51 @@ internal class PlayerChrome(
         host.dialog("Queue", names, p.currentMediaItemIndex) { p.seekToDefaultPosition(it); p.play() }
     }
 
-    private fun resize(widthPx: Int) {
-        val landscapeRoom = widthPx >= dp(510)
-        wide.forEach { it.visibility = if (landscapeRoom) View.VISIBLE else View.GONE }
+    fun toggleShuffle() {
+        player?.takeIf { it.mediaItemCount > 1 }?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled }
+    }
+
+    fun refreshFit() {
+        val filled = host.aspect == 1
+        fullscreen.setImageResource(if (filled) R.drawable.player_ic_fullscreen_exit else R.drawable.player_ic_fullscreen)
+        fullscreen.contentDescription = if (filled) "Fit video" else "Fill screen"
+        fullscreen.setColorFilter(if (filled) accent else Color.WHITE)
+    }
+
+    fun setAccentColor(color: Int) {
+        if (accent == color) return
+        accent = color or 0xFF000000.toInt()
+        seek.progressTintList = tint(accent)
+        refresh()
+    }
+
+    /** Hides optional buttons only. Transport, timeline, back and overflow cannot be disabled. */
+    fun setVisibleShortcuts(hidden: Set<String>) {
+        hiddenShortcuts = hidden.intersect(SHORTCUT_IDS.keys)
+        applyShortcutVisibility()
+    }
+
+    private fun applyShortcutVisibility() {
+        val available = (layerWidth - sideInsets).takeIf { it > 0 } ?: dp(360)
+        // Keep one readable title and the back/overflow anchors even in narrow multi-window layouts.
+        val quickCapacity = ((available - dp(182)) / dp(44)).coerceAtLeast(0)
+        val visibleQuick = quickActions.keys.asSequence().filterNot(hiddenShortcuts::contains)
+            .take(quickCapacity).toSet()
+        quickActions.forEach { (id, view) ->
+            view.visibility = if (id in visibleQuick) View.VISIBLE else View.GONE
+        }
+        val rotateVisible = "rotate" !in hiddenShortcuts
+        rotateButton.visibility = if (rotateVisible) View.VISIBLE else View.GONE
+        val timeHeight = dp(if (rotateVisible) 42 else 25)
+        if (timeRow.layoutParams.height != timeHeight) {
+            timeRow.layoutParams = LinearLayout.LayoutParams(-1, timeHeight)
+        }
+        val capacity = ((available - dp(26)) / dp(48)).coerceAtLeast(1)
+        val visible = utilities.keys.asSequence().filter { id ->
+            id !in hiddenShortcuts && (id != "pip" || host.hasPip())
+        }.take(capacity).toSet()
+        utilities.forEach { (id, view) -> view.visibility = if (id in visible) View.VISIBLE else View.GONE }
+        utilityRow.visibility = if (visible.isEmpty()) View.GONE else View.VISIBLE
     }
 
     private fun showState(view: View, enabled: Boolean) {
@@ -348,7 +419,7 @@ internal class PlayerChrome(
         includeFontPadding = false
     }
 
-    private fun timeLabel() = text(14f).apply {
+    private fun timeLabel() = text(13f).apply {
         fontFeatureSettings = "tnum"
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
@@ -369,6 +440,15 @@ internal class PlayerChrome(
     private fun position(w: Int, h: Int, where: Int) = FrameLayout.LayoutParams(w, h, where)
 
     companion object {
-        private val ACCENT = 0xFFB9C6EF.toInt()
+        val SHORTCUT_IDS = linkedMapOf(
+            "speed" to "Playback speed", "audio" to "Audio track",
+            "subtitles" to "Subtitle track", "queue" to "Queue", "rotate" to "Rotate video",
+            "lock" to "Lock controls", "fullscreen" to "Fit / Fill",
+            "aspect" to "Aspect ratio", "pip" to "Picture-in-picture",
+            "audio_effects" to "Equalizer and volume boost", "repeat" to "Repeat",
+            "shuffle" to "Shuffle", "mute" to "Mute",
+        )
+
+        private val DEFAULT_ACCENT = 0xFFB9C6EF.toInt()
     }
 }

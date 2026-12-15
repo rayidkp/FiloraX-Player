@@ -5,11 +5,14 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Rational
+import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -19,9 +22,13 @@ import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -31,9 +38,16 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import androidx.media3.ui.PlayerView
+import com.google.android.material.color.DynamicColors
+import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.common.util.concurrent.ListenableFuture
 import java.util.concurrent.Executor
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 @OptIn(UnstableApi::class)
 class PlayerActivity : AppCompatActivity() {
@@ -66,6 +80,7 @@ class PlayerActivity : AppCompatActivity() {
     private var bitrate = -1
     internal var aspect = 0
         private set
+    private var videoZoom = 1f
     internal var locked = false
         private set
     internal var showStats = false
@@ -121,6 +136,8 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        StreamPalette.apply(this, StreamPalette.effective(store.state.value.settings.palette))
+        setupFullscreenWindow()
         setContentView(R.layout.activity_player)
         root = findViewById(R.id.player_root)
         playerView = findViewById(R.id.player)
@@ -130,6 +147,16 @@ class PlayerActivity : AppCompatActivity() {
         chrome = PlayerChrome(this, findViewById(R.id.player_chrome))
         controls = PlayerOptions(this, chrome.menuAnchor, subtitles)
         gestures = PlaybackGestures(this)
+        keepOverlaysClearOfCutout()
+        val settings = store.state.value.settings
+        applyControllerPreferences(settings.hiddenPlayerShortcuts, settings.palette)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                store.state.map { it.settings.hiddenPlayerShortcuts to it.settings.palette }
+                    .distinctUntilChanged()
+                    .collect { (hidden, palette) -> applyControllerPreferences(hidden, palette) }
+            }
+        }
         root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
             if (r - l != or - ol || b - t != ob - ot) applyAspect()
         }
@@ -143,6 +170,9 @@ class PlayerActivity : AppCompatActivity() {
         restoreRepeat = savedInstanceState?.takeIf { it.containsKey(STATE_REPEAT) }?.getInt(STATE_REPEAT)
         restoreSpeed = savedInstanceState?.takeIf { it.containsKey(STATE_SPEED) }?.getFloat(STATE_SPEED)
         setAspect(savedInstanceState?.getInt(STATE_ASPECT, 0) ?: 0)
+        videoZoom = savedInstanceState?.getFloat(STATE_ZOOM)?.takeIf { it.isFinite() }
+            ?.coerceIn(1f, MAX_VIDEO_ZOOM) ?: 1f
+        applyVideoZoom()
         setScreenLock(savedInstanceState?.getBoolean(STATE_LOCK, false) ?: false)
         showStats = savedInstanceState?.getBoolean(STATE_STATS, false) ?: false
         subtitles.restore(savedInstanceState)
@@ -211,6 +241,7 @@ class PlayerActivity : AppCompatActivity() {
         restoreRepeat?.let { outState.putInt(STATE_REPEAT, it) }
         restoreSpeed?.let { outState.putFloat(STATE_SPEED, it) }
         outState.putInt(STATE_ASPECT, aspect)
+        outState.putFloat(STATE_ZOOM, videoZoom)
         outState.putBoolean(STATE_LOCK, locked)
         outState.putBoolean(STATE_STATS, showStats)
         controls.save(outState)
@@ -272,11 +303,89 @@ class PlayerActivity : AppCompatActivity() {
         if (hasFocus) immersive()
     }
 
-    private fun immersive() {
+    override fun onResume() {
+        super.onResume()
+        immersive()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyAspect()
+        immersive()
+        ViewCompat.requestApplyInsets(root)
+    }
+
+    private fun applyControllerPreferences(hidden: Set<String>, palette: String) {
+        chrome.setVisibleShortcuts(hidden)
+        val paletteContext = when (StreamPalette.effective(palette)) {
+            "dynamic" -> DynamicColors.wrapContextIfAvailable(this)
+            "ocean" -> ContextThemeWrapper(this, R.style.StreamPalette_Ocean)
+            "forest" -> ContextThemeWrapper(this, R.style.StreamPalette_Forest)
+            "lavender" -> ContextThemeWrapper(this, R.style.StreamPalette_Lavender)
+            else -> null
+        }
+        val frost = 0xFFB9C6EF.toInt()
+        chrome.setAccentColor(paletteContext?.let {
+            // Foreground chrome sits on black for both light and dark app modes.
+            MaterialColors.getColor(it, com.google.android.material.R.attr.colorPrimary, frost)
+        } ?: frost)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun setupFullscreenWindow() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= 28) {
+            window.navigationBarDividerColor = Color.TRANSPARENT
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30)
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
+    }
+
+    private fun immersive() {
+        if (isInPictureInPictureMode) return
         WindowInsetsControllerCompat(window, window.decorView).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
             hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    private fun keepOverlaysClearOfCutout() {
+        val stats = statsView.layoutParams as FrameLayout.LayoutParams
+        val status = statusView.layoutParams as FrameLayout.LayoutParams
+        val statsStart = stats.marginStart
+        val statsTop = stats.topMargin
+        val statusStart = status.marginStart
+        val statusEnd = status.marginEnd
+        val statusBottom = status.bottomMargin
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            val rtl = view.layoutDirection == View.LAYOUT_DIRECTION_RTL
+            val start = if (rtl) cutout.right else cutout.left
+            val end = if (rtl) cutout.left else cutout.right
+            if (stats.marginStart != statsStart + start || stats.topMargin != statsTop + cutout.top) {
+                stats.marginStart = statsStart + start
+                stats.topMargin = statsTop + cutout.top
+                statsView.layoutParams = stats
+            }
+            if (status.marginStart != statusStart + start || status.marginEnd != statusEnd + end ||
+                status.bottomMargin != statusBottom + cutout.bottom) {
+                status.marginStart = statusStart + start
+                status.marginEnd = statusEnd + end
+                status.bottomMargin = statusBottom + cutout.bottom
+                statusView.layoutParams = status
+            }
+            insets // The video fills the window; Chrome applies its own insets to tap targets.
         }
     }
 
@@ -294,6 +403,8 @@ class PlayerActivity : AppCompatActivity() {
 
     internal fun toggleController() = chrome.toggle()
     internal fun showPlaybackOptions() = controls.show()
+    internal fun showQueue() = chrome.showQueue()
+    internal fun toggleShuffle() = chrome.toggleShuffle()
     internal fun showPlaybackSpeed() = controls.setSpeed()
     internal fun showPlaybackTrack(type: Int) = controls.selectTrack(
         if (type == androidx.media3.common.C.TRACK_TYPE_AUDIO) "Audio track" else "Subtitle track", type,
@@ -341,17 +452,50 @@ class PlayerActivity : AppCompatActivity() {
 
     internal fun setAspect(value: Int) {
         aspect = value.coerceIn(0, ASPECTS.lastIndex)
+        resetVideoZoom()
         applyAspect()
+        if (::chrome.isInitialized) chrome.refreshFit()
+    }
+
+    internal fun cycleScreenFit() = setAspect(if (aspect == 1) 0 else 1)
+
+    internal fun resetVideoZoom() {
+        videoZoom = 1f
+        applyVideoZoom()
+    }
+
+    internal fun scaleVideoBy(factor: Float) {
+        if (locked || isInPictureInPictureMode || !factor.isFinite() || factor <= 0f) return
+        val next = (videoZoom * factor).coerceIn(1f, MAX_VIDEO_ZOOM)
+        if (next == videoZoom) return
+        videoZoom = next
+        applyVideoZoom()
+        showMessage("${(videoZoom * 100f).roundToInt()}%")
+    }
+
+    private fun applyVideoZoom() {
+        // Transform only the output surface. Keeping SurfaceView preserves secure/HDR playback;
+        // PlayerView still lays out captions, overlays and buffering at their normal scale.
+        val scale = if (isInPictureInPictureMode) 1f else videoZoom
+        playerView.videoSurfaceView?.apply {
+            scaleX = scale
+            scaleY = scale
+        }
     }
 
     private fun applyAspect() {
-        playerView.resizeMode = when (aspect) {
+        val activeAspect = if (isInPictureInPictureMode) 0 else aspect
+        playerView.resizeMode = when (activeAspect) {
             1 -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
             2, 3, 4 -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FILL
             else -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
         }
         val params = playerView.layoutParams as FrameLayout.LayoutParams
-        val ratio = if (aspect == 3) (16f / 9f) else if (aspect == 4) (4f / 3f) else null
+        val ratio = when (activeAspect) {
+            3 -> 16f / 9f
+            4 -> 4f / 3f
+            else -> null
+        }
         val size = if (ratio != null && root.width > 0 && root.height > 0) {
             val w = minOf(root.width, (root.height * ratio).toInt())
             w to (w / ratio).toInt()
@@ -412,6 +556,8 @@ class PlayerActivity : AppCompatActivity() {
     override fun onPictureInPictureModeChanged(inPip: Boolean, config: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(inPip, config)
         chrome.suppress(inPip)
+        applyAspect()
+        applyVideoZoom()
         if (inPip) statusView.visibility = View.GONE
         if (!inPip) immersive()
         updateStatsTicker()
@@ -440,6 +586,8 @@ class PlayerActivity : AppCompatActivity() {
         private const val STATE_REPEAT = "savedRepeat"
         private const val STATE_SPEED = "savedSpeed"
         private const val STATE_ASPECT = "savedAspect"
+        private const val STATE_ZOOM = "savedVideoZoom"
+        private const val MAX_VIDEO_ZOOM = 4f
         private const val STATE_LOCK = "savedLock"
         private const val STATE_STATS = "savedStats"
 
