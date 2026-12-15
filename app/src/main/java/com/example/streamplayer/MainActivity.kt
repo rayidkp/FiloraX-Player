@@ -6,6 +6,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentFactory
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -24,13 +25,19 @@ class MainActivity : AppCompatActivity() {
     private var appliedPalette = "classic"
     private var paletteRecreationPosted = false
     override fun onCreate(savedInstanceState: Bundle?) {
+        // A restored task from an earlier version may still reference the removed Samples screen.
+        supportFragmentManager.fragmentFactory = object : FragmentFactory() {
+            override fun instantiate(classLoader: ClassLoader, className: String): Fragment =
+                if (className == "com.example.streamplayer.SamplesFragment") HomeFragment()
+                else super.instantiate(classLoader, className)
+        }
         super.onCreate(savedInstanceState)
         appliedPalette = StreamPalette.effective(store.state.value.settings.palette)
         StreamPalette.apply(this, appliedPalette)
         setContentView(R.layout.activity_shell)
         nav = findViewById(R.id.bottom_nav)
         StreamPalette.applyChrome(this, nav, appliedPalette)
-        selectedTab = savedInstanceState?.getInt("tab", R.id.tab_home) ?: R.id.tab_home
+        selectedTab = restoredTab()
         nav.menu.findItem(selectedTab).isChecked = true
         findViewById<android.view.View>(R.id.open_history).setOnClickListener { openHistory() }
         supportFragmentManager.addOnBackStackChangedListener { updateHeader() }
@@ -39,7 +46,8 @@ class MainActivity : AppCompatActivity() {
             true
         }
         nav.setOnItemReselectedListener { if (supportFragmentManager.backStackEntryCount > 0) switchTab(it.itemId) }
-        if (savedInstanceState == null) switchTab(selectedTab) else updateHeader()
+        if (supportFragmentManager.findFragmentById(R.id.tab_content) == null) switchTab(selectedTab)
+        else updateHeader()
         lifecycleScope.launch {
             store.ready.first { it }
             store.state.collect { updateAppearance(it.settings) }
@@ -47,10 +55,6 @@ class MainActivity : AppCompatActivity() {
         if (savedInstanceState == null) handleIncoming(intent)
     }
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        outState.putInt("tab", selectedTab)
-        super.onSaveInstanceState(outState)
-    }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -93,6 +97,12 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+    private fun restoredTab(): Int = when (supportFragmentManager.findFragmentById(R.id.tab_content)) {
+        is LocalFragment -> R.id.tab_local
+        is PlaylistFragment -> R.id.tab_playlist
+        is SettingsFragment -> R.id.tab_settings
+        else -> R.id.tab_home
+    }
     private fun updateHeader() {
         val history = supportFragmentManager.backStackEntryCount > 0
         val label = if (history) "History" else nav.menu.findItem(selectedTab).title
@@ -111,7 +121,6 @@ class MainActivity : AppCompatActivity() {
         selectedTab = next
         val new: Fragment = when (next) {
             R.id.tab_local -> LocalFragment()
-            R.id.tab_samples -> SamplesFragment()
             R.id.tab_playlist -> PlaylistFragment()
             R.id.tab_settings -> SettingsFragment()
             else -> HomeFragment()

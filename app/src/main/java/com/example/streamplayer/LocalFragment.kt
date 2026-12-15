@@ -5,7 +5,11 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -23,6 +27,9 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
+import com.google.android.material.color.MaterialColors
+import com.google.android.material.R as MaterialR
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -71,25 +78,51 @@ class LocalFragment : Fragment() {
 
     override fun onCreateView(inflater: android.view.LayoutInflater, container: ViewGroup?, state: Bundle?): View {
         val c = requireContext()
-        val box = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        val box = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            setPaddingRelative(dp(20), dp(8), dp(20), 0)
+        }
+        val card = MaterialCardView(c).apply {
+            radius = dp(20).toFloat()
+            cardElevation = 0f
+            strokeWidth = dp(1)
+            setCardBackgroundColor(localFill(this))
+            setStrokeColor(localStroke(this))
+        }
+        val actions = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            setPaddingRelative(dp(6), dp(2), dp(6), dp(2))
+        }
         val controls = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL }
+        fun action(control: MaterialButton) {
+            controls.addView(control, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                marginStart = dp(2)
+                marginEnd = dp(2)
+            })
+        }
         fun button(label: String, click: (View) -> Unit) = MaterialButton(c, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
             text = label
             isAllCaps = false
             minWidth = 0
             minimumWidth = 0
-            setPadding(dp(9), 0, dp(9), 0)
+            minHeight = dp(48)
+            setPadding(dp(2), 0, dp(2), 0)
+            textSize = 13f
+            cornerRadius = dp(14)
+            strokeWidth = 0
+            backgroundTintList = ColorStateList.valueOf(android.graphics.Color.TRANSPARENT)
+            setTextColor(MaterialColors.getColor(this, MaterialR.attr.colorOnSurface))
             setOnClickListener(click)
         }
-        controls.addView(button("Browse") { documents.launch(arrayOf("video/*", "audio/*")) })
-        controls.addView(button("Scan") {
+        action(button("Browse") { documents.launch(arrayOf("video/*", "audio/*")) })
+        action(button("Scan") {
             val request = if (Build.VERSION.SDK_INT >= 33)
                 arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO)
             else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
             val absent = request.filterNot { allowed(c, it) }
             if (absent.isEmpty()) refresh() else permissions.launch(absent.toTypedArray())
         })
-        controls.addView(button("Sort") { v ->
+        action(button("Sort") { v ->
             PopupMenu(c, v).apply {
                 menu.add("Name")
                 menu.add("Date")
@@ -106,17 +139,26 @@ class LocalFragment : Fragment() {
             if (!selecting) picked.clear()
             syncSelection()
         }
-        addButton = button("Add") {
+        addButton = button("Add to playlist") {
             val entries = adapter?.items.orEmpty().filter { it.item.url in picked }.map { it.item }
             if (entries.isNotEmpty()) host.addToPlaylist(entries)
         }
-        controls.addView(selectButton)
-        controls.addView(addButton)
-        box.addView(HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; addView(controls) })
+        action(selectButton)
+        actions.addView(controls, LinearLayout.LayoutParams(-1, -2))
+        addButton.setTextColor(MaterialColors.getColor(addButton, MaterialR.attr.colorPrimary))
+        actions.addView(addButton, LinearLayout.LayoutParams(-1, -2))
+        card.addView(actions)
+        box.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(9) })
         val rows = Rows(c)
         adapter = rows
         box.addView(ListView(c).apply {
             this.adapter = rows
+            divider = null
+            dividerHeight = 0
+            setSelector(android.R.color.transparent)
+            clipToPadding = false
+            setPadding(0, 0, 0, dp(20))
+            isVerticalScrollBarEnabled = false
             setOnItemClickListener { _, _, i, _ ->
                 val row = rows.items.getOrNull(i) ?: return@setOnItemClickListener
                 if (selecting) {
@@ -233,6 +275,10 @@ class LocalFragment : Fragment() {
     private fun allowed(context: Context, permission: String) =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
+    private fun localFill(view: View) = MaterialColors.layer(view, MaterialR.attr.colorSurface, MaterialR.attr.colorOnSurface, 0.045f)
+
+    private fun localStroke(view: View) = MaterialColors.layer(view, MaterialR.attr.colorSurface, MaterialR.attr.colorOnSurface, 0.09f)
+
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
 
     private inner class Rows(private val context: Context) : BaseAdapter() {
@@ -254,11 +300,16 @@ class LocalFragment : Fragment() {
                 else String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60)
             holder.check.visibility = if (selecting) View.VISIBLE else View.GONE
             holder.check.isChecked = row.item.url in picked
+            holder.card.setCardBackgroundColor(if (holder.check.isChecked) {
+                MaterialColors.layer(holder.card, MaterialR.attr.colorSurface, MaterialR.attr.colorPrimary, 0.14f)
+            } else localFill(holder.card))
             val url = row.item.url
             holder.thumbnail.tag = url
             holder.thumbnail.setImageResource(if (row.video) fallbackVideo else fallbackAudio)
+            holder.thumbnail.scaleType = ImageView.ScaleType.CENTER_INSIDE
+            holder.thumbnail.setColorFilter(MaterialColors.getColor(holder.thumbnail, MaterialR.attr.colorOnSurfaceVariant))
             val bitmap = cache.get(url)
-            if (bitmap != null) holder.thumbnail.setImageBitmap(bitmap)
+            if (bitmap != null) holder.displayBitmap(bitmap)
             else if (row.video) viewLifecycleOwner.lifecycleScope.launch {
                 val result = withContext(Dispatchers.IO) {
                     val uri = Uri.parse(url)
@@ -278,7 +329,7 @@ class LocalFragment : Fragment() {
                 }
                 if (result != null) {
                     cache.put(url, result)
-                    if (holder.thumbnail.tag == url) holder.thumbnail.setImageBitmap(result)
+                    if (holder.thumbnail.tag == url) holder.displayBitmap(result)
                 }
             }
             return holder.root
@@ -286,27 +337,57 @@ class LocalFragment : Fragment() {
     }
 
     private inner class Holder(context: Context) {
-        val root = LinearLayout(context)
+        val root = FrameLayout(context)
+        val card = MaterialCardView(context)
+        private val content = LinearLayout(context)
         val thumbnail = ImageView(context)
         val title = TextView(context)
         val duration = TextView(context)
         val check = CheckBox(context)
         init {
             root.tag = this
-            root.gravity = Gravity.CENTER_VERTICAL
-            root.setPadding(dp(14), dp(8), dp(10), dp(8))
-            thumbnail.scaleType = ImageView.ScaleType.CENTER_CROP
-            root.addView(thumbnail, LinearLayout.LayoutParams(dp(58), dp(46)))
+            root.setPadding(0, 0, 0, dp(9))
+            card.radius = dp(20).toFloat()
+            card.cardElevation = 0f
+            card.isDuplicateParentStateEnabled = true
+            card.strokeWidth = dp(1)
+            card.setStrokeColor(localStroke(card))
+            root.addView(card, FrameLayout.LayoutParams(-1, -2))
+            card.addView(content)
+            val ripple = ColorStateList.valueOf(MaterialColors.layer(card, MaterialR.attr.colorSurface, MaterialR.attr.colorPrimary, 0.11f))
+            card.foreground = RippleDrawable(ripple, null, GradientDrawable().apply {
+                cornerRadius = dp(20).toFloat()
+                setColor(android.graphics.Color.WHITE)
+            })
+            content.gravity = Gravity.CENTER_VERTICAL
+            content.minimumHeight = dp(64)
+            content.setPaddingRelative(dp(14), dp(9), dp(12), dp(9))
+            thumbnail.background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(MaterialColors.layer(card, MaterialR.attr.colorSurface, MaterialR.attr.colorOnSurface, 0.10f))
+            }
+            thumbnail.clipToOutline = true
+            thumbnail.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            content.addView(thumbnail, LinearLayout.LayoutParams(dp(58), dp(46)))
             val labels = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
             title.textSize = 16f
             title.maxLines = 2
+            title.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            title.setTextColor(MaterialColors.getColor(title, MaterialR.attr.colorOnSurface))
             duration.textSize = 12f
+            duration.setTextColor(MaterialColors.getColor(duration, MaterialR.attr.colorOnSurfaceVariant))
             labels.addView(title)
             labels.addView(duration)
-            root.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
+            content.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
             check.isClickable = false
             check.isFocusable = false
-            root.addView(check)
+            content.addView(check)
+        }
+
+        fun displayBitmap(bitmap: Bitmap) {
+            thumbnail.clearColorFilter()
+            thumbnail.scaleType = ImageView.ScaleType.CENTER_CROP
+            thumbnail.setImageBitmap(bitmap)
         }
     }
 }

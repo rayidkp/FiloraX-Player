@@ -16,16 +16,16 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class PlaylistFragment : Fragment(R.layout.fragment_media_library) {
+class PlaylistFragment : Fragment(R.layout.fragment_playlists) {
     private val host get() = requireActivity() as MainActivity
     private val store get() = StreamStore.get(requireContext())
     private var selectedId: String? = null
@@ -33,9 +33,12 @@ class PlaylistFragment : Fragment(R.layout.fragment_media_library) {
     private var repeatMode = 0
     private var movingId: String? = null
     private var changedOrder = false
-    private lateinit var header: MaterialButton
-    private lateinit var rowActions: LinearLayout
-    private lateinit var repeatButton: MaterialButton
+    private var chrome: PlaylistChrome? = null
+    private var recycler: RecyclerView? = null
+    private val rowStyling = object : RecyclerView.OnChildAttachStateChangeListener {
+        override fun onChildViewAttachedToWindow(view: View) { chrome?.styleTrack(view) }
+        override fun onChildViewDetachedFromWindow(view: View) = Unit
+    }
     private lateinit var adapter: MediaLibraryRows<StreamEntry>
 
     private val importFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -55,33 +58,26 @@ class PlaylistFragment : Fragment(R.layout.fragment_media_library) {
         selectedId = savedInstanceState?.getString("playlist.selected")
         exportId = savedInstanceState?.getString("playlist.export")
         repeatMode = savedInstanceState?.getInt("playlist.repeat")?.coerceIn(0, 2) ?: 0
-        val toolbar = view.findViewById<LinearLayout>(R.id.libraryToolbar)
-        rowActions = view.findViewById(R.id.libraryActions)
         val context = requireContext()
-        header = context.libraryButton("Playlists ▾") { choosePlaylist() }.apply {
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
+        chrome = PlaylistChrome(
+            root = view.findViewById(R.id.playlist_sections),
+            choose = ::choosePlaylist,
+            options = ::showListOptions,
+            create = ::createPlaylist,
+            importPlaylist = { importFile.launch(arrayOf("*/*")) },
+            playAll = { playAll(false) },
+            shuffle = { playAll(true) },
+            repeat = { anchor ->
+                anchor.libraryMenu(
+                    "Repeat off" to { selectRepeat(0) },
+                    "Repeat one" to { selectRepeat(1) },
+                    "Repeat all" to { selectRepeat(2) }
+                )
+            }
+        ).also {
+            it.render(null, 0, false)
+            it.repeatLabel(repeatLabel(), repeatMode != 0)
         }
-        toolbar.addView(header, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        toolbar.addView(context.libraryButton("New") { nameDialog("New playlist", "") { name ->
-            val playlist = StreamPlaylist(name = name)
-            selectedId = playlist.id
-            store.mutate { it.copy(playlists = it.playlists + playlist) }
-        } })
-        toolbar.addView(context.libraryButton("⋮") { showListOptions(it) }.apply {
-            contentDescription = "Playlist options"
-        })
-
-        rowActions.addView(context.libraryButton("Play all") { playAll(false) })
-        rowActions.addView(context.libraryButton("Shuffle") { playAll(true) })
-        repeatButton = context.libraryButton(repeatLabel()) { anchor ->
-            anchor.libraryMenu(
-                "Repeat off" to { selectRepeat(0) },
-                "Repeat one" to { selectRepeat(1) },
-                "Repeat all" to { selectRepeat(2) }
-            )
-        }
-        rowActions.addView(repeatButton)
 
         adapter = MediaLibraryRows(
             key = { it.id },
@@ -93,13 +89,16 @@ class PlaylistFragment : Fragment(R.layout.fragment_media_library) {
             },
             onMenu = { anchor, entry, index -> showItemMenu(anchor, entry, index) }
         )
-        val recycler = view.findViewById<RecyclerView>(R.id.libraryRows)
-        recycler.layoutManager = LinearLayoutManager(context)
-        recycler.adapter = adapter
-        touchHelper.attachToRecyclerView(recycler)
+        recycler = view.findViewById<RecyclerView>(R.id.libraryRows).also { list ->
+            list.layoutManager = LinearLayoutManager(context)
+            list.addOnChildAttachStateChangeListener(rowStyling)
+            list.adapter = adapter
+            touchHelper.attachToRecyclerView(list)
+        }
 
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                store.ready.first { it }
                 store.state.collect { state -> render(state.playlists) }
             }
         }
@@ -114,6 +113,10 @@ class PlaylistFragment : Fragment(R.layout.fragment_media_library) {
 
     override fun onDestroyView() {
         touchHelper.attachToRecyclerView(null)
+        recycler?.removeOnChildAttachStateChangeListener(rowStyling)
+        recycler?.adapter = null
+        recycler = null
+        chrome = null
         movingId = null
         changedOrder = false
         super.onDestroyView()
@@ -125,10 +128,7 @@ class PlaylistFragment : Fragment(R.layout.fragment_media_library) {
     private fun render(playlists: List<StreamPlaylist>) {
         val playlist = playlists.firstOrNull { it.id == selectedId } ?: playlists.firstOrNull()
         if (playlist != null) selectedId = playlist.id
-        header.text = if (playlist == null) "Playlists ▾" else "${playlist.name} ▾"
-        for (index in 0 until rowActions.childCount) {
-            rowActions.getChildAt(index).isEnabled = playlist?.items?.isNotEmpty() == true
-        }
+        chrome?.render(playlist, playlists.size, ready = true)
         if (movingId == null) adapter.submit(playlist?.items.orEmpty())
     }
 
@@ -146,9 +146,17 @@ class PlaylistFragment : Fragment(R.layout.fragment_media_library) {
             .show()
     }
 
+    private fun createPlaylist() {
+        nameDialog("New playlist", "") { name ->
+            val playlist = StreamPlaylist(name = name)
+            selectedId = playlist.id
+            store.mutate { it.copy(playlists = it.playlists + playlist) }
+        }
+    }
+
     private fun selectRepeat(mode: Int) {
         repeatMode = mode
-        repeatButton.text = repeatLabel()
+        chrome?.repeatLabel(repeatLabel(), mode != 0)
     }
 
     private fun repeatLabel() = when (repeatMode) {
@@ -192,7 +200,6 @@ class PlaylistFragment : Fragment(R.layout.fragment_media_library) {
             }
             options += "Export JSON" to { exportJson.launch("StreamPlayer-playlists.json") }
         }
-        options += "Import playlist" to { importFile.launch(arrayOf("*/*")) }
         anchor.libraryMenu(*options.toTypedArray())
     }
 

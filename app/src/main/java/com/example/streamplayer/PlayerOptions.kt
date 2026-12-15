@@ -7,7 +7,6 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.annotation.OptIn
-import androidx.appcompat.widget.PopupMenu
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -29,41 +28,56 @@ internal class PlayerOptions(
 
     fun show() {
         val p = host.controller ?: return
-        val menu = PopupMenu(host, anchor)
-        val actions = mutableListOf<Pair<String, () -> Unit>>()
-        actions += "Video quality" to { selectTrack("Video quality", C.TRACK_TYPE_VIDEO) }
-        actions += "Audio track" to { selectTrack("Audio track", C.TRACK_TYPE_AUDIO) }
-        actions += "Subtitle track" to { selectTrack("Subtitle track", C.TRACK_TYPE_TEXT) }
-        actions += "Playback speed" to { setSpeed() }
-        actions += "Aspect ratio" to {
-            host.dialog("Aspect ratio", PlayerActivity.ASPECTS, host.aspect, host::setAspect)
+        val video = listOf(
+            action("Video quality", true) { selectTrack("Video quality", C.TRACK_TYPE_VIDEO) },
+            action("Aspect ratio", true) { host.dialog("Aspect ratio", PlayerActivity.ASPECTS, host.aspect, host::setAspect) },
+            action(if (host.aspect == 1) "Fit to screen" else "Fill screen") { host.cycleScreenFit() },
+            action("Reset zoom") { host.resetVideoZoom() },
+            action("Rotate video") { host.rotatePlayback() },
+            action("Follow device rotation") { host.followDeviceRotation() },
+        )
+        val audio = listOf(
+            action("Audio track", true) { selectTrack("Audio track", C.TRACK_TYPE_AUDIO) },
+            action("Equalizer", true) { this.audio() },
+            action(if (p.volume <= 0.001f) "Unmute" else "Mute") { toggleMute() },
+        )
+        val captions = listOf(
+            action("Subtitle track", true) { selectTrack("Subtitle track", C.TRACK_TYPE_TEXT) },
+            action("Open subtitle file", true) { host.browseSubtitles() },
+            action("Subtitle style", true) { subtitles.styleDialog() },
+            action("Subtitle delay", true) { subtitles.delayDialog() },
+        )
+        val playback = buildList {
+            add(action("Speed", true) { setSpeed() })
+            add(action("Repeat", true) { selectRepeat() })
+            if (p.mediaItemCount > 1) {
+                add(action("Queue", true) { host.showQueue() })
+                add(action(if (p.shuffleModeEnabled) "Disable shuffle" else "Enable shuffle") { host.toggleShuffle() })
+            }
+            add(action("Sleep timer", true) { sleep() })
         }
-        actions += (if (host.aspect == 1) "Fit to screen" else "Fill screen") to { host.cycleScreenFit() }
-        actions += "Reset zoom" to { host.resetVideoZoom() }
-        if (p.mediaItemCount > 1) {
-            actions += "Queue" to { host.showQueue() }
-            actions += (if (p.shuffleModeEnabled) "Disable shuffle" else "Enable shuffle") to { host.toggleShuffle() }
+        val extras = buildList {
+            add(action("Lock controls") { host.setScreenLock(true) })
+            if (host.hasPip()) add(action("Picture-in-picture") { host.startPip() })
+            add(action(if (host.backgroundPlaybackEnabled) "Turn off background playback" else "Background playback") {
+                host.toggleBackgroundPlayback()
+            })
+            add(action(if (host.showStats) "Hide stats" else "Show stats") { host.setStats(!host.showStats) })
+            if (p.playerError != null) add(action("Retry") { p.prepare(); p.play() })
         }
-        actions += "Repeat" to { selectRepeat() }
-        actions += "Rotate video" to { host.rotatePlayback() }
-        actions += "Follow device rotation" to { host.followDeviceRotation() }
-        actions += (if (p.volume <= 0.001f) "Unmute" else "Mute") to { toggleMute() }
-        actions += "Lock screen" to { host.setScreenLock(true) }
-        if (host.hasPip()) actions += "Picture-in-picture" to { host.startPip() }
-        actions += "Sleep timer" to { sleep() }
-        actions += "Open subtitle file" to { host.browseSubtitles() }
-        actions += "Subtitle style" to { subtitles.styleDialog() }
-        actions += "Subtitle delay" to { subtitles.delayDialog() }
-        actions += "Equalizer" to { audio() }
-        actions += (if (host.showStats) "Hide stats" else "Show stats") to { host.setStats(!host.showStats) }
-        if (p.playerError != null) actions += "Retry" to { p.prepare(); p.play() }
-        actions.forEachIndexed { index, action -> menu.menu.add(0, index + 1, index, action.first) }
-        menu.setOnMenuItemClickListener {
-            actions.getOrNull(it.itemId - 1)?.second?.invoke()
-            true
-        }
-        menu.show()
+        PlayerOptionsPanel(anchor.context).show(
+            listOf(
+                PlayerOptionsPanel.Group("Video", R.drawable.player_ic_aspect, video),
+                PlayerOptionsPanel.Group("Audio", R.drawable.player_ic_headphones, audio),
+                PlayerOptionsPanel.Group("Subtitles", R.drawable.player_ic_captions, captions),
+                PlayerOptionsPanel.Group("Playback", R.drawable.player_ic_play, playback),
+                PlayerOptionsPanel.Group("Extras", R.drawable.ic_settings, extras),
+            ),
+        )
     }
+
+    private fun action(label: String, opensPanel: Boolean = false, run: () -> Unit) =
+        PlayerOptionsPanel.Action(label, opensPanel, run)
 
     private data class Choice(val group: Tracks.Group, val index: Int, val label: String)
 

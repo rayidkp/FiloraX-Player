@@ -58,8 +58,8 @@ jobs:
           mkdir -p app/build/outputs/androidTest-results
           "$adb" shell am instrument -w -r com.example.streamplayer.test/androidx.test.runner.AndroidJUnitRunner \
             | tee app/build/outputs/androidTest-results/instrumentation.txt
-          for orientation in portrait landscape; do
-            "$adb" pull "/sdcard/Android/data/com.example.streamplayer/files/controller-$orientation.png"               app/build/outputs/androidTest-results/ || true
+          for screenshot in controller-portrait controller-landscape library-local library-playlist; do
+            "$adb" pull "/sdcard/Android/data/com.example.streamplayer/files/$screenshot.png" app/build/outputs/androidTest-results/ || true
           done
           grep -E '^OK \([1-9][0-9]* tests?\)' app/build/outputs/androidTest-results/instrumentation.txt
       - uses: actions/upload-artifact@v4
