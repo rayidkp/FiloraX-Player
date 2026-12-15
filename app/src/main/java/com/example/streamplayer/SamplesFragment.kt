@@ -12,7 +12,7 @@ class SamplesFragment : ListFragment() {
             title = "Apple BipBop · HLS"),
         StreamEntry(url = "https://storage.googleapis.com/shaka-demo-assets/sintel/dash.mpd",
             title = "Sintel · DASH"),
-        StreamEntry(url = "https://storage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4",
+        StreamEntry(url = "https://media.w3.org/2010/05/bunny/trailer.mp4",
             title = "Big Buck Bunny · MP4"),
     )
     override fun onViewCreated(view: View, state: Bundle?) {
