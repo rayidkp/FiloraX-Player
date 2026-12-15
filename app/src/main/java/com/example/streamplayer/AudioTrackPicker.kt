@@ -69,6 +69,7 @@ internal object AudioTrackPicker {
         }.takeIf { it >= 0 } ?: items.lastIndex
 
         val card = TrackPanel(host, if (text) "Select subtitle track" else "Select audio track")
+        val audioRows = mutableListOf<Pair<androidx.media3.common.Format, MaterialRadioButton>>()
         items.forEachIndexed { index, item ->
             val row = card.addRadio(item.name, index == checked) {
                 val selection = player.trackSelectionParameters.buildUpon()
