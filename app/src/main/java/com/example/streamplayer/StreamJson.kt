@@ -31,6 +31,7 @@ object StreamJson {
         put("autoplayNext", s.autoplayNext); put("resumePlayback", s.resumePlayback); put("backgroundPlay", s.backgroundPlay)
         put("subtitleLanguage", s.subtitleLanguage); put("audioLanguage", s.audioLanguage); put("localSort", s.localSort)
         put("palette", s.palette)
+        put("controllerLayoutVersion", 2)
         put("hiddenPlayerShortcuts", JSONArray(s.hiddenPlayerShortcuts.sorted()))
     }
     private fun settings(o: JSONObject) = AppSettings(
@@ -43,8 +44,10 @@ object StreamJson {
         audioLanguage = o.optString("audioLanguage"), localSort = o.optString("localSort", "name"),
         palette = o.optString("palette", "classic").takeIf(playerPaletteLabels::containsKey) ?: "classic",
         hiddenPlayerShortcuts = o.optJSONArray("hiddenPlayerShortcuts")?.let { stored ->
-            (0 until stored.length()).mapNotNull { stored.opt(it) as? String }
-                .filter { it.length in 1..32 }.take(32).toSet()
+            val hidden = (0 until stored.length()).mapNotNull { stored.opt(it) as? String }.toSet()
+            if (o.optInt("controllerLayoutVersion") < 2 && hidden == legacyDefaultHiddenShortcuts) {
+                defaultHiddenPlayerShortcuts
+            } else hidden.intersect(configurablePlayerShortcutIds)
         } ?: defaultHiddenPlayerShortcuts,
     )
     fun backup(s: LibraryState) = JSONObject().apply {

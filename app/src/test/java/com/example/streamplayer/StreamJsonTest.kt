@@ -31,7 +31,7 @@ class StreamJsonTest {
         assertEquals(current.home, imported.home)
     }
     @Test fun controllerAndPaletteSettingsSurviveBackupAndRestore() {
-        val settings = AppSettings(palette = "ocean", hiddenPlayerShortcuts = setOf("speed", "queue"))
+        val settings = AppSettings(palette = "ocean", hiddenPlayerShortcuts = setOf("background", "rotate"))
         val restored = StreamJson.restoreBackup(StreamJson.backup(LibraryState(settings)), LibraryState())
         assertEquals(settings, restored.settings)
         val noneHidden = settings.copy(hiddenPlayerShortcuts = emptySet())
@@ -43,5 +43,16 @@ class StreamJsonTest {
         assertEquals("light", settings.theme)
         assertEquals("classic", settings.palette)
         assertEquals(defaultHiddenPlayerShortcuts, settings.hiddenPlayerShortcuts)
+    }
+
+    @Test fun playerLayoutMigrationKeepsExplicitChoicesButNotOldDefaults() {
+        fun restore(hidden: Set<String>): Set<String> {
+            val settings = org.json.JSONObject().put("hiddenPlayerShortcuts", org.json.JSONArray(hidden.toList()))
+            val backup = org.json.JSONObject().put("version", 1).put("settings", settings)
+                .put("playlists", org.json.JSONArray())
+            return StreamJson.restoreBackup(backup, LibraryState()).settings.hiddenPlayerShortcuts
+        }
+        assertEquals(emptySet<String>(), restore(legacyDefaultHiddenShortcuts))
+        assertEquals(setOf("mute", "audio"), restore(setOf("mute", "audio", "queue", "speed")))
     }
 }

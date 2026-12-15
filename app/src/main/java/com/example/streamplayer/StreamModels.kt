@@ -28,7 +28,9 @@ data class StreamPlaylist(
     val items: List<StreamEntry> = emptyList(),
 )
 data class HistoryEntry(val entry: StreamEntry, val playedAt: Long, val positionMs: Long)
-internal val defaultHiddenPlayerShortcuts = setOf(
+internal val defaultHiddenPlayerShortcuts = emptySet<String>()
+internal val configurablePlayerShortcutIds = setOf("audio", "subtitles", "rotate", "lock", "pip", "background", "mute")
+internal val legacyDefaultHiddenShortcuts = setOf(
     "queue", "speed", "aspect", "repeat", "pip", "mute", "rotate", "audio_effects", "shuffle",
 )
 internal val playerPaletteLabels = linkedMapOf(

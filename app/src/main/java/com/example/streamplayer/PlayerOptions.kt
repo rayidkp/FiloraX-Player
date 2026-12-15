@@ -69,8 +69,8 @@ internal class PlayerOptions(
 
     fun selectTrack(title: String, type: Int) {
         val p = host.controller ?: return
-        if (type == C.TRACK_TYPE_AUDIO) {
-            AudioTrackPicker.show(host, p)
+        if (type == C.TRACK_TYPE_AUDIO || type == C.TRACK_TYPE_TEXT) {
+            AudioTrackPicker.show(host, p, type)
             return
         }
         val choices = p.currentTracks.groups.filter { it.type == type }.flatMap { group ->
@@ -87,21 +87,15 @@ internal class PlayerOptions(
                 Choice(group, index, titleParts.joinToString(" · "))
             }
         }
-        val fixed = if (type == C.TRACK_TYPE_TEXT) arrayOf("Auto", "Off") else arrayOf("Auto")
         val override = p.trackSelectionParameters.overrides.values
             .firstOrNull { it.mediaTrackGroup.type == type }
-        val selected = when {
-            type in p.trackSelectionParameters.disabledTrackTypes -> if (fixed.size > 1) 1 else 0
-            override == null -> 0
-            else -> choices.indexOfFirst {
-                it.group.mediaTrackGroup == override.mediaTrackGroup && it.index in override.trackIndices
-            }.let { if (it < 0) 0 else it + fixed.size }
-        }
-        host.dialog(title, fixed + choices.map { it.label }, selected) { selectedIndex ->
+        val selected = choices.indexOfFirst {
+            override != null && it.group.mediaTrackGroup == override.mediaTrackGroup && it.index in override.trackIndices
+        } + 1
+        host.dialog(title, arrayOf("Auto") + choices.map { it.label }, selected) { selectedIndex ->
             val params = p.trackSelectionParameters.buildUpon().clearOverridesOfType(type)
-            val disable = fixed.size == 2 && selectedIndex == 1
-            params.setTrackTypeDisabled(type, disable)
-            choices.getOrNull(selectedIndex - fixed.size)?.let { choice ->
+            params.setTrackTypeDisabled(type, false)
+            choices.getOrNull(selectedIndex - 1)?.let { choice ->
                 params.setOverrideForType(TrackSelectionOverride(choice.group.mediaTrackGroup, choice.index))
             }
             p.trackSelectionParameters = params.build()

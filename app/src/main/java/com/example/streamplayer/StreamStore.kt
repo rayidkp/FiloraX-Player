@@ -10,6 +10,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -21,21 +23,52 @@ class StreamStore private constructor(context: Context) {
     val state = stateMutable.asStateFlow()
     private val readyMutable = MutableStateFlow(false)
     val ready = readyMutable.asStateFlow()
-    private val edits = Channel<(LibraryState) -> LibraryState>(Channel.UNLIMITED)
+    private class BackgroundWrite(val enabled: Boolean)
+    private data class Edit(
+        val transform: (LibraryState) -> LibraryState,
+        val settled: () -> Unit = {},
+    )
+    private val edits = Channel<Edit>(Channel.UNLIMITED)
+    private val pendingBackground = MutableStateFlow<BackgroundWrite?>(null)
+    val backgroundPlaybackEnabled: Boolean
+        get() = pendingBackground.value?.enabled ?: state.value.settings.backgroundPlay
+    val backgroundPlaybackChanges = combine(state, pendingBackground) { library, pending ->
+        pending?.enabled ?: library.settings.backgroundPlay
+    }.distinctUntilChanged()
     init {
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             val initial = runCatching { app.streamData.data.first()[key] }.getOrNull()
             stateMutable.value = initial?.let { runCatching { StreamJson.decode(it) }.getOrNull() } ?: migrate()
             readyMutable.value = true
             for (change in edits) {
-                val updated = runCatching { change(stateMutable.value) }.getOrNull() ?: continue
-                if (updated == stateMutable.value) continue
-                runCatching { app.streamData.edit { it[key] = StreamJson.encode(updated) } }
-                    .onSuccess { stateMutable.value = updated }
+                try {
+                    val updated = runCatching { change.transform(stateMutable.value) }.getOrNull() ?: continue
+                    if (updated == stateMutable.value) continue
+                    runCatching { app.streamData.edit { it[key] = StreamJson.encode(updated) } }
+                        .onSuccess { stateMutable.value = updated }
+                } finally {
+                    change.settled()
+                }
             }
         }
     }
-    fun mutate(transform: (LibraryState) -> LibraryState) { edits.trySend(transform) }
+    fun mutate(transform: (LibraryState) -> LibraryState) { edits.trySend(Edit(transform)) }
+
+    @Synchronized
+    fun toggleBackgroundPlayback(): Boolean {
+        if (!ready.value) return backgroundPlaybackEnabled
+        val write = BackgroundWrite(!backgroundPlaybackEnabled)
+        pendingBackground.value = write
+        val edit = Edit(
+            transform = { library ->
+                library.copy(settings = library.settings.copy(backgroundPlay = write.enabled))
+            },
+            // An earlier edit must not clear a newer button press.
+            settled = { pendingBackground.compareAndSet(write, null) },
+        )
+        if (edits.trySend(edit).isFailure) edit.settled()
+        return backgroundPlaybackEnabled
+    }
     fun recordPlayback(entry: StreamEntry, positionMs: Long, markPlayed: Boolean = false) {
         mutate { current ->
             val index = current.history.indexOfFirst { it.entry.url == entry.url }

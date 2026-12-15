@@ -78,6 +78,8 @@ class PlayerActivity : AppCompatActivity() {
     private var stopped = false
     private var droppedFrames = -1
     private var bitrate = -1
+    internal val backgroundPlaybackEnabled: Boolean
+        get() = store.backgroundPlaybackEnabled
     internal var aspect = 0
         private set
     private var videoZoom = 1f
@@ -152,9 +154,12 @@ class PlayerActivity : AppCompatActivity() {
         applyControllerPreferences(settings.hiddenPlayerShortcuts, settings.palette)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                store.state.map { it.settings.hiddenPlayerShortcuts to it.settings.palette }
-                    .distinctUntilChanged()
-                    .collect { (hidden, palette) -> applyControllerPreferences(hidden, palette) }
+                launch {
+                    store.state.map { it.settings.hiddenPlayerShortcuts to it.settings.palette }
+                        .distinctUntilChanged()
+                        .collect { (hidden, palette) -> applyControllerPreferences(hidden, palette) }
+                }
+                store.backgroundPlaybackChanges.collect { chrome.refreshBackground() }
             }
         }
         root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
@@ -217,7 +222,7 @@ class PlayerActivity : AppCompatActivity() {
         val c = controller
         if (c != null) {
             captureState(c)
-            val allowBackground = store.state.value.settings.backgroundPlay
+            val allowBackground = backgroundPlaybackEnabled
             if (!allowBackground && !isInPictureInPictureMode && !isChangingConfigurations) c.pause()
             c.removeListener(playerListener)
         }
@@ -405,6 +410,11 @@ class PlayerActivity : AppCompatActivity() {
     internal fun showPlaybackOptions() = controls.show()
     internal fun showQueue() = chrome.showQueue()
     internal fun toggleShuffle() = chrome.toggleShuffle()
+    internal fun toggleBackgroundPlayback() {
+        if (locked || isInPictureInPictureMode) return
+        store.toggleBackgroundPlayback()
+        chrome.refreshBackground()
+    }
     internal fun togglePlaybackMute() = controls.toggleMute()
     internal fun showPlaybackSpeed() = controls.setSpeed()
     internal fun showPlaybackTrack(type: Int) = controls.selectTrack(

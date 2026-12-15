@@ -91,7 +91,7 @@ class PlaybackService : MediaSessionService() {
         session.takeIf { controllerInfo.packageName == packageName || controllerInfo.isTrusted }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        if (!store.state.value.settings.backgroundPlay && ::engine.isInitialized) {
+        if (!store.backgroundPlaybackEnabled && ::engine.isInitialized) {
             engine.pause()
             writeBookmark(force = true)
             stopSelf()
