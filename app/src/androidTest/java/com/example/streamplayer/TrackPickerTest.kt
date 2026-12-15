@@ -88,7 +88,7 @@ class TrackPickerTest {
                 .setChannelCount(6).setAverageBitrate(640_000).build()
             assertEquals("[DDP - 5.1 - 640 kbps] - Hindi", TrackLabels.audio(audio, 1))
             assertEquals("Subtitle 2 – Malayalam", TrackLabels.subtitle(Format.Builder().setLanguage("ml").build(), 2))
-            assertEquals("Audio 4", TrackLabels.audio(Format.Builder().build(), 4))
+            assertEquals("[Codec unavailable - Bitrate unavailable] - Audio 4", TrackLabels.audio(Format.Builder().build(), 4))
         } finally {
             Locale.setDefault(original)
         }

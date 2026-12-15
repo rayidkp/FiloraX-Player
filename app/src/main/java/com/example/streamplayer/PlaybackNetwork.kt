@@ -71,8 +71,18 @@ internal class StreamMediaSourceFactory(
             if (PrivateVault.isVaultUri(context, spec.uri)) throw IOException("Media is unavailable")
             spec
         }
-        return DefaultMediaSourceFactory(context)
-            .setDataSourceFactory(publicSources)
+        val key = mediaItem.localConfiguration?.customCacheKey
+        val offset = EmbeddedSubtitleTiming.offset(key)
+        val canShift = offset != 0 && EmbeddedSubtitleTiming.supported(context, entry)
+        if (resolvedUri?.scheme == "content" || resolvedUri?.scheme == "file") {
+            EmbeddedSubtitleTiming.remember(mediaItem.mediaId, if (canShift) offset else 0)
+        }
+        val factory = if (canShift) {
+            // This source version has different cue timestamps and must not be updated in place.
+            resolved = resolved.buildUpon().setCustomCacheKey(key).build()
+            DefaultMediaSourceFactory(context, TimedSubtitleExtractors(offset * 1000L))
+        } else DefaultMediaSourceFactory(context)
+        return factory.setDataSourceFactory(publicSources)
             .setDrmSessionManagerProvider(drm)
             .setLoadErrorHandlingPolicy(retry)
             .createMediaSource(resolved)

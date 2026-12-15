@@ -254,6 +254,7 @@ class PlaybackService : MediaSessionService() {
                 .add(SessionCommand(COMMAND_AUDIO, Bundle.EMPTY))
                 .add(SessionCommand(COMMAND_SLEEP, Bundle.EMPTY))
                 .add(SessionCommand(COMMAND_STATS, Bundle.EMPTY))
+                .add(SessionCommand(COMMAND_SUBTITLE_DELAY, Bundle.EMPTY))
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
@@ -295,6 +296,7 @@ class PlaybackService : MediaSessionService() {
                     if (ms > 0) handler.postDelayed(sleep, ms)
                     SessionResult(SessionResult.RESULT_SUCCESS)
                 }
+                COMMAND_SUBTITLE_DELAY -> changeSubtitleTiming(args)
                 COMMAND_STATS -> SessionResult(SessionResult.RESULT_SUCCESS, Bundle().apply {
                     val counters = engine.videoDecoderCounters
                     counters?.ensureUpdated()
@@ -307,7 +309,35 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private fun changeSubtitleTiming(args: Bundle): SessionResult {
+        val item = engine.currentMediaItem
+        if (item == null || args.getString("mediaId") != item.mediaId ||
+            !engine.isCurrentMediaItemSeekable || !EmbeddedSubtitleTiming.supported(this, item.toStreamEntry()) ||
+            !engine.currentTracks.isTypeSelected(C.TRACK_TYPE_TEXT)
+        ) return SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED)
+
+        val millis = args.getInt("delayMs").coerceIn(-SubtitleDelayValue.LIMIT_MS, SubtitleDelayValue.LIMIT_MS)
+        if (millis == EmbeddedSubtitleTiming.offset(item.localConfiguration?.customCacheKey)) {
+            return SessionResult(SessionResult.RESULT_SUCCESS)
+        }
+        val index = engine.currentMediaItemIndex
+        val position = engine.currentPosition
+        val selections = engine.trackSelectionParameters
+        val playing = engine.playWhenReady
+        // Custom cache keys identify otherwise identical progressive source versions. This app
+        // doesn't write a media cache. Media3 reloads just this one item instead of the whole queue.
+        val updated = item.buildUpon().setCustomCacheKey(EmbeddedSubtitleTiming.key(millis)).build()
+        EmbeddedSubtitleTiming.remember(item.mediaId, millis)
+        engine.replaceMediaItem(index, updated)
+        engine.seekTo(index, position)
+        engine.trackSelectionParameters = selections
+        engine.playWhenReady = playing
+        if (engine.playbackState == Player.STATE_IDLE) engine.prepare()
+        return SessionResult(SessionResult.RESULT_SUCCESS)
+    }
+
     companion object {
+        const val COMMAND_SUBTITLE_DELAY = "streamplayer.subtitleDelay"
         const val COMMAND_AUDIO = "streamplayer.audio"
         const val COMMAND_SLEEP = "streamplayer.sleep"
         const val COMMAND_STATS = "streamplayer.stats"

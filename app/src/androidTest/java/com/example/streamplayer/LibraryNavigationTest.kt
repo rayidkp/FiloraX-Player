@@ -55,7 +55,7 @@ class LibraryNavigationTest {
                 activity.findViewById<View>(R.id.toolbar_action).performClick()
                 activity.supportFragmentManager.executePendingTransactions()
                 assertTrue(activity.supportFragmentManager.findFragmentById(R.id.tab_content) is SettingsFragment)
-                activity.findViewById<View>(R.id.toolbar_action).performClick()
+                activity.findViewById<View>(R.id.toolbar_folder_back).performClick()
                 activity.supportFragmentManager.executePendingTransactions()
                 assertTrue(activity.supportFragmentManager.findFragmentById(R.id.tab_content) is HistoryFragment)
                 nav.selectedItemId = R.id.tab_local

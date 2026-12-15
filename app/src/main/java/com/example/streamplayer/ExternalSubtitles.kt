@@ -91,8 +91,21 @@ internal class ExternalSubtitles(private val host: PlayerActivity, private val v
     /** Scope every edit to the item that owned the file when the selector opened. */
     fun delayControl(): SubtitleDelayControl? {
         if (host.isPrivatePlayback) return null
-        val id = host.controller?.currentMediaItem?.mediaId ?: return null
-        val raw = sourceById.getString(id) ?: return null
+        val player = host.controller ?: return null
+        val item = player.currentMediaItem ?: return null
+        val id = item.mediaId
+        val raw = sourceById.getString(id)
+        if (raw == null) {
+            if (!player.isCurrentMediaItemSeekable || !player.currentTracks.isTypeSelected(C.TRACK_TYPE_TEXT) ||
+                !EmbeddedSubtitleTiming.supported(host, item.toStreamEntry())
+            ) return null
+            return SubtitleDelayControl(EmbeddedSubtitleTiming.current(id)) { millis ->
+                host.sendPlaybackCommand(PlaybackService.COMMAND_SUBTITLE_DELAY, Bundle().apply {
+                    putString("mediaId", id)
+                    putInt("delayMs", millis)
+                })
+            }
+        }
         val ext = extensionById.getString(id) ?: "srt"
         return SubtitleDelayControl(delays.getInt(id, 0)) { millis ->
             if (host.controller?.currentMediaItem?.mediaId == id) {
@@ -105,7 +118,7 @@ internal class ExternalSubtitles(private val host: PlayerActivity, private val v
     fun delayDialog() {
         val delay = delayControl()
         if (delay == null) {
-            host.showMessage("Open an external subtitle file first")
+            host.showMessage("Select subtitles in a local file, or open an SRT or VTT file")
             return
         }
         AudioTrackPicker.showDelay(host, delay)

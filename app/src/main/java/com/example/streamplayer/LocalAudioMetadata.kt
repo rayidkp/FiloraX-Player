@@ -12,10 +12,14 @@ internal data class AudioTrackDetails(val mime: String? = null, val bitrate: Int
 
 /** Local, short-lived metadata probe. No network URLs, vault files, or untrusted cloud providers. */
 internal object LocalAudioMetadata {
+    fun needsProbe(format: Format): Boolean = format.bitrate <= 0 ||
+        (format.sampleMimeType.isNullOrBlank() || format.sampleMimeType == "audio/unknown") &&
+        format.codecs.isNullOrBlank()
+
     fun peek(context: Context, entry: StreamEntry, tracks: List<Format>): List<AudioTrackDetails?> {
         val empty = List<AudioTrackDetails?>(tracks.size) { null }
         val uri = Uri.parse(entry.url)
-        if (entry.referencesVault(context) || !availableLocally(uri) || tracks.none { it.bitrate <= 0 }) return empty
+        if (entry.referencesVault(context) || !availableLocally(uri) || tracks.none(::needsProbe)) return empty
         val extractor = MediaExtractor()
         return try {
             extractor.setDataSource(context, uri, null)
@@ -25,13 +29,13 @@ internal object LocalAudioMetadata {
                 mime?.let { index to format }
             }
             tracks.map { track ->
-                if (track.bitrate > 0) return@map null
+                if (!needsProbe(track)) return@map null
                 val match = candidates.singleOrNull { (_, format) -> compatible(track, format) } ?: return@map null
                 val (index, format) = match
                 // A single platform match isn't enough if more than one player track could own it.
                 if (tracks.count { compatible(it, format) } > 1) return@map null
                 val known = format.number(MediaFormat.KEY_BIT_RATE)?.takeIf { it > 0 }
-                val measured = if (known == null && Build.VERSION.SDK_INT >= 28) {
+                val measured = if (known == null && track.bitrate <= 0 && Build.VERSION.SDK_INT >= 28) {
                     runCatching { measure(extractor, index) }.getOrNull()
                 } else null
                 AudioTrackDetails(format.text(MediaFormat.KEY_MIME), known ?: measured, measured != null)
@@ -50,7 +54,7 @@ internal object LocalAudioMetadata {
 
     private fun compatible(player: Format, local: MediaFormat): Boolean {
         val mime = local.text(MediaFormat.KEY_MIME)
-        val suppliedMime = player.sampleMimeType
+        val suppliedMime = player.sampleMimeType?.takeIf { it.isNotBlank() }
         if (suppliedMime != null && suppliedMime != "audio/unknown" &&
             !(suppliedMime == "audio/eac3-joc" && mime == "audio/eac3") && suppliedMime != mime
         ) return false

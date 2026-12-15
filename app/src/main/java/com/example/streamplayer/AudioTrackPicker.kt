@@ -19,7 +19,9 @@ import androidx.annotation.OptIn
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
@@ -30,6 +32,9 @@ import com.google.android.material.color.MaterialColors
 import com.google.android.material.radiobutton.MaterialRadioButton
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 internal data class SubtitleDelayControl(val millis: Int, val apply: (Int) -> Unit)
@@ -65,7 +70,7 @@ internal object AudioTrackPicker {
 
         val card = TrackPanel(host, if (text) "Select subtitle track" else "Select audio track")
         items.forEachIndexed { index, item ->
-            card.addRadio(item.name, index == checked) {
+            val row = card.addRadio(item.name, index == checked) {
                 val selection = player.trackSelectionParameters.buildUpon()
                     .clearOverridesOfType(type)
                     .setTrackTypeDisabled(type, item.disable)
@@ -74,6 +79,7 @@ internal object AudioTrackPicker {
                 host.rememberCurrentTrackSelection(type)
                 card.dismiss()
             }
+            if (!text) item.group?.let { audioRows += it.getTrackFormat(item.index) to row }
         }
         if (text && !host.isPrivatePlayback && openLocal != null) {
             card.addPill("Open local subtitle") {
@@ -82,7 +88,23 @@ internal object AudioTrackPicker {
             }
             card.addDelay(delay)
         }
-        return card.show()
+        val dialog = card.show()
+        val item = player.currentMediaItem
+        if (!text && !host.isPrivatePlayback && item != null && audioRows.any { LocalAudioMetadata.needsProbe(it.first) }) {
+            val entry = item.toStreamEntry()
+            val context = host.applicationContext
+            host.lifecycleScope.launch {
+                val details = withContext(Dispatchers.IO) {
+                    LocalAudioMetadata.peek(context, entry, audioRows.map { it.first })
+                }
+                if (dialog.isShowing && player.currentMediaItem?.mediaId == item.mediaId) {
+                    audioRows.forEachIndexed { n, (format, row) ->
+                        row.text = TrackLabels.audio(format, n + 1, details[n])
+                    }
+                }
+            }
+        }
+        return dialog
     }
 
     fun showDelay(host: PlayerActivity, delay: SubtitleDelayControl): Dialog {
@@ -129,7 +151,7 @@ internal object AudioTrackPicker {
             content.addView(list, LinearLayout.LayoutParams(-1, -2, 1f))
         }
 
-        fun addRadio(label: String, checked: Boolean, select: () -> Unit) {
+        fun addRadio(label: String, checked: Boolean, select: () -> Unit): MaterialRadioButton {
             list.visibility = View.VISIBLE
             val radio = MaterialRadioButton(host).apply {
                 text = label
@@ -149,6 +171,7 @@ internal object AudioTrackPicker {
             if (checked) list.post {
                 if (radio.bottom > list.height) list.scrollTo(0, radio.top)
             }
+            return radio
         }
 
         fun addPill(label: String, run: () -> Unit) {
@@ -165,10 +188,11 @@ internal object AudioTrackPicker {
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         }
 
-        fun addDelay(delay: SubtitleDelayControl?) {
+        fun addDelay(delay: SubtitleDelayControl?, unavailable: String = "Delay unavailable") {
             val bar = LinearLayout(host).apply { gravity = Gravity.CENTER_VERTICAL }
             val field = TextInputLayout(host).apply {
                 hint = "Subtitle delay"
+                if (delay == null) helperText = unavailable
                 boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
                 suffixText = "s"
                 setBoxCornerRadii(dp(14).toFloat(), dp(14).toFloat(), dp(14).toFloat(), dp(14).toFloat())

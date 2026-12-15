@@ -12,11 +12,17 @@ internal object TrackLabels {
         return "Subtitle $ordinal" + if (details.isEmpty()) "" else " – " + details.joinToString(" · ")
     }
 
-    fun audio(format: Format, ordinal: Int): String {
+    fun audio(format: Format, ordinal: Int, details: AudioTrackDetails? = null): String {
         val language = language(format.language)
         val name = language ?: format.label?.trim()?.takeIf(String::isNotEmpty) ?: "Audio $ordinal"
-        val metadata = listOfNotNull(codec(format), channels(format.channelCount),
-            format.bitrate.takeIf { it > 0 }?.let { "${(it + 500L) / 1000} kbps" })
+        val streamRate = format.bitrate.takeIf { it > 0 }
+        val bitrate = streamRate ?: details?.bitrate
+        val rateLabel = bitrate?.let {
+            val estimate = if (streamRate == null && details?.estimated == true) "≈" else ""
+            "$estimate${(it + 500L) / 1000} kbps"
+        } ?: "Bitrate unavailable"
+        val codecLabel = codec(format) ?: details?.mime?.let(::codecMime) ?: "Codec unavailable"
+        val metadata = listOfNotNull(codecLabel, channels(format.channelCount), rateLabel)
         return if (metadata.isEmpty()) name else "[${metadata.joinToString(" - ")}] - $name"
     }
 
@@ -35,7 +41,10 @@ internal object TrackLabels {
         else -> null
     }
 
-    private fun codec(format: Format) = when (format.sampleMimeType) {
+    private fun codec(format: Format) = codecMime(format.sampleMimeType)
+        ?: format.codecs?.takeIf(String::isNotBlank)
+
+    private fun codecMime(mime: String?): String? = when (mime) {
         "audio/mp4a-latm" -> "AAC"
         "audio/ac3" -> "DD"
         "audio/eac3" -> "DDP"
@@ -50,8 +59,7 @@ internal object TrackLabels {
         "audio/true-hd" -> "TrueHD"
         "audio/vnd.dts" -> "DTS"
         "audio/vnd.dts.hd" -> "DTS-HD"
-        else -> format.sampleMimeType?.takeIf { it.startsWith("audio/") }
+        else -> mime?.takeIf { it.startsWith("audio/") }
             ?.removePrefix("audio/")?.takeUnless { it.isBlank() || it == "unknown" }
-            ?: format.codecs?.takeIf(String::isNotBlank)
     }
 }

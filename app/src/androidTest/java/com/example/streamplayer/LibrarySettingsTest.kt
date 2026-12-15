@@ -36,7 +36,7 @@ class LibrarySettingsTest {
                 open("Media library")
                 verify("Watch history", "Include network media", "Mark newly added media", "Generate thumbnails")
                 val toolbarTitle = activity.findViewById<android.widget.TextView>(R.id.screen_title)
-                val toolbarBack = activity.findViewById<View>(R.id.toolbar_action)
+                val toolbarBack = activity.findViewById<View>(R.id.toolbar_folder_back)
                 assertTrue(toolbarTitle.text.toString() == "Media library")
                 assertFalse("Settings must not draw a second back action", settings.descendants()
                     .any { it.contentDescription == "Back to settings" })

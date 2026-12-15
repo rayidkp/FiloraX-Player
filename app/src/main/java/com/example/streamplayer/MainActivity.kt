@@ -61,7 +61,14 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        findViewById<View>(R.id.toolbar_folder_back).setOnClickListener { library()?.closeFolder() }
+        findViewById<View>(R.id.toolbar_folder_back).setOnClickListener {
+            when (val current = supportFragmentManager.findFragmentById(R.id.tab_content)) {
+                is SettingsFragment -> if (!current.goBackWithinSettings()) leaveOverlay() else Unit
+                is LockedFolderFragment -> leaveOverlay()
+                is LocalFragment -> current.closeFolder()
+                else -> Unit
+            }
+        }
         findViewById<View>(R.id.toolbar_search).setOnClickListener { library()?.openSearch() }
         findViewById<View>(R.id.toolbar_quick_settings).setOnClickListener { library()?.openQuickSettings() }
         findViewById<View>(R.id.library_play).apply {
@@ -77,17 +84,7 @@ class MainActivity : AppCompatActivity() {
         }
         selectedTab = restoredTab(savedInstanceState)
         nav.menu.findItem(selectedTab).isChecked = true
-        findViewById<android.view.View>(R.id.toolbar_action).setOnClickListener {
-            when (supportFragmentManager.findFragmentById(R.id.tab_content)) {
-                is SettingsFragment -> {
-                    val settings = supportFragmentManager.findFragmentById(R.id.tab_content) as? SettingsFragment
-                    if (settings?.goBackWithinSettings() != true) leaveOverlay()
-                }
-                is LockedFolderFragment -> leaveOverlay()
-                is LocalFragment, is HistoryFragment -> openSettings()
-                else -> Unit
-            }
-        }
+        findViewById<View>(R.id.toolbar_action).setOnClickListener { openSettings() }
         supportFragmentManager.addOnBackStackChangedListener { updateHeader() }
         nav.setOnItemSelectedListener {
             if (it.itemId != selectedTab || supportFragmentManager.backStackEntryCount > 0) switchTab(it.itemId)
@@ -210,14 +207,17 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<android.widget.TextView>(R.id.screen_title).text = label
         findViewById<android.widget.ImageButton>(R.id.toolbar_action).apply {
-            setImageResource(if (settings || locked) R.drawable.ic_settings_back else R.drawable.ic_settings)
-            contentDescription = if (settings || locked) "Back" else getString(R.string.tab_settings)
-            isVisible = overlay is LocalFragment || overlay is HistoryFragment || settings || locked
+            setImageResource(R.drawable.ic_settings)
+            contentDescription = getString(R.string.tab_settings)
+            isVisible = overlay is LocalFragment || overlay is HistoryFragment
         }
         val home = overlay is LocalFragment
         findViewById<View>(R.id.toolbar_search).isVisible = home
         findViewById<View>(R.id.toolbar_quick_settings).isVisible = home
-        findViewById<View>(R.id.toolbar_folder_back).isVisible = home && openFolder != null
+        findViewById<View>(R.id.toolbar_folder_back).apply {
+            isVisible = settings || locked || (home && openFolder != null)
+            contentDescription = if (home) "Back to folders" else "Back"
+        }
         findViewById<View>(R.id.library_play).isVisible = home && openFolder == null
         findViewById<View>(R.id.tab_dock_container).apply {
             isVisible = !settings && !locked && openFolder == null
