@@ -14,9 +14,17 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: 8.9 }
       - run: gradle --no-daemon testReleaseUnitTest assembleRelease
+      - name: Verify APK identity
+        run: |
+          set -eu
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          aapt="$(find "$sdk/build-tools" -type f -name aapt | sort -V | tail -1)"
+          "$aapt" dump badging app/build/outputs/apk/release/app-release.apk | tee apk-badging.txt
+          grep -F "package: name='com.filorax.player'" apk-badging.txt
+          grep -F "application-label:'FiloraX Player'" apk-badging.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: StreamPlayer-apk
+          name: FiloraX-Player-apk
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4

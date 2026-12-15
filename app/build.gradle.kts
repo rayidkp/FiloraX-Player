@@ -7,7 +7,7 @@ android {
     namespace = "com.example.streamplayer"
     compileSdk = 34
     defaultConfig {
-        applicationId = "com.example.streamplayer"
+        applicationId = "com.filorax.player"
         minSdk = 24
         targetSdk = 34
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

@@ -284,7 +284,7 @@ internal class PlayerChrome(
         mute.contentDescription = if (muted) "Unmute" else "Mute"
         mute.setColorFilter(if (muted) accent else Color.WHITE)
         refreshBackground()
-        title.text = p?.currentMediaItem?.mediaMetadata?.title?.takeIf { it.isNotBlank() } ?: "StreamPlayer"
+        title.text = p?.currentMediaItem?.mediaMetadata?.title?.takeIf { it.isNotBlank() } ?: host.getString(R.string.app_name)
         drawTime()
         scheduleHide()
     }

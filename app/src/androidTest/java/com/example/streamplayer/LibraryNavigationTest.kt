@@ -19,6 +19,9 @@ class LibraryNavigationTest {
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
+                assertEquals("com.filorax.player", activity.packageName)
+                assertEquals("FiloraX Player", activity.applicationInfo.loadLabel(activity.packageManager).toString())
+                assertEquals(R.mipmap.ic_filorax_launcher, activity.applicationInfo.icon)
                 val nav = activity.findViewById<BottomNavigationView>(R.id.bottom_nav)
                 assertEquals(listOf("Local", "Network", "Playlist", "History"),
                     (0 until nav.menu.size()).map { nav.menu.getItem(it).title.toString() })

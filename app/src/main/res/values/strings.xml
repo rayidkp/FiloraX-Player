@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">StreamPlayer</string>
+    <string name="app_name">FiloraX Player</string>
     <string name="tab_network">Network</string>
     <string name="tab_local">Local</string>
     <string name="tab_playlist">Playlist</string>

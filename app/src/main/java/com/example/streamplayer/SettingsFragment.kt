@@ -166,7 +166,7 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
                 .setNegativeButton("Cancel", null).setPositiveButton("Clear") { _, _ ->
                     store.mutate { it.copy(history = emptyList()) }
                 }.show()
-            SettingsPreference.EXPORT -> exportBackup.launch("StreamPlayer-backup.json")
+            SettingsPreference.EXPORT -> exportBackup.launch("FiloraX-Player-backup.json")
             SettingsPreference.IMPORT -> MaterialAlertDialogBuilder(requireContext()).setTitle("Replace settings and playlists?")
                 .setNegativeButton("Cancel", null).setPositiveButton("Import") { _, _ ->
                     importBackup.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))

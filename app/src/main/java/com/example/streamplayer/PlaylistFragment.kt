@@ -198,7 +198,7 @@ class PlaylistFragment : Fragment(R.layout.fragment_playlists) {
                 exportId = playlist.id
                 exportM3u.launch("${fileName(playlist.name)}.m3u8")
             }
-            options += "Export JSON" to { exportJson.launch("StreamPlayer-playlists.json") }
+            options += "Export JSON" to { exportJson.launch("FiloraX-Player-playlists.json") }
         }
         anchor.libraryMenu(*options.toTypedArray())
     }
