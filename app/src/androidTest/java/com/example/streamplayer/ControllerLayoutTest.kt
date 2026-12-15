@@ -60,6 +60,11 @@ class ControllerLayoutTest {
 
             assertTrue("Missing required buttons: ${required - all.keys}", all.keys.containsAll(required))
             assertFalse("Unexpected main buttons: ${all.keys - allowed}", (all.keys - allowed).isNotEmpty())
+            val timeline = all.getValue("Playback position") as android.widget.SeekBar
+            val themedAccent = com.google.android.material.color.MaterialColors.getColor(
+                host, androidx.appcompat.R.attr.colorPrimary, 0,
+            )
+            assertEquals("Player and app must share the selected palette", themedAccent, timeline.progressTintList?.defaultColor)
             val track = all["Audio track"]
             if (track != null) assertTrue("Track buttons belong on the right", x(all.getValue("Back")) < x(track))
             assertTrue("Rotate must be above the seekbar", y(all.getValue("Rotate video")) < y(all.getValue("Playback position")))

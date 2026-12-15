@@ -536,11 +536,9 @@ class PlayerActivity : AppCompatActivity() {
             "lavender" -> ContextThemeWrapper(this, R.style.StreamPalette_Lavender)
             else -> null
         }
-        val frost = 0xFFB9C6EF.toInt()
-        chrome.setAccentColor(paletteContext?.let {
-            // Foreground chrome sits on black for both light and dark app modes.
-            MaterialColors.getColor(it, androidx.appcompat.R.attr.colorPrimary, frost)
-        } ?: frost)
+        chrome.setAccentColor(MaterialColors.getColor(
+            paletteContext ?: this, androidx.appcompat.R.attr.colorPrimary, 0xFFF6B3A9.toInt(),
+        ))
     }
 
     @Suppress("DEPRECATION")

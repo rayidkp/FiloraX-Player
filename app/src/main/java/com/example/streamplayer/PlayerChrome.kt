@@ -62,7 +62,9 @@ internal class PlayerChrome(
     private var hiddenShortcuts = defaultHiddenPlayerShortcuts
     private var layerWidth = 0
     private var sideInsets = 0
-    private var accent = DEFAULT_ACCENT
+    private var accent = com.google.android.material.color.MaterialColors.getColor(
+        host, androidx.appcompat.R.attr.colorPrimary, 0xFFF6B3A9.toInt(),
+    )
     private val hide = Runnable { setVisible(false) }
     private val tick = object : Runnable {
         override fun run() {
@@ -435,8 +437,8 @@ internal class PlayerChrome(
         seek.progressTintList = tint(accent)
         seek.thumb = androidx.appcompat.content.res.AppCompatResources.getDrawable(host, R.drawable.player_timeline_thumb)
         seek.thumbOffset = dp(5)
-        val onAccent = if (androidx.core.graphics.ColorUtils.calculateLuminance(accent) > .42)
-            0xFF14141B.toInt() else Color.WHITE
+        val onAccent = if (androidx.core.graphics.ColorUtils.calculateContrast(Color.WHITE, accent) >= 4.5)
+            Color.WHITE else Color.BLACK
         play.background = if (materialYou && !interactions.hideButtonBackgrounds) ripple(onAccent, accent, 22) else ripple(Color.WHITE, Color.TRANSPARENT, 32)
         play.setColorFilter(if (materialYou && !interactions.hideButtonBackgrounds) onAccent else Color.WHITE)
         play.scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
@@ -524,6 +526,5 @@ internal class PlayerChrome(
             "shuffle" to "Shuffle", "mute" to "Mute",
         )
 
-        private val DEFAULT_ACCENT = 0xFFB9C6EF.toInt()
     }
 }
