@@ -473,7 +473,8 @@ class LocalFragment : Fragment() {
             val durationText = if (seconds >= 3600) String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
                 else String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60)
             val settings = store.state.value.settings
-            holder.layout(settings.localLayout == "grid")
+            val folder = row.members != null
+            holder.layout(settings.localLayout == "grid", folder)
             val fields = settings.localFields
             val history = store.state.value.history.firstOrNull { it.entry.url == row.item.url }
             val last = store.state.value.history.firstOrNull()?.entry?.url == row.item.url
@@ -492,9 +493,10 @@ class LocalFragment : Fragment() {
                 ) add("New")
             }.joinToString(" · ")
             holder.duration.visibility = if (holder.duration.text.isBlank()) View.GONE else View.VISIBLE
+            holder.folderDuration.text = durationText
+            holder.folderDuration.visibility = if (folder && "folderDuration" in fields && seconds > 0) View.VISIBLE else View.GONE
             holder.folderStats(buildList {
                 if (row.members != null) {
-                    if ("folderDuration" in fields) add(durationText)
                     val noun = if (row.members.all { it.video }) "video" else "file"
                     add("${row.members.size} $noun" + if (row.members.size == 1) "" else "s")
                     if (row.bytes > 0) add(android.text.format.Formatter.formatShortFileSize(context, row.bytes))
@@ -504,16 +506,17 @@ class LocalFragment : Fragment() {
             holder.check.isChecked = (row.members ?: listOf(row)).all { it.item.url in picked }
             holder.card.setCardBackgroundColor(if (holder.check.isChecked) {
                 MaterialColors.layer(holder.card, MaterialR.attr.colorSurface, androidx.appcompat.R.attr.colorPrimary, 0.14f)
-            } else localFill(holder.card))
+            } else if (folder) android.graphics.Color.TRANSPARENT else localFill(holder.card))
+            holder.card.strokeWidth = if (folder) 0 else dp(1)
             val url = row.item.url
             holder.thumbnail.tag = url
             val thumbnail = row.members != null || "thumbnail" in fields
             holder.thumbnail.visibility = if (thumbnail) View.VISIBLE else View.GONE
             holder.thumbnail.setImageResource(if (row.members != null) R.drawable.ic_local_folder_tile else if (row.video) fallbackVideo else fallbackAudio)
-            holder.thumbnail.scaleType = ImageView.ScaleType.CENTER_INSIDE
-            holder.thumbnail.background.alpha = if (row.members != null) 0 else 255
+            holder.thumbnail.scaleType = if (folder) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_INSIDE
+            holder.thumbnail.background.alpha = if (folder) 0 else 255
             holder.thumbnail.setColorFilter(MaterialColors.getColor(holder.thumbnail,
-                if (row.members != null) androidx.appcompat.R.attr.colorPrimary else MaterialR.attr.colorOnSurfaceVariant))
+                if (folder) MaterialR.attr.colorSurfaceContainerHigh else MaterialR.attr.colorOnSurfaceVariant))
             val thumbnailKey = "$url:${row.date}:${settings.localThumbnailMode}:${settings.localThumbnailPositionPercent}"
             val generation = LocalThumbnailCache.generation()
             holder.thumbnail.tag = thumbnailKey
@@ -543,18 +546,26 @@ class LocalFragment : Fragment() {
         private val badgeViews = List(3) {
             TextView(context).apply badge@ {
                 maxLines = 1
-                textSize = 10f
-                setPaddingRelative(dp(5), dp(3), dp(5), dp(3))
-                setTextColor(MaterialColors.getColor(this, MaterialR.attr.colorOnSurfaceVariant))
+                textSize = 11f
+                setPaddingRelative(dp(4), dp(2), dp(4), dp(2))
+                setTextColor(MaterialColors.getColor(this, MaterialR.attr.colorOnSurface))
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(6).toFloat()
-                    setColor(MaterialColors.layer(this@badge, MaterialR.attr.colorSurface, MaterialR.attr.colorOnSurface, 0.09f))
+                    cornerRadius = dp(3).toFloat()
+                    setColor(MaterialColors.getColor(this@badge, MaterialR.attr.colorSurfaceContainerHigh))
                 }
                 badges.addView(this, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(4) })
             }
         }
-        private var isGrid = false
         val thumbnail = ImageView(context)
+        private val art = FrameLayout(context)
+        val folderDuration = TextView(context).apply {
+            visibility = View.GONE
+            maxLines = 1
+            textSize = 11f
+            setPaddingRelative(dp(4), dp(2), dp(4), dp(2))
+            setTextColor(android.graphics.Color.WHITE)
+            background = GradientDrawable().apply { cornerRadius = dp(5).toFloat(); setColor(0xD9100D0C.toInt()) }
+        }
         val title = TextView(context)
         val duration = TextView(context)
         val check = CheckBox(context)
@@ -582,7 +593,12 @@ class LocalFragment : Fragment() {
             }
             thumbnail.clipToOutline = true
             thumbnail.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            content.addView(thumbnail, LinearLayout.LayoutParams(dp(58), dp(46)))
+            art.addView(thumbnail, FrameLayout.LayoutParams(-1, -1))
+            art.addView(folderDuration, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
+                marginEnd = dp(8)
+                bottomMargin = dp(7)
+            })
+            content.addView(art, LinearLayout.LayoutParams(dp(58), dp(46)))
             labels.orientation = LinearLayout.VERTICAL
             labels.setPaddingRelative(dp(12), 0, 0, 0)
             title.textSize = 16f
@@ -614,14 +630,17 @@ class LocalFragment : Fragment() {
             }
         }
 
-        fun layout(grid: Boolean) {
-            if (grid == isGrid) return
-            isGrid = grid
+        fun layout(grid: Boolean, folder: Boolean) {
             content.orientation = if (grid) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             content.gravity = if (grid) Gravity.START else Gravity.CENTER_VERTICAL
+            content.setPaddingRelative(dp(if (folder) 2 else 14), dp(5), dp(12), dp(5))
             labels.setPaddingRelative(if (grid) 0 else dp(12), if (grid) dp(7) else 0, 0, 0)
-            thumbnail.layoutParams = if (grid) LinearLayout.LayoutParams(-1, dp(88)) else LinearLayout.LayoutParams(dp(58), dp(46))
+            art.layoutParams = if (grid) LinearLayout.LayoutParams(-1, dp(88))
+                else if (folder) LinearLayout.LayoutParams(dp(104), dp(78))
+                else LinearLayout.LayoutParams(dp(58), dp(46))
             labels.layoutParams = if (grid) LinearLayout.LayoutParams(-1, -2) else LinearLayout.LayoutParams(0, -2, 1f)
+            title.textSize = if (folder) 17f else 16f
+            title.typeface = Typeface.create(if (folder) "sans-serif" else "sans-serif-medium", Typeface.NORMAL)
         }
 
         fun displayBitmap(bitmap: Bitmap) {
