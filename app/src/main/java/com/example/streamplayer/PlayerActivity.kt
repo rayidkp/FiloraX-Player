@@ -405,6 +405,7 @@ class PlayerActivity : AppCompatActivity() {
     internal fun showPlaybackOptions() = controls.show()
     internal fun showQueue() = chrome.showQueue()
     internal fun toggleShuffle() = chrome.toggleShuffle()
+    internal fun togglePlaybackMute() = controls.toggleMute()
     internal fun showPlaybackSpeed() = controls.setSpeed()
     internal fun showPlaybackTrack(type: Int) = controls.selectTrack(
         if (type == androidx.media3.common.C.TRACK_TYPE_AUDIO) "Audio track" else "Subtitle track", type,
