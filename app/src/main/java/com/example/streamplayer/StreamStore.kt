@@ -1,0 +1,69 @@
+package com.example.streamplayer
+
+import android.content.Context
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+private val Context.streamData by preferencesDataStore("streamplayer")
+class StreamStore private constructor(context: Context) {
+    private val app = context.applicationContext
+    private val key = stringPreferencesKey("library_v1")
+    private val stateMutable = MutableStateFlow(LibraryState())
+    val state = stateMutable.asStateFlow()
+    private val readyMutable = MutableStateFlow(false)
+    val ready = readyMutable.asStateFlow()
+    private val edits = Channel<(LibraryState) -> LibraryState>(Channel.UNLIMITED)
+    init {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            val initial = runCatching { app.streamData.data.first()[key] }.getOrNull()
+            stateMutable.value = initial?.let { runCatching { StreamJson.decode(it) }.getOrNull() } ?: migrate()
+            readyMutable.value = true
+            for (change in edits) {
+                val updated = runCatching { change(stateMutable.value) }.getOrNull() ?: continue
+                if (updated == stateMutable.value) continue
+                runCatching { app.streamData.edit { it[key] = StreamJson.encode(updated) } }
+                    .onSuccess { stateMutable.value = updated }
+            }
+        }
+    }
+    fun mutate(transform: (LibraryState) -> LibraryState) { edits.trySend(transform) }
+    fun recordPlayback(entry: StreamEntry, positionMs: Long, markPlayed: Boolean = false) {
+        mutate { current ->
+            val index = current.history.indexOfFirst { it.entry.url == entry.url }
+            val history = current.history.toMutableList()
+            val previous = history.getOrNull(index)
+            if (previous == null && !markPlayed) return@mutate current
+            if (!markPlayed && previous?.positionMs == positionMs) return@mutate current
+            val saved = HistoryEntry(entry, if (markPlayed) System.currentTimeMillis() else previous!!.playedAt,
+                positionMs.coerceAtLeast(0))
+            if (markPlayed) {
+                if (index >= 0) history.removeAt(index)
+                history.add(0, saved)
+            } else history[index] = saved
+            current.copy(history = history.take(100))
+        }
+    }
+    private fun migrate(): LibraryState {
+        val old = app.getSharedPreferences("p", Context.MODE_PRIVATE)
+        if (!old.contains("url")) return LibraryState()
+        return LibraryState(home = StreamEntry(url = old.getString("url", "").orEmpty(),
+            cookie = old.getString("cookie", "").orEmpty(), referer = old.getString("referer", "").orEmpty(),
+            origin = old.getString("origin", "").orEmpty(), license = old.getString("license", "").orEmpty(),
+            userAgent = old.getString("ua", "Default").orEmpty(), drmScheme = old.getString("scheme", "widevine").orEmpty()))
+    }
+    companion object {
+        @Volatile private var instance: StreamStore? = null
+        fun get(context: Context): StreamStore = instance ?: synchronized(this) {
+            instance ?: StreamStore(context).also { instance = it }
+        }
+    }
+}

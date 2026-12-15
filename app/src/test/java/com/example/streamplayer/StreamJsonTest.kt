@@ -1,0 +1,33 @@
+package com.example.streamplayer
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Test
+
+class StreamJsonTest {
+    private val episode = StreamEntry(
+        id = "episode-1", url = "https://example.com/movie.mpd", title = "Test stream",
+        cookie = "test=value", referer = "https://example.com/", origin = "https://example.com",
+        license = "https://example.com/license", userAgent = "Custom", customUserAgent = "StreamPlayer-test",
+        drmScheme = "clearkey", subtitleUri = "content://test/subtitle.vtt"
+    )
+    private val playlist = StreamPlaylist(id = "playlist-1", name = "Watch later", items = listOf(episode))
+    @Test fun fullStatePreservesPlaybackAndLibrary() {
+        val state = LibraryState(settings = AppSettings(bufferMs = 45_000, decoder = "hardware"),
+            playlists = listOf(playlist), history = listOf(HistoryEntry(episode, 123L, 17_000L)),
+            local = listOf(StreamEntry(id = "picked", url = "content://test/video.mp4")), home = episode)
+        assertEquals(state, StreamJson.decode(StreamJson.encode(state)))
+    }
+    @Test fun backupReplacesSettingsAndPlaylistsWithoutIncludingHistoryOrDraft() {
+        val history = HistoryEntry(episode, 100L, 2_000L)
+        val current = LibraryState(history = listOf(history), home = episode)
+        val backup = StreamJson.backup(LibraryState(settings = AppSettings(theme = "system"), playlists = listOf(playlist)))
+        assertFalse(backup.has("history"))
+        assertFalse(backup.has("home"))
+        val imported = StreamJson.restoreBackup(backup, current)
+        assertEquals("system", imported.settings.theme)
+        assertEquals(listOf(playlist), imported.playlists)
+        assertEquals(current.history, imported.history)
+        assertEquals(current.home, imported.home)
+    }
+}

@@ -1,11 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.App" parent="Theme.Material3.Dark.NoActionBar">
-        <item name="colorPrimary">#FF5722</item>
+    <style name="Theme.App" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">#A83C17</item>
         <item name="colorOnPrimary">#FFFFFF</item>
-        <item name="colorSurface">#1C1210</item>
-        <item name="android:windowBackground">#1C1210</item>
-        <item name="android:statusBarColor">#1C1210</item>
-        <item name="android:navigationBarColor">#1C1210</item>
+        <item name="colorSurface">#FFF8F4</item>
+        <item name="android:windowBackground">#FFF8F4</item>
+        <item name="android:statusBarColor">#FFF8F4</item>
+        <item name="android:navigationBarColor">#FFF8F4</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+    <style name="StreamTabIndicator" parent="Widget.Material3.BottomNavigationView.ActiveIndicator">
+        <item name="android:color">#F5C84B</item>
     </style>
 </resources>

@@ -1,0 +1,297 @@
+package com.example.streamplayer
+
+import android.app.PendingIntent
+import android.content.Intent
+import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import kotlin.math.log10
+import kotlin.math.roundToInt
+
+@OptIn(UnstableApi::class)
+class PlaybackService : MediaSessionService() {
+    private lateinit var engine: ExoPlayer
+    private var session: MediaSession? = null
+    private val store by lazy { StreamStore.get(this) }
+    private val handler = Handler(Looper.getMainLooper())
+    private val effects = PlaybackEffects()
+    private var currentEntry: StreamEntry? = null
+    private var currentBookmark = 0L
+    private var playedEntry = false
+    private var lastBookmarkWrite = 0L
+
+    private val sleep = Runnable { engine.pause() }
+    private val samplePosition = object : Runnable {
+        override fun run() {
+            if (!::engine.isInitialized) return
+            if (engine.isPlaying) writeBookmark()
+            handler.postDelayed(this, 10_000)
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        val settings = store.state.value.settings
+        val buffer = settings.bufferMs.coerceIn(2_000, 180_000)
+        val load = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(minOf(15_000, buffer), buffer, 1_000, 2_000)
+            .build()
+        val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
+        renderers.setMediaCodecSelector { mime, secure, tunnel ->
+            val decoders = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunnel)
+            when (store.state.value.settings.decoder.lowercase()) {
+                "software" -> decoders.sortedByDescending { it.softwareOnly }
+                "hardware" -> decoders.sortedByDescending { it.hardwareAccelerated }
+                else -> decoders
+            }
+        }
+        val selector = DefaultTrackSelector(this)
+        engine = ExoPlayer.Builder(this, renderers)
+            .setLoadControl(load)
+            .setMediaSourceFactory(StreamMediaSourceFactory(this) { store.state.value.settings })
+            .setTrackSelector(selector)
+            .build()
+        engine.setAudioAttributes(AudioAttributes.DEFAULT, true)
+        engine.setHandleAudioBecomingNoisy(true)
+        engine.setWakeMode(C.WAKE_MODE_LOCAL)
+        engine.addListener(PlaybackListener())
+        applyDefaults()
+        val resume = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, PlayerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        session = MediaSession.Builder(this, engine)
+            .setSessionActivity(resume)
+            .setCallback(SessionCallback())
+            .build()
+        handler.post(samplePosition)
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
+        session.takeIf { controllerInfo.packageName == packageName || controllerInfo.isTrusted }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (!store.state.value.settings.backgroundPlay && ::engine.isInitialized) {
+            engine.pause()
+            writeBookmark(force = true)
+            stopSelf()
+        } else {
+            super.onTaskRemoved(rootIntent)
+        }
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        if (::engine.isInitialized) {
+            writeBookmark(force = true)
+            effects.release()
+            session?.release()
+            session = null
+            engine.release()
+        }
+        super.onDestroy()
+    }
+
+    private fun applyDefaults() {
+        val settings = store.state.value.settings
+        engine.setPauseAtEndOfMediaItems(!settings.autoplayNext)
+        engine.trackSelectionParameters = engine.trackSelectionParameters.buildUpon()
+            .setPreferredAudioLanguage(settings.audioLanguage.takeIf { it.isNotBlank() })
+            .setPreferredTextLanguage(settings.subtitleLanguage.takeIf { it.isNotBlank() })
+            .build()
+    }
+
+    private fun writeBookmark(force: Boolean = false) {
+        val entry = currentEntry ?: return
+        if (!playedEntry || entry.url.isBlank()) return
+        currentBookmark = if (engine.playbackState == Player.STATE_ENDED) 0
+            else engine.currentPosition.coerceAtLeast(0)
+        if (force || kotlin.math.abs(currentBookmark - lastBookmarkWrite) >= 5_000) {
+            store.recordPlayback(entry, currentBookmark, false)
+            lastBookmarkWrite = currentBookmark
+        }
+    }
+
+    private inner class PlaybackListener : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            currentEntry?.takeIf { playedEntry && it.url.isNotBlank() }?.let {
+                store.recordPlayback(it, currentBookmark, false)
+            }
+            currentEntry = mediaItem?.toStreamEntry()
+            currentBookmark = engine.currentPosition.coerceAtLeast(0)
+            lastBookmarkWrite = currentBookmark
+            playedEntry = false
+            if (engine.isPlaying) markPlaying()
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int
+        ) {
+            if (oldPosition.mediaItemIndex != newPosition.mediaItemIndex ||
+                oldPosition.mediaItem?.mediaId != newPosition.mediaItem?.mediaId) {
+                currentBookmark = if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) 0L
+                    else oldPosition.positionMs.coerceAtLeast(0)
+            }
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) markPlaying() else writeBookmark(force = true)
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_ENDED) {
+                currentEntry?.takeIf { playedEntry && it.url.isNotBlank() }?.let {
+                    store.recordPlayback(it, 0, false)
+                }
+            }
+        }
+
+        override fun onAudioSessionIdChanged(audioSessionId: Int) = effects.attach(audioSessionId)
+
+        private fun markPlaying() {
+            val entry = currentEntry ?: engine.currentMediaItem?.toStreamEntry()?.also { currentEntry = it }
+                ?: return
+            if (!playedEntry && entry.url.isNotBlank()) {
+                currentBookmark = engine.currentPosition.coerceAtLeast(0)
+                store.recordPlayback(entry, currentBookmark, true)
+                playedEntry = true
+            }
+        }
+    }
+
+    private inner class SessionCallback : MediaSession.Callback {
+        override fun onConnect(
+            session: MediaSession, controller: MediaSession.ControllerInfo
+        ): MediaSession.ConnectionResult {
+            if (controller.packageName != packageName) return super.onConnect(session, controller)
+            val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                .add(SessionCommand(COMMAND_AUDIO, Bundle.EMPTY))
+                .add(SessionCommand(COMMAND_SLEEP, Bundle.EMPTY))
+                .add(SessionCommand(COMMAND_STATS, Bundle.EMPTY))
+                .build()
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(commands)
+                .build()
+        }
+
+        override fun onAddMediaItems(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: List<MediaItem>
+        ): ListenableFuture<List<MediaItem>> {
+            if (controller.packageName != packageName) return Futures.immediateFuture(emptyList())
+            applyDefaults()
+            return Futures.immediateFuture(mediaItems.mapNotNull { item ->
+                item.requestedEntry()?.let { item.withResolvedRequest() }
+            })
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession, controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand, args: Bundle
+        ): ListenableFuture<SessionResult> {
+            if (controller.packageName != packageName) {
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED))
+            }
+            val result = when (customCommand.customAction) {
+                COMMAND_AUDIO -> {
+                    effects.apply(args.getInt("boost", 100), args.getIntArray("eq"))
+                    SessionResult(SessionResult.RESULT_SUCCESS)
+                }
+                COMMAND_SLEEP -> {
+                    handler.removeCallbacks(sleep)
+                    val ms = args.getLong("delayMs").coerceIn(0, 86_400_000)
+                    if (ms > 0) handler.postDelayed(sleep, ms)
+                    SessionResult(SessionResult.RESULT_SUCCESS)
+                }
+                COMMAND_STATS -> SessionResult(SessionResult.RESULT_SUCCESS, Bundle().apply {
+                    val counters = engine.videoDecoderCounters
+                    counters?.ensureUpdated()
+                    putInt("droppedFrames", counters?.droppedBufferCount ?: 0)
+                    putInt("bitrate", engine.videoFormat?.bitrate ?: -1)
+                })
+                else -> SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED)
+            }
+            return Futures.immediateFuture(result)
+        }
+    }
+
+    companion object {
+        const val COMMAND_AUDIO = "streamplayer.audio"
+        const val COMMAND_SLEEP = "streamplayer.sleep"
+        const val COMMAND_STATS = "streamplayer.stats"
+    }
+}
+
+private class PlaybackEffects {
+    private var equalizer: Equalizer? = null
+    private var enhancer: LoudnessEnhancer? = null
+    private var percent = 100
+    private var gains = IntArray(5)
+    private var audioSessionId = C.AUDIO_SESSION_ID_UNSET
+
+    fun attach(id: Int) {
+        if (id == audioSessionId) return
+        release()
+        audioSessionId = id
+        if (id <= 0) return
+        equalizer = runCatching { Equalizer(0, id) }.getOrNull()
+        enhancer = runCatching { LoudnessEnhancer(id) }.getOrNull()
+        update()
+    }
+
+    fun apply(boost: Int, values: IntArray?) {
+        percent = boost.coerceIn(100, 200)
+        values?.takeIf { it.isNotEmpty() }?.let { gains = it.map { db -> db.coerceIn(-15, 15) }.toIntArray() }
+        update()
+    }
+
+    private fun update() {
+        runCatching {
+            enhancer?.apply {
+                setTargetGain((2000.0 * log10(percent / 100.0)).roundToInt())
+                enabled = percent != 100
+            }
+        }
+        runCatching {
+            equalizer?.apply {
+                for (i in 0 until numberOfBands.toInt()) {
+                    val j = if (numberOfBands <= 1) 0 else (i * (gains.size - 1).toFloat() / (numberOfBands - 1)).roundToInt()
+                    val level = (gains[j] * 100).coerceIn(bandLevelRange[0].toInt(), bandLevelRange[1].toInt())
+                    setBandLevel(i.toShort(), level.toShort())
+                }
+                enabled = gains.any { it != 0 }
+            }
+        }
+    }
+
+    fun release() {
+        runCatching { equalizer?.release() }
+        runCatching { enhancer?.release() }
+        equalizer = null
+        enhancer = null
+        audioSessionId = C.AUDIO_SESSION_ID_UNSET
+    }
+}

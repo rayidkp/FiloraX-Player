@@ -2,56 +2,157 @@ package com.example.streamplayer
 
 import android.content.Intent
 import android.os.Bundle
-import android.widget.ArrayAdapter
-import android.widget.EditText
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
-import com.google.android.material.floatingactionbutton.FloatingActionButton
-import com.google.android.material.textfield.MaterialAutoCompleteTextView
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
+import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+internal val agentOptions = arrayOf("Default", "Chrome Android", "Chrome Desktop", "VLC", "Custom")
+internal fun validStreamUrl(value: String) = value.substringBefore(':').lowercase(Locale.US) in
+    setOf("https", "http", "content", "file") && value.substringAfter(':', "").isNotBlank()
 
 class MainActivity : AppCompatActivity() {
-
-    private val prefs by lazy { getSharedPreferences("p", MODE_PRIVATE) }
-    private val uaList = listOf("Default", "Chrome Android", "Chrome Desktop", "VLC")
-    private val schemeList = listOf("widevine", "playready", "clearkey")
-
+    internal val store by lazy { StreamStore.get(this) }
+    private lateinit var nav: BottomNavigationView
+    private var selectedTab = R.id.tab_home
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_main)
+        setContentView(R.layout.activity_shell)
+        nav = findViewById(R.id.bottom_nav)
+        selectedTab = savedInstanceState?.getInt("tab", R.id.tab_home) ?: R.id.tab_home
+        nav.menu.findItem(selectedTab).isChecked = true
+        findViewById<android.view.View>(R.id.open_history).setOnClickListener { openHistory() }
+        supportFragmentManager.addOnBackStackChangedListener { updateHeader() }
+        nav.setOnItemSelectedListener {
+            if (it.itemId != selectedTab || supportFragmentManager.backStackEntryCount > 0) switchTab(it.itemId)
+            true
+        }
+        nav.setOnItemReselectedListener { if (supportFragmentManager.backStackEntryCount > 0) switchTab(it.itemId) }
+        if (savedInstanceState == null) switchTab(selectedTab) else updateHeader()
+        lifecycleScope.launch {
+            store.ready.first { it }
+            store.state.collect { updateTheme(it.settings.theme) }
+        }
+        if (savedInstanceState == null) handleIncoming(intent)
+    }
 
-        val fields = mapOf(
-            "url" to findViewById<EditText>(R.id.url),
-            "cookie" to findViewById<EditText>(R.id.cookie),
-            "referer" to findViewById<EditText>(R.id.referer),
-            "origin" to findViewById<EditText>(R.id.origin),
-            "license" to findViewById<EditText>(R.id.license),
-        )
-        val ua = findViewById<MaterialAutoCompleteTextView>(R.id.ua)
-        val scheme = findViewById<MaterialAutoCompleteTextView>(R.id.scheme)
-
-        fields.forEach { (k, v) -> v.setText(prefs.getString(k, "")) }
-        ua.setAdapter(ArrayAdapter(this, android.R.layout.simple_list_item_1, uaList))
-        scheme.setAdapter(ArrayAdapter(this, android.R.layout.simple_list_item_1, schemeList))
-        ua.setText(prefs.getString("ua", uaList[0]), false)
-        scheme.setText(prefs.getString("scheme", schemeList[0]), false)
-
-        intent?.data?.let { fields["url"]?.setText(it.toString()) }
-
-        findViewById<FloatingActionButton>(R.id.play).setOnClickListener {
-            val url = fields["url"]!!.text.toString().trim()
-            if (url.isEmpty()) {
-                Toast.makeText(this, "Enter a stream URL", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            val e = prefs.edit()
-            fields.forEach { (k, v) -> e.putString(k, v.text.toString().trim()) }
-            e.putString("ua", ua.text.toString()).putString("scheme", scheme.text.toString()).apply()
-
-            startActivity(Intent(this, PlayerActivity::class.java).apply {
-                fields.forEach { (k, v) -> putExtra(k, v.text.toString().trim()) }
-                putExtra("ua", ua.text.toString())
-                putExtra("scheme", scheme.text.toString())
-            })
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt("tab", selectedTab)
+        super.onSaveInstanceState(outState)
+    }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncoming(intent)
+    }
+    private fun handleIncoming(intent: Intent?) {
+        val uri = when (intent?.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()?.let(android.net.Uri::parse)
+            else -> null
+        } ?: return
+        val url = uri.toString()
+        if (!validStreamUrl(url)) return
+        if (uri.scheme == "content" && intent!!.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0) {
+            runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        }
+        lifecycleScope.launch {
+            store.ready.first { it }
+            showEntry(StreamEntry(url = url, userAgent = store.state.value.settings.defaultUserAgent,
+                customUserAgent = store.state.value.settings.customUserAgent))
         }
     }
+    private fun updateTheme(theme: String) {
+        val mode = when (theme) {
+            "light" -> AppCompatDelegate.MODE_NIGHT_NO
+            "system" -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+            else -> AppCompatDelegate.MODE_NIGHT_YES
+        }
+        if (AppCompatDelegate.getDefaultNightMode() != mode) AppCompatDelegate.setDefaultNightMode(mode)
+    }
+    private fun updateHeader() {
+        val history = supportFragmentManager.backStackEntryCount > 0
+        val label = if (history) "History" else nav.menu.findItem(selectedTab).title
+        findViewById<android.widget.TextView>(R.id.screen_title).text = label
+        findViewById<android.view.View>(R.id.open_history).visibility =
+            if (!history && selectedTab == R.id.tab_home) android.view.View.VISIBLE else android.view.View.GONE
+    }
+    private fun openHistory() {
+        if (supportFragmentManager.isStateSaved || supportFragmentManager.backStackEntryCount > 0) return
+        supportFragmentManager.beginTransaction().replace(R.id.tab_content, HistoryFragment())
+            .addToBackStack("history").commit()
+    }
+    private fun switchTab(next: Int) {
+        if (supportFragmentManager.isStateSaved) return
+        supportFragmentManager.popBackStackImmediate()
+        selectedTab = next
+        val new: Fragment = when (next) {
+            R.id.tab_local -> LocalFragment()
+            R.id.tab_samples -> SamplesFragment()
+            R.id.tab_playlist -> PlaylistFragment()
+            R.id.tab_settings -> SettingsFragment()
+            else -> HomeFragment()
+        }
+        supportFragmentManager.beginTransaction().replace(R.id.tab_content, new).commitNow()
+        updateHeader()
+    }
+    private fun showEntry(entry: StreamEntry) {
+        if (nav.selectedItemId != R.id.tab_home) nav.selectedItemId = R.id.tab_home
+        else if (supportFragmentManager.backStackEntryCount > 0) switchTab(R.id.tab_home)
+        (supportFragmentManager.findFragmentById(R.id.tab_content) as? HomeFragment)?.fill(entry)
+        store.mutate { it.copy(home = entry) }
+    }
+    fun playFromHome(entry: StreamEntry) {
+        showEntry(entry)
+        playEntries(listOf(entry))
+    }
+    fun playEntries(entries: List<StreamEntry>, startIndex: Int = 0, shuffle: Boolean = false,
+        repeatMode: Int = 0, offerResume: Boolean = true) {
+        val item = entries.getOrNull(startIndex) ?: return
+        if (entries.any { !validStreamUrl(it.url) }) {
+            Toast.makeText(this, "Invalid media URL", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val current = store.state.value
+        val pos = current.history.firstOrNull { it.entry.url == item.url }?.positionMs ?: 0L
+        val launch: (Long) -> Unit = { whenMs ->
+            startActivity(PlayerActivity.intent(this, entries, startIndex, whenMs, shuffle, repeatMode))
+        }
+        if (offerResume && current.settings.resumePlayback && pos >= 2000L) {
+            MaterialAlertDialogBuilder(this).setTitle(item.displayTitle())
+                .setPositiveButton("Resume from ${clock(pos)}") { _, _ -> launch(pos) }
+                .setNegativeButton("Start over") { _, _ -> launch(0L) }
+                .show()
+        } else launch(0L)
+    }
+
+    fun addToPlaylist(entries: List<StreamEntry>) {
+        if (entries.isEmpty()) return
+        val lists = store.state.value.playlists
+        if (lists.isEmpty()) { createListWith(entries); return }
+        MaterialAlertDialogBuilder(this).setTitle("Add to playlist")
+            .setItems((lists.map { it.name } + "New playlist").toTypedArray()) { _, which ->
+                if (which == lists.size) createListWith(entries)
+                else store.mutate { s ->
+                    s.copy(playlists = s.playlists.map { p ->
+                        if (p.id == lists[which].id) p.copy(items = p.items + entries.map { it.copy(id = java.util.UUID.randomUUID().toString()) }) else p
+                    })
+                }
+            }.show()
+    }
+    private fun createListWith(entries: List<StreamEntry>) {
+        val edit = android.widget.EditText(this).apply { hint = "Playlist name"; isSingleLine = true }
+        MaterialAlertDialogBuilder(this).setTitle("New playlist").setView(edit)
+            .setNegativeButton("Cancel", null).setPositiveButton("Save") { _, _ ->
+                val name = edit.text.toString().trim()
+                if (name.isNotEmpty()) store.mutate { it.copy(playlists = it.playlists + StreamPlaylist(name = name, items = entries.map { e -> e.copy(id = java.util.UUID.randomUUID().toString()) })) }
+            }.show()
+    }
+    private fun clock(ms: Long): String = String.format(Locale.US, "%02d:%02d", ms / 60_000, ms / 1000 % 60)
 }

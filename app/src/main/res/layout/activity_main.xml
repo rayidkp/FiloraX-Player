@@ -9,13 +9,11 @@
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" android:padding="20dp">
 
-            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:text="Network Stream Player" android:textSize="24sp"
-                android:textColor="?attr/colorOnSurface" android:layout_marginBottom="20dp" />
-
             <com.google.android.material.textfield.TextInputLayout
                 style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
                 android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:id="@+id/url_layout" app:endIconMode="custom"
+                app:endIconDrawable="@drawable/ic_paste" app:endIconContentDescription="Paste from clipboard"
                 android:hint="Media Stream URL" android:layout_marginBottom="12dp">
                 <com.google.android.material.textfield.TextInputEditText android:id="@+id/url"
                     android:layout_width="match_parent" android:layout_height="wrap_content"
@@ -77,6 +75,16 @@
                         android:inputType="none" />
                 </com.google.android.material.textfield.TextInputLayout>
             </LinearLayout>
+            <com.google.android.material.textfield.TextInputLayout
+                android:id="@+id/custom_ua_layout" style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:hint="Custom UserAgent" android:layout_marginTop="12dp" android:visibility="gone">
+                <com.google.android.material.textfield.TextInputEditText android:id="@+id/custom_ua"
+                    android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="textNoSuggestions" />
+            </com.google.android.material.textfield.TextInputLayout>
+            <com.google.android.material.button.MaterialButton android:id="@+id/home_add"
+                style="@style/Widget.Material3.Button.TextButton" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:text="Add to playlist" />
         </LinearLayout>
     </ScrollView>
 

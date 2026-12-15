@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">StreamPlayer</string>
+    <string name="tab_home">Home</string>
+    <string name="tab_local">Local</string>
+    <string name="tab_samples">Samples</string>
+    <string name="tab_playlist">Playlist</string>
+    <string name="tab_settings">Settings</string>
+    <string name="history">History</string>
+</resources>
