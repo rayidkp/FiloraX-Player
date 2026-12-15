@@ -7,12 +7,12 @@ android {
     namespace = "com.example.streamplayer"
     compileSdk = 34
     defaultConfig {
-        applicationId = "com.filorax.player"
+        applicationId = "com.filorax.player.preview"
         minSdk = 24
         targetSdk = 34
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = 7
-        versionName = "1.5"
+        versionName = "1.5-preview"
     }
     buildTypes {
         release {
