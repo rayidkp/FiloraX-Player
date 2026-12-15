@@ -61,53 +61,64 @@ class GestureFeedbackTest {
                     await(scenario, "requested video orientation") { host ->
                         host.resources.configuration.orientation == orientation && host.findViewById<View>(R.id.player_root).width > 0
                     }
+                    var held: HeldTouch? = null
                     scenario.onActivity { host ->
                         host.applyGestureBrightness(.36f)
                         drag(host, .15f, .54f, .154f, .542f)
                         assertTrue("Tiny movement must not change brightness",
                             abs(host.window.attributes.screenBrightness - .36f) < .01f)
-                        drag(host, .15f, .55f, .15f, .31f)
+                        held = drag(host, .15f, .55f, .15f, .31f, hold = true)
                         assertTrue("Brightness drag changes real window brightness", host.window.attributes.screenBrightness > .60f)
                         assertTrue(hud(host).contentDescription?.toString().orEmpty().startsWith("Brightness"))
                         assertFalse("Controller must hide during a gesture", timelineVisible(host))
                     }
                     await(scenario, "brightness fade in") { hud(it).isShown && hud(it).alpha >= .95f }
                     capture(if (orientation == Configuration.ORIENTATION_PORTRAIT) "gesture-brightness" else "gesture-landscape")
+                    scenario.onActivity { finish(it, checkNotNull(held)) }
                     await(scenario, "brightness fades out after release") { !hud(it).isShown }
                     scenario.onActivity { host ->
                         deviceAudio.setStreamVolume(AudioManager.STREAM_MUSIC, (deviceAudio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) / 3).coerceAtLeast(1), 0)
                         val startVolume = deviceAudio.getStreamVolume(AudioManager.STREAM_MUSIC)
-                        drag(host, .84f, .55f, .84f, .32f)
+                        held = drag(host, .84f, .55f, .84f, .32f, hold = true)
                         assertTrue(hud(host).contentDescription?.toString().orEmpty().startsWith("Volume"))
                         assertTrue("Volume changes the Android media stream", deviceAudio.getStreamVolume(AudioManager.STREAM_MUSIC) > startVolume)
                         assertFalse(timelineVisible(host))
                     }
                     await(scenario, "volume fade in") { hud(it).isShown && hud(it).alpha >= .95f }
                     if (orientation == Configuration.ORIENTATION_PORTRAIT) capture("gesture-volume")
+                    scenario.onActivity { finish(it, checkNotNull(held)) }
                     await(scenario, "volume fades out") { !hud(it).isShown }
                     scenario.onActivity { it.controller?.seekTo(8_000L) }
                     await(scenario, "known starting position") { abs((it.controller?.currentPosition ?: 0L) - 8_000L) < 800L }
                     scenario.onActivity { host ->
-                        drag(host, .21f, .41f, .53f, .414f)
+                        held = drag(host, .21f, .41f, .53f, .414f, hold = true)
                         assertTrue("Scrub shows signed difference and total", hud(host).contentDescription?.toString().orEmpty().contains("Seek +") &&
                             hud(host).contentDescription?.toString().orEmpty().contains(" / 00:32"))
                     }
-                    await(scenario, "scrub committed to Media3") { (it.controller?.currentPosition ?: 0L) >= 15_000L }
                     await(scenario, "scrub fade in") { hud(it).isShown && hud(it).alpha >= .95f }
                     if (orientation == Configuration.ORIENTATION_PORTRAIT) capture("gesture-seek")
+                    scenario.onActivity { finish(it, checkNotNull(held)) }
+                    await(scenario, "scrub committed to Media3") { (it.controller?.currentPosition ?: 0L) >= 15_000L }
                     await(scenario, "scrub fades out") { !hud(it).isShown }
 
                     scenario.onActivity { it.controller?.seekTo(8_000L) }
                     await(scenario, "known tap starting position") { abs((it.controller?.currentPosition ?: 0L) - 8_000L) < 800L }
-                    tapPair(scenario, .78f)
-                    await(scenario, "double tap advances configured 3 seconds") { hud(it).contentDescription == "Seek +00:03" }
-                    SystemClock.sleep(110)
-                    scenario.onActivity { tap(it, .78f, .42f) }
-                    await(scenario, "third tap extends cumulative seek") { hud(it).contentDescription == "Seek +00:06" }
+                    scenario.onActivity { host ->
+                        val time = SystemClock.uptimeMillis()
+                        tap(host, .78f, .42f, time)
+                        tap(host, .78f, .42f, time + 80L)
+                        assertEquals("Double tap advances configured 3 seconds", "Seek +00:03", hud(host).contentDescription)
+                        tap(host, .78f, .42f, time + 170L)
+                        assertEquals("Third tap extends cumulative seek", "Seek +00:06", hud(host).contentDescription)
+                    }
                     await(scenario, "forward seek advances playback") { abs((it.controller?.currentPosition ?: 0L) - 14_000L) < 800L }
                     await(scenario, "forward ripple clears") { !hud(it).isShown }
-                    tapPair(scenario, .22f)
-                    await(scenario, "double tap shows rewind") { hud(it).contentDescription == "Seek −00:03" }
+                    scenario.onActivity { host ->
+                        val time = SystemClock.uptimeMillis()
+                        tap(host, .22f, .42f, time)
+                        tap(host, .22f, .42f, time + 80L)
+                        assertEquals("Double tap shows rewind", "Seek −00:03", hud(host).contentDescription)
+                    }
                     await(scenario, "rewind updates playback") { abs((it.controller?.currentPosition ?: 0L) - 11_000L) < 800L }
                     await(scenario, "rewind ripple clears") { !hud(it).isShown }
                     scenario.onActivity { host ->
@@ -173,28 +184,33 @@ class GestureFeedbackTest {
         assertTrue(label, test())
     }
 
-    private fun tapPair(scenario: ActivityScenario<PlayerActivity>, x: Float) {
-        scenario.onActivity { tap(it, x, .42f) }
-        SystemClock.sleep(85)
-        scenario.onActivity { tap(it, x, .42f) }
-    }
+    private data class HeldTouch(val down: Long, val x: Float, val y: Float)
 
-    private fun tap(host: PlayerActivity, x: Float, y: Float) =
-        drag(host, x, y, x, y, tap = true)
+    private fun tap(host: PlayerActivity, x: Float, y: Float, time: Long) =
+        drag(host, x, y, x, y, tap = true, now = time)
 
-    private fun drag(host: PlayerActivity, x: Float, y: Float, toX: Float, toY: Float, tap: Boolean = false) {
+    private fun drag(
+        host: PlayerActivity, x: Float, y: Float, toX: Float, toY: Float, tap: Boolean = false,
+        hold: Boolean = false, now: Long = SystemClock.uptimeMillis(),
+    ): HeldTouch {
         val root = host.findViewById<View>(R.id.player_root)
-        val now = SystemClock.uptimeMillis()
-        fun point(action: Int, time: Long, fx: Float, fy: Float) {
-            val m = MotionEvent.obtain(now, now + time, action, root.width * fx, root.height * fy, 0)
-            try { host.dispatchTouchEvent(m) } finally { m.recycle() }
-        }
+        fun point(action: Int, time: Long, fx: Float, fy: Float) =
+            send(host, now, now + time, action, root.width * fx, root.height * fy)
         point(MotionEvent.ACTION_DOWN, 0L, x, y)
         if (!tap) {
             point(MotionEvent.ACTION_MOVE, 18L, (x + toX) / 2f, (y + toY) / 2f)
             point(MotionEvent.ACTION_MOVE, 37L, toX, toY)
         }
-        point(MotionEvent.ACTION_UP, if (tap) 8L else 53L, toX, toY)
+        if (!hold) point(MotionEvent.ACTION_UP, if (tap) 8L else 53L, toX, toY)
+        return HeldTouch(now, root.width * toX, root.height * toY)
+    }
+
+    private fun finish(host: PlayerActivity, touch: HeldTouch) =
+        send(host, touch.down, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, touch.x, touch.y)
+
+    private fun send(host: PlayerActivity, down: Long, time: Long, action: Int, x: Float, y: Float) {
+        val event = MotionEvent.obtain(down, time, action, x, y, 0)
+        try { host.dispatchTouchEvent(event) } finally { event.recycle() }
     }
 
     private fun pinch(host: PlayerActivity) {
