@@ -193,6 +193,7 @@ class LocalFragment : Fragment() {
         content.addView(grid, FrameLayout.LayoutParams(-1, -1))
         emptyTitle = TextView(c).apply {
             text = "Local media"
+            gravity = Gravity.CENTER
             textSize = 18f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setTextColor(MaterialColors.getColor(this, MaterialR.attr.colorOnSurface))
