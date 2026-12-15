@@ -28,7 +28,10 @@ class LocalQuickSettingsTest {
                 listOf("Quick Settings", "Tree", "Folders", "Videos", "List", "Grid", "Fields").forEach { label ->
                     assertTrue("Missing Quick Settings control: $label", visibleText(label) != null)
                 }
-                assertTrue(visibleText("Grid")?.performClick() == true)
+                val grid = visibleText("Grid") as? com.google.android.material.button.MaterialButton
+                    ?: error("Missing Grid segment")
+                grid.performClick()
+                assertTrue("Grid segment should be checked after tapping it", grid.isChecked)
                 assertTrue(visibleText("Done")?.performClick() == true)
             }
             val until = SystemClock.uptimeMillis() + 5_000
