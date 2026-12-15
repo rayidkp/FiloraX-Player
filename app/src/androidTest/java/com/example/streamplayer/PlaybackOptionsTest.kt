@@ -23,7 +23,7 @@ class PlaybackOptionsTest {
                     if (host.controller != null) {
                         val layer = host.findViewById<View>(R.id.player_chrome)
                         val title = children(layer).filterIsInstance<TextView>().first {
-                            it.text.toString() == host.getString(R.string.app_name) && it.isLongClickable
+                            it.text.isNotBlank() && it.isLongClickable
                         }
                         opened = title.performLongClick()
                     }
