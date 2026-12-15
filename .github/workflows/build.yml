@@ -5,6 +5,8 @@ permissions:
 jobs:
   apk:
     runs-on: ubuntu-latest
+    env:
+      FILORAX_USE_CENTRAL_MIRROR: "true"
     steps:
       - uses: actions/checkout@v4
         with:
