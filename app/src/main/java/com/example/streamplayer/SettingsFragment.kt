@@ -201,7 +201,8 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
             setText(initial)
             selectAll()
         }
-        field.addView(input, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        // TextInputLayout transfers these params to its internal frame in a LinearLayout.
+        field.addView(input, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         wrapper.addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         MaterialAlertDialogBuilder(context)
             .setTitle(preference.label)
