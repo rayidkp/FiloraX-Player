@@ -72,8 +72,11 @@ class SettingsRestartAuditTest {
             openCategory(activity, "Media library")
             onMainAfterIdle(activity) {
                 val control = switch("Include network media")
-                assertTrue(control.isChecked)
-                assertTrue(control.performClick())
+                assertTrue(control.isEnabled && control.isChecked)
+                // CompoundButton toggles even when View.performClick() reports no OnClickListener.
+                // Exercise the Settings row's explicit click path and check the actual new state.
+                assertTrue((control.parent as View).performClick())
+                assertFalse(control.isChecked)
             }
             eventually("Library history UI disabled network recording") { !store.state.value.settings.networkWatchHistory }
 
@@ -83,7 +86,10 @@ class SettingsRestartAuditTest {
         ActivityScenario.launch(MainActivity::class.java).use { activity ->
             onMainAfterIdle(activity) { assertTrue(it.findViewById<View>(R.id.toolbar_quick_settings).performClick()) }
             onMainAfterIdle(activity) {
-                assertTrue((findText("Grid") as MaterialButton).performClick())
+                val grid = findText("Grid") as MaterialButton
+                assertFalse(grid.isChecked)
+                grid.performClick()
+                assertTrue(grid.isChecked)
                 assertTrue(findText("Done").performClick())
             }
             eventually("Quick Settings UI committed Grid and all fixture settings") { store.state.value.settings == expected }

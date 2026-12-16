@@ -47,6 +47,7 @@ class HomeLibraryFirstLaunchTest {
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }))
         var audio: Uri? = null
+        var previousFields: Set<String>? = null
         try {
             audio = checkNotNull(resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
                 put(MediaStore.Audio.Media.DISPLAY_NAME, soundName)
@@ -63,6 +64,11 @@ class HomeLibraryFirstLaunchTest {
             runner.runOnMainSync { AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES) }
             val store = StreamStore.get(context)
             waitUntil { store.ready.value }
+            // Size is independently configurable after the v1.12 Fields fix. Turn it on so
+            // this fixture still exercises the real video badge hit target, not a title bypass.
+            previousFields = store.state.value.settings.localFields
+            store.mutate { it.copy(settings = it.settings.copy(localFields = it.settings.localFields + "size")) }
+            waitUntil { "size" in store.state.value.settings.localFields }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 waitUntil {
                     var visible = false
@@ -143,6 +149,11 @@ class HomeLibraryFirstLaunchTest {
                 }
             }
         } finally {
+            previousFields?.let { original ->
+                val store = StreamStore.get(context)
+                store.mutate { it.copy(settings = it.settings.copy(localFields = original)) }
+                waitUntil { store.state.value.settings.localFields == original }
+            }
             audio?.let { resolver.delete(it, null, null) }
             resolver.delete(clip, null, null)
         }
