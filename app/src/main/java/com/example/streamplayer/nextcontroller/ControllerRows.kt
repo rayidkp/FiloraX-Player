@@ -134,7 +134,7 @@ internal fun ActionButton(action: RowAction, size: Int = 48, glyph: Int = 24) {
         } else {
             val icon = remember(skip) { TransportSkipIcon(24, skip.first, skip.second) }
             Canvas(Modifier.size(glyph.dp).semantics { contentDescription = action.description }) {
-                icon.setBounds(0, 0, size.width.roundToInt(), size.height.roundToInt())
+                icon.setBounds(0, 0, this.size.width.roundToInt(), this.size.height.roundToInt())
                 icon.setAlpha(if (action.enabled) 255 else 122)
                 drawIntoCanvas { icon.draw(it.nativeCanvas) }
             }
