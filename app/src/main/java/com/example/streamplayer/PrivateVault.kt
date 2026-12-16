@@ -30,6 +30,7 @@ internal object PrivateVault {
 
     /** Includes malformed or missing children under the vault so normal playback can reject them. */
     fun isVaultUri(context: Context, uri: Uri): Boolean {
+        if (NextVaultStorage.recognizes(context, uri)) return true
         if (!uri.scheme.isNullOrEmpty() && !"file".equals(uri.scheme, ignoreCase = true)) return false
         val path = uri.path ?: return false
         val vault = root(context)
@@ -40,6 +41,7 @@ internal object PrivateVault {
     }
 
     fun isPrivatePlaybackUri(context: Context, uri: Uri): Boolean {
+        if (uri.scheme.equals("file", true) && NextVaultStorage.playerFile(context, uri) == uri) return true
         if (!"file".equals(uri.scheme, ignoreCase = true) || !uri.authority.isNullOrBlank()) return false
         val path = uri.path ?: return false
         return runCatching {
@@ -49,6 +51,9 @@ internal object PrivateVault {
                 filePattern.matches(actual.name) && actual.extension in supportedExtensions && actual.isFile
         }.getOrDefault(false)
     }
+
+    fun hasLegacyMedia(context: Context): Boolean =
+        root(context).listFiles()?.any { idPattern.matches(it.name) && it.isDirectory } == true
 
     fun list(context: Context): List<Item> = root(context).listFiles().orEmpty().asSequence()
         .filter { idPattern.matches(it.name) && it.isDirectory }

@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   workflow_call:
   push:
-    branches: ['streamplayer-v1.*', '!streamplayer-v1.14-player-test', '!streamplayer-v1.15-player-test', '!streamplayer-v1.16-player-test',  '!streamplayer-v1.17-player-test', '!streamplayer-v1.18-player-test']
+    branches: ['streamplayer-v1.*', '!streamplayer-v1.14-player-test', '!streamplayer-v1.15-player-test', '!streamplayer-v1.16-player-test',  '!streamplayer-v1.17-player-test', '!streamplayer-v1.18-player-test', '!streamplayer-v1.19-player-test']
 permissions:
   contents: read
 jobs:
@@ -109,7 +109,7 @@ jobs:
           done
           "$adb" logcat -d -t 1500 > app/build/outputs/androidTest-results/logcat.txt || true
           grep -E '^OK \(1 test\)' app/build/outputs/androidTest-results/streaming-instrumentation.txt
-          grep -E '^OK \(7 tests\)' app/build/outputs/androidTest-results/instrumentation.txt
+          grep -E '^OK \(8 tests\)' app/build/outputs/androidTest-results/instrumentation.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

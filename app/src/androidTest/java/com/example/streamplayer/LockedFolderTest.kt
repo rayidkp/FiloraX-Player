@@ -1,6 +1,17 @@
 package com.example.streamplayer
 
 import android.app.KeyguardManager
+import android.content.ContentValues
+import android.os.Build
+import android.os.SystemClock
+import android.provider.MediaStore
+import android.view.accessibility.AccessibilityNodeInfo
+import dev.anilbeesetti.nextplayer.core.data.repository.VaultRepository
+import dev.anilbeesetti.nextplayer.core.database.dao.HiddenVideoDao
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.koin.core.context.GlobalContext
+import org.junit.Assume.assumeTrue
 import android.net.Uri
 import android.view.View
 import android.view.WindowManager
@@ -42,6 +53,16 @@ class LockedFolderTest {
                 scenario.onActivity { host ->
                     host.findViewById<BottomNavigationView>(R.id.bottom_nav).selectedItemId = R.id.tab_history
                     host.findViewById<View>(R.id.historyLockedCard).performClick()
+                }
+                assertTrue("The legacy folder must remain reachable if it contains media", waitFor {
+                    instrumentation.uiAutomation.rootInActiveWindow
+                        ?.findAccessibilityNodeInfosByText("Previous Locked Folder")?.any { node ->
+                            generateSequence(node) { it.parent }.any {
+                                it.isClickable && it.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                            }
+                        } == true
+                })
+                scenario.onActivity { host ->
                     host.supportFragmentManager.executePendingTransactions()
                     assertTrue(host.supportFragmentManager.findFragmentById(R.id.tab_content) is LockedFolderFragment)
                     val secure = host.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
@@ -56,4 +77,66 @@ class LockedFolderTest {
             record.deleteRecursively()
         }
     }
+    @Test fun nextVaultUsesOfficialRepositoryWithoutRemovingOriginalOrExposingPlayback() {
+        assumeTrue(Build.VERSION.SDK_INT >= 29)
+        val runner = InstrumentationRegistry.getInstrumentation()
+        val context = runner.targetContext
+        val resolver = context.contentResolver
+        val name = "Vault fixture ${System.nanoTime()}.mkv"
+        val original = requireNotNull(resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, name)
+                put(MediaStore.Video.Media.MIME_TYPE, "video/x-matroska")
+                put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/FiloraX-tests")
+                put(MediaStore.Video.Media.IS_PENDING, 1)
+            }))
+        val dao = GlobalContext.get().get<HiddenVideoDao>()
+        val vault = GlobalContext.get().get<VaultRepository>()
+        val fixtureBytes = runner.context.assets.open("track-timing-fixture.mkv").use { it.readBytes() }
+        try {
+            requireNotNull(resolver.openOutputStream(original)).use { it.write(fixtureBytes) }
+            resolver.update(original, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
+            runBlocking {
+                importIntoNextVault(context, original)
+                val row = vault.observeHiddenVideos().first().single { it.nameWithExtension == name }
+                val fromOfficialRepository = Uri.parse(row.uriString)
+                val file = requireNotNull(NextVaultStorage.playerFile(context, fromOfficialRepository))
+                assertTrue(File(file.path.orEmpty()).readBytes().contentEquals(fixtureBytes))
+                assertTrue(requireNotNull(resolver.openInputStream(original)).use { it.readBytes() }.contentEquals(fixtureBytes))
+                assertTrue("Official vault URI must be blocked from ordinary launches",
+                    StreamEntry(url = fromOfficialRepository.toString()).referencesVault(context))
+                assertTrue("The vault's underlying file URI must also be blocked", PrivateVault.isVaultUri(context, file))
+                val token = PrivatePlayback.issue(context, StreamEntry(url = file.toString()))
+                assertEquals(listOf(file), PrivatePlayback.consume(context, token))
+                assertEquals(null, PrivatePlayback.consume(context, token))
+            }
+            ActivityScenario.launch(NextVaultActivity::class.java).use { scenario ->
+                scenario.onActivity { host ->
+                    assertTrue(host.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+                }
+                assertTrue("The Next Player vault must show PIN entry/setup before files", waitFor {
+                    val root = runner.uiAutomation.rootInActiveWindow ?: return@waitFor false
+                    val pin = root.findAccessibilityNodeInfosByText("PIN").any { it.isVisibleToUser }
+                    pin && root.findAccessibilityNodeInfosByText(name).none { it.isVisibleToUser }
+                })
+            }
+        } finally {
+            runBlocking {
+                val matches = dao.getAll().first().filter { it.displayName == name }
+                matches.forEach { File(it.vaultPath).delete() }
+                if (matches.isNotEmpty()) dao.deleteByIds(matches.map { it.id })
+            }
+            resolver.delete(original, null, null)
+        }
+    }
+
+    private fun waitFor(predicate: () -> Boolean): Boolean {
+        val deadline = SystemClock.elapsedRealtime() + 8_000L
+        do {
+            if (predicate()) return true
+            SystemClock.sleep(100L)
+        } while (SystemClock.elapsedRealtime() < deadline)
+        return false
+    }
+
 }

@@ -23,7 +23,7 @@ with zipfile.ZipFile(io.BytesIO(data)) as z:
         if not name.startswith(prefix) or name.endswith("/"):
             continue
         local = name[len(prefix):]
-        if not (local.startswith(("core/", "feature/player/", "gradle/")) or local == "LICENSE"):
+        if not (local.startswith(("core/", "feature/player/", "feature/videopicker/", "gradle/")) or local == "LICENSE"):
             continue
         path = dest / local
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -37,6 +37,53 @@ def change(file, old, new):
     f.write_text(value.replace(old, new, 1))
 
 ns = "feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/"
+# Host the real upstream vault with one FiloraX-only gallery entry point.
+vault_sources = "feature/videopicker/src/main/java/dev/anilbeesetti/nextplayer/feature/videopicker/screens/vault/"
+vault_screen = vault_sources + "VaultScreen.kt"
+change(vault_screen, "fun VaultScreen(viewModel: VaultViewModel) {",
+       """fun VaultScreen(
+    viewModel: VaultViewModel,
+    onAddVideos: (() -> Unit)? = null,
+) {""")
+change(vault_screen, "        onAction = viewModel::onAction,",
+       "        onAction = viewModel::onAction,\n        onAddVideos = onAddVideos,")
+change(vault_screen, "internal fun VaultScreenContent(state: VaultUiState, onAction: (VaultAction) -> Unit) {",
+       """internal fun VaultScreenContent(
+    state: VaultUiState,
+    onAddVideos: (() -> Unit)? = null,
+    onAction: (VaultAction) -> Unit,
+) {""")
+change(vault_screen, """        VaultStage.UNLOCKED -> VaultGalleryContent(
+            state = state,
+            onAction = onAction,
+        )""", """        VaultStage.UNLOCKED -> VaultGalleryContent(
+            state = state,
+            onAction = onAction,
+            onAddVideos = onAddVideos,
+        )""")
+change(vault_screen, "private fun VaultGalleryContent(state: VaultUiState, onAction: (VaultAction) -> Unit) {",
+       """private fun VaultGalleryContent(
+    state: VaultUiState,
+    onAction: (VaultAction) -> Unit,
+    onAddVideos: (() -> Unit)?,
+) {""")
+change(vault_screen, """                    } else {
+                        IconButton(
+                            onClick = { showQuickSettings = true },""", """                    } else {
+                        if (onAddVideos != null) {
+                            IconButton(onClick = onAddVideos, modifier = Modifier.tvFocusRing()) {
+                                Icon(imageVector = NextIcons.Add, contentDescription = "Add videos")
+                            }
+                        }
+                        IconButton(
+                            onClick = { showQuickSettings = true },""")
+change(vault_sources + "VaultViewModel.kt", "    private val stateInternal =",
+       """    fun updateFiloraxOutput(output: Output) {
+        this.output = output
+    }
+
+    private val stateInternal =""")
+
 manifest = dest / "feature/player/src/main/AndroidManifest.xml"
 # FiloraX's validated intent router is the only external entry. Keep actual player/service internal.
 manifest.write_text('''<manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -271,4 +318,5 @@ change(ns + "PlayerActivity.kt", """        val mediaItemIndexToPlay = playlist.
             ?: playlist.indexOf(targetUri).takeIf { it >= 0 }
             ?: 0""")
 subprocess.run(["git", "apply", str(root / "tools/nextplayer-network-back.patch")], cwd=root, check=True)
+exec(compile((root / 'tools/nextplayer-vault-storage.py').read_text(), 'nextplayer-vault-storage.py', 'exec'))
 print(f"Prepared verified Next Player {pin} modules")

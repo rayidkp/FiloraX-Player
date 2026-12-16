@@ -445,9 +445,9 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun startPrivatePlayback() {
         // The token is consumed only when active. A process restart cannot resume private media.
-        val file = PrivatePlayback.consume(this, intent.getStringExtra(EXTRA_PRIVATE_LAUNCH))
+        val files = PrivatePlayback.consume(this, intent.getStringExtra(EXTRA_PRIVATE_LAUNCH))
         val keyguard = getSystemService(KeyguardManager::class.java)
-        if (file == null || keyguard == null || !keyguard.isDeviceSecure || keyguard.isDeviceLocked) {
+        if (files == null || keyguard == null || !keyguard.isDeviceSecure || keyguard.isDeviceLocked) {
             closePrivatePlayback()
             return
         }
@@ -457,7 +457,7 @@ class PlayerActivity : AppCompatActivity() {
                 ContextCompat.RECEIVER_NOT_EXPORTED,
             )
             screenReceiverRegistered = true
-            val player = PrivatePlayback.newPlayer(this, file).apply {
+            val player = PrivatePlayback.newPlayer(this, files).apply {
                 val settings = store.state.value.settings
                 setPlaybackSpeed(settings.defaultPlaybackSpeed.safePlaybackSpeed())
                 setAudioAttributes(AudioAttributes.DEFAULT, true)
@@ -950,8 +950,11 @@ class PlayerActivity : AppCompatActivity() {
         private const val STATE_STATS = "savedStats"
 
         internal fun privateIntent(context: Context, entry: StreamEntry): Intent =
+            privateIntent(context, listOf(entry))
+
+        internal fun privateIntent(context: Context, entries: List<StreamEntry>): Intent =
             Intent(context, PlayerActivity::class.java)
-                .putExtra(EXTRA_PRIVATE_LAUNCH, PrivatePlayback.issue(context, entry))
+                .putExtra(EXTRA_PRIVATE_LAUNCH, PrivatePlayback.issue(context, entries))
 
         fun intent(
             context: Context,

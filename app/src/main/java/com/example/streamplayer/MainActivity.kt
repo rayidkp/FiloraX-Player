@@ -285,8 +285,19 @@ class MainActivity : AppCompatActivity() {
     internal fun openLockedFolder() {
         if (selectedTab != R.id.tab_history || supportFragmentManager.isStateSaved ||
             supportFragmentManager.backStackEntryCount > 0) return
-        supportFragmentManager.beginTransaction().replace(R.id.tab_content, LockedFolderFragment())
-            .addToBackStack("locked_folder").commit()
+        if (!PrivateVault.hasLegacyMedia(this)) {
+            startActivity(Intent(this, NextVaultActivity::class.java))
+        } else {
+            MaterialAlertDialogBuilder(this)
+                .setTitle("Locked folder")
+                .setItems(arrayOf("Next Player vault", "Previous Locked Folder")) { _, which ->
+                    if (which == 0) startActivity(Intent(this, NextVaultActivity::class.java))
+                    else if (!supportFragmentManager.isStateSaved && supportFragmentManager.backStackEntryCount == 0) {
+                        supportFragmentManager.beginTransaction().replace(R.id.tab_content, LockedFolderFragment())
+                            .addToBackStack("locked_folder").commit()
+                    }
+                }.show()
+        }
     }
     private fun switchTab(next: Int) {
         if (supportFragmentManager.isStateSaved) return

@@ -19,16 +19,18 @@ import java.util.UUID
 
 /** One short-lived, one-time launch token. There is no durable queue for the locked folder. */
 internal object PrivatePlayback {
-    private data class Launch(val token: String, val file: Uri, val expiresAt: Long)
+    private data class Launch(val token: String, val files: List<Uri>, val expiresAt: Long)
     private var pending: Launch? = null
 
+    fun issue(context: Context, entry: StreamEntry): String = issue(context, listOf(entry))
+
     @Synchronized
-    fun issue(context: Context, entry: StreamEntry): String {
+    fun issue(context: Context, entries: List<StreamEntry>): String {
         val token = UUID.randomUUID().toString()
         pending = null
-        val file = Uri.parse(entry.url)
-        if (PrivateVault.isPrivatePlaybackUri(context, file)) {
-            val launch = Launch(token, file, SystemClock.elapsedRealtime() + 30_000L)
+        val files = entries.map { Uri.parse(it.url) }.distinct()
+        if (files.isNotEmpty() && files.all { PrivateVault.isPrivatePlaybackUri(context, it) }) {
+            val launch = Launch(token, files, SystemClock.elapsedRealtime() + 30_000L)
             pending = launch
             // A failed or abandoned Activity start should not retain a private path indefinitely.
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
@@ -39,38 +41,41 @@ internal object PrivatePlayback {
     }
 
     @Synchronized
-    fun consume(context: Context, token: String?): Uri? {
+    fun consume(context: Context, token: String?): List<Uri>? {
         val launch = pending ?: return null
         if (token != launch.token) return null
         pending = null
-        return launch.file.takeIf {
+        return launch.files.takeIf { media ->
             SystemClock.elapsedRealtime() <= launch.expiresAt &&
-                PrivateVault.isPrivatePlaybackUri(context, it)
+                media.all { PrivateVault.isPrivatePlaybackUri(context, it) }
         }
     }
 
-    /** A private player has no MediaSession, no external controllers, no URI redirects and no queue. */
+    /** A private player has no MediaSession, no external controllers, redirects, or saved queue. */
     @OptIn(UnstableApi::class)
-    fun newPlayer(context: Context, file: Uri): ExoPlayer {
+    fun newPlayer(context: Context, files: List<Uri>): ExoPlayer {
+        val allowed = files.toSet()
         val onlyThisFile = ResolvingDataSource.Factory(DataSource.Factory { FileDataSource() }) { spec ->
-            if (spec.uri != file || !PrivateVault.isPrivatePlaybackUri(context, file)) {
+            if (spec.uri !in allowed || !PrivateVault.isPrivatePlaybackUri(context, file)) {
                 throw IOException("Private media is unavailable")
             }
             spec
         }
         val metadata = MediaMetadata.Builder().setTitle("Private media").build()
-        val item = MediaItem.Builder()
-            .setMediaId(UUID.randomUUID().toString())
-            .setUri(file)
-            .setMediaMetadata(metadata)
-            .build()
+        val items = files.map { file ->
+            MediaItem.Builder()
+                .setMediaId(UUID.randomUUID().toString())
+                .setUri(file)
+                .setMediaMetadata(metadata)
+                .build()
+        }
         val renderers = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
         return ExoPlayer.Builder(context, renderers)
             .setMediaSourceFactory(ProgressiveMediaSource.Factory(onlyThisFile))
             .build().apply {
                 setAudioAttributes(AudioAttributes.DEFAULT, true)
                 setHandleAudioBecomingNoisy(true)
-                setMediaItem(item)
+                setMediaItems(items)
             }
     }
 }

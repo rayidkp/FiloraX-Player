@@ -49,7 +49,7 @@ class HomeLibraryFirstLaunchTest {
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }))
         var audio: Uri? = null
-        var previousFields: Set<String>? = null
+        var originalLibrarySettings: AppSettings? = null
         try {
             audio = checkNotNull(resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
                 put(MediaStore.Audio.Media.DISPLAY_NAME, soundName)
@@ -66,11 +66,13 @@ class HomeLibraryFirstLaunchTest {
             runner.runOnMainSync { AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES) }
             val store = StreamStore.get(context)
             waitUntil { store.ready.value }
-            // Size is independently configurable after the v1.12 Fields fix. Turn it on so
-            // this fixture still exercises the real video badge hit target, not a title bypass.
-            previousFields = store.state.value.settings.localFields
-            store.mutate { it.copy(settings = it.settings.copy(localFields = it.settings.localFields + "size")) }
-            waitUntil { "size" in store.state.value.settings.localFields }
+            originalLibrarySettings = store.state.value.settings
+            val defaults = AppSettings()
+            store.mutate { it.copy(settings = it.settings.copy(localFields = defaults.localFields,
+                localView = "folders", localLayout = "list")) }
+            waitUntil { store.state.value.settings.let {
+                it.localFields == defaults.localFields && it.localView == "folders" && it.localLayout == "list"
+            } }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 waitUntil {
                     var visible = false
@@ -112,6 +114,29 @@ class HomeLibraryFirstLaunchTest {
                     scenario.onActivity { host -> opened = videoName in text(host.window.decorView) }
                     opened
                 }
+                val badge = android.text.format.Formatter.formatShortFileSize(context,
+                    Base64.decode(VIDEO, Base64.DEFAULT).size.toLong())
+                runner.waitForIdleSync()
+                scenario.onActivity { host ->
+                    assertFilenameRendered(host, videoName)
+                    assertFalse("Size is off by default", badge in text(host.window.decorView))
+                }
+                for (fields in listOf(emptySet(), setOf("resolution", "extension", "path"),
+                    defaults.localFields + "size", defaults.localFields)) {
+                    store.mutate { it.copy(settings = it.settings.copy(localFields = fields)) }
+                    waitUntil { store.state.value.settings.localFields == fields }
+                    waitUntil {
+                        var matches = false
+                        scenario.onActivity { host ->
+                            val label = descendants(host.window.decorView).filterIsInstance<TextView>()
+                                .firstOrNull { it.isShown && it.text.toString() == videoName }
+                            matches = label != null && (badge in text(host.window.decorView)) == ("size" in fields)
+                        }
+                        matches
+                    }
+                    runner.waitForIdleSync()
+                    scenario.onActivity { host -> assertFilenameRendered(host, videoName) }
+                }
                 longPressLabel(scenario, videoName)
                 scenario.onActivity { host ->
                     val labels = text(host.window.decorView)
@@ -149,15 +174,7 @@ class HomeLibraryFirstLaunchTest {
                     assertFalse("Folder hides the main navigation dock", host.findViewById<View>(R.id.tab_dock_container).isShown)
                     assertTrue("Folder shows its Play action", descendants(host.window.decorView)
                         .any { it.isShown && it.contentDescription == "Play folder" })
-                    val filename = descendants(host.window.decorView).filterIsInstance<TextView>()
-                        .first { it.isShown && it.text.toString() == videoName }
-                    val bounds = android.graphics.Rect()
-                    assertTrue("The filename must occupy visible space, not just exist in the view tree",
-                        filename.getGlobalVisibleRect(bounds) && bounds.width() > 0 && bounds.height() > 0)
-                    val titleLayout = requireNotNull(filename.layout)
-                    assertTrue("The row must render filename characters alongside its thumbnail",
-                        titleLayout.lineCount > 0 && titleLayout.getLineWidth(0) > 0f &&
-                            titleLayout.getEllipsisCount(0) < titleLayout.getLineEnd(0))
+                    assertFilenameRendered(host, videoName)
                     val newFileCard = cardForLabel(host, videoName)
                     assertTrue("A video row must not reuse the outgoing folder ripple",
                         newFileCard !== oldFolderCard)
@@ -171,7 +188,7 @@ class HomeLibraryFirstLaunchTest {
 
                 // Rename via MediaStore while Home remains open. Reopening the activity would
                 // mask a broken observer by forcing a fresh scan.
-                val changedName = "smoke-test-renamed.mp4"
+                val changedName = "smoke-test-renamed-" + "long-segment-".repeat(12) + ".mp4"
                 assertTrue(resolver.update(clip, ContentValues().apply {
                     put(MediaStore.Video.Media.DISPLAY_NAME, changedName)
                 }, null, null) > 0)
@@ -184,7 +201,32 @@ class HomeLibraryFirstLaunchTest {
                     }
                     updated
                 }
-                scenario.onActivity { host -> host.findViewById<View>(R.id.toolbar_folder_back).performClick() }
+                runner.waitForIdleSync()
+                scenario.onActivity { host ->
+                    assertFilenameRendered(host, changedName, expectEllipsis = true)
+                    assertTrue(host.findViewById<View>(R.id.toolbar_folder_back).performClick())
+                }
+                // The same holder is also used when browsing actual Videos in grid mode.
+                store.mutate { it.copy(settings = it.settings.copy(localView = "videos", localLayout = "grid",
+                    localFields = emptySet())) }
+                waitUntil {
+                    var gridReady = false
+                    scenario.onActivity { host ->
+                        gridReady = changedName in text(host.window.decorView) &&
+                            descendants(host.window.decorView).filterIsInstance<android.widget.GridView>()
+                                .any { it.isShown && it.numColumns >= 2 }
+                    }
+                    gridReady
+                }
+                runner.waitForIdleSync()
+                scenario.onActivity { host -> assertFilenameRendered(host, changedName, expectEllipsis = true) }
+                store.mutate { it.copy(settings = it.settings.copy(localView = "folders", localLayout = "list",
+                    localFields = defaults.localFields + "size")) }
+                waitUntil {
+                    var foldersReady = false
+                    scenario.onActivity { host -> foldersReady = folder in text(host.window.decorView) }
+                    foldersReady
+                }
 
                 // Test the pointer route on the actual folder title and video badge.
                 tapVisibleLabel(scenario, folder)
@@ -195,8 +237,6 @@ class HomeLibraryFirstLaunchTest {
                 }
                 val monitor = runner.addMonitor(dev.anilbeesetti.nextplayer.feature.player.PlayerActivity::class.java.name, null, false)
                 try {
-                    val badge = android.text.format.Formatter.formatShortFileSize(context,
-                        Base64.decode(VIDEO, Base64.DEFAULT).size.toLong())
                     tapVisibleLabel(scenario, badge)
                     val player = runner.waitForMonitorWithTimeout(monitor, 8_000)
                     assertTrue("A single tap on a video badge must open playback", player is dev.anilbeesetti.nextplayer.feature.player.PlayerActivity)
@@ -206,10 +246,14 @@ class HomeLibraryFirstLaunchTest {
                 }
             }
         } finally {
-            previousFields?.let { original ->
+            originalLibrarySettings?.let { original ->
                 val store = StreamStore.get(context)
-                store.mutate { it.copy(settings = it.settings.copy(localFields = original)) }
-                waitUntil { store.state.value.settings.localFields == original }
+                store.mutate { it.copy(settings = it.settings.copy(localFields = original.localFields,
+                    localView = original.localView, localLayout = original.localLayout)) }
+                waitUntil { store.state.value.settings.let {
+                    it.localFields == original.localFields && it.localView == original.localView &&
+                        it.localLayout == original.localLayout
+                } }
             }
             audio?.let { resolver.delete(it, null, null) }
             resolver.delete(clip, null, null)
@@ -255,6 +299,25 @@ class HomeLibraryFirstLaunchTest {
         generateSequence(descendants(host.window.decorView).filterIsInstance<TextView>()
             .first { it.isShown && it.text.toString() == label } as View) { it.parent as? View }
             .filterIsInstance<MaterialCardView>().first()
+
+    private fun assertFilenameRendered(host: MainActivity, name: String, expectEllipsis: Boolean = false) {
+        val filename = descendants(host.window.decorView).filterIsInstance<TextView>()
+            .firstOrNull { it.isShown && it.text.toString() == name }
+        requireNotNull(filename) { "Filename must remain visible with optional metadata hidden: $name" }
+        val bounds = android.graphics.Rect()
+        assertTrue("Filename should occupy visible screen space",
+            filename.getGlobalVisibleRect(bounds) &&
+                bounds.width() > filename.paint.measureText("…") && bounds.height() > 0)
+        val layout = requireNotNull(filename.layout)
+        assertTrue("Filename should render some characters, not an empty or ellipsis-only label",
+            layout.lineCount > 0 && layout.getLineWidth(0) > filename.paint.measureText("…") &&
+                (layout.getEllipsisCount(0) == 0 || layout.getEllipsisStart(0) > 0))
+        if (expectEllipsis) {
+            assertTrue("Long filenames must visibly truncate while retaining the full underlying name",
+                layout.getEllipsisCount(layout.lineCount - 1) > 0 &&
+                    layout.getEllipsisStart(layout.lineCount - 1) > 0)
+        }
+    }
 
     private fun longPressLabel(scenario: ActivityScenario<MainActivity>, label: String) {
         val coordinates = FloatArray(2)

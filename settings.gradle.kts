@@ -38,6 +38,8 @@ for (module in nextModules) {
 }
 include(":feature:player")
 project(":feature:player").projectDir = file(".nextplayer/feature/player")
+include(":feature:videopicker")
+project(":feature:videopicker").projectDir = file(".nextplayer/feature/videopicker")
 // Gradle 9 requires a real directory for intermediate project descriptors too.
 project(":core").projectDir = file(".nextplayer/core")
 project(":feature").projectDir = file(".nextplayer/feature")

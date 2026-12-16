@@ -1062,8 +1062,8 @@ class LocalFragment : Fragment() {
             title.setTextColor(MaterialColors.getColor(title, MaterialR.attr.colorOnSurface))
             duration.textSize = 12f
             duration.setTextColor(MaterialColors.getColor(duration, MaterialR.attr.colorOnSurfaceVariant))
-            labels.addView(title)
-            labels.addView(duration)
+            labels.addView(title, LinearLayout.LayoutParams(-1, -2))
+            labels.addView(duration, LinearLayout.LayoutParams(-1, -2))
             // Badges are labels, not a competing horizontal touch target.
             badges.setPadding(0, dp(5), 0, 0)
             labels.addView(badges, LinearLayout.LayoutParams(-1, -2))
@@ -1088,7 +1088,8 @@ class LocalFragment : Fragment() {
         }
 
         fun folderStats(values: List<String>) {
-            (badges.parent as? View)?.visibility = if (values.isEmpty()) View.GONE else View.VISIBLE
+            // Only the optional badge row may disappear. The parent also owns the filename.
+            badges.visibility = if (values.isEmpty()) View.GONE else View.VISIBLE
             badgeViews.forEachIndexed { index, badge ->
                 val value = values.getOrNull(index)
                 badge.text = value.orEmpty()
