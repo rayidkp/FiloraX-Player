@@ -17,6 +17,12 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.lifecycle.ViewModelProvider
+import dev.anilbeesetti.nextplayer.feature.videopicker.screens.vault.VaultStage
+import dev.anilbeesetti.nextplayer.feature.videopicker.screens.vault.VaultViewModel
+import org.junit.Rule
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -31,6 +37,8 @@ import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class LockedFolderTest {
+    @get:Rule val compose = createEmptyComposeRule()
+
     @Test fun privateFilesAreHiddenAtEntryAndBlockedInOrdinaryPlayback() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.runOnMainSync { AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES) }
@@ -114,11 +122,22 @@ class LockedFolderTest {
                 scenario.onActivity { host ->
                     assertTrue(host.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
                 }
-                assertTrue("The Next Player vault must show PIN entry/setup before files", waitFor {
-                    val root = runner.uiAutomation.rootInActiveWindow ?: return@waitFor false
-                    val pin = root.findAccessibilityNodeInfosByText("PIN").any { it.isVisibleToUser }
-                    pin && root.findAccessibilityNodeInfosByText(name).none { it.isVisibleToUser }
+                assertTrue("The Next Player view model must remain locked or require PIN setup", waitFor {
+                    var guarded = false
+                    scenario.onActivity { host ->
+                        val stage = ViewModelProvider(host)[VaultViewModel::class.java].state.value.stage
+                        guarded = stage == VaultStage.LOCKED || stage == VaultStage.SET_PIN
+                    }
+                    guarded
                 })
+                // This screen intentionally sets FLAG_SECURE; inspect its actual Compose hierarchy
+                // from the instrumenting process rather than Android's active window.
+                fun hasTextNode(value: String): Boolean = runCatching {
+                    compose.onAllNodes(hasText(value, substring = true), useUnmergedTree = true)
+                        .fetchSemanticsNodes().any { it.boundsInWindow.width > 0 }
+                }.getOrDefault(false)
+                compose.waitUntil(8_000L) { hasTextNode("Set vault PIN") || hasTextNode("Enter PIN") }
+                assertFalse("A locked vault must not render the imported filename", hasTextNode(name))
             }
         } finally {
             runBlocking {
