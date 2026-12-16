@@ -4,8 +4,8 @@ import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.SystemClock
-import android.view.View
-import android.view.ViewGroup
+import android.graphics.Rect
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -33,16 +33,16 @@ class ControllerLayoutTest {
             store.mutate { it.copy(settings = it.settings.copy(hiddenPlayerShortcuts = setOf("audio", "rotate"))) }
             try {
                 eventually(scenario) { host ->
-                    val labels = visible(host).keys
+                    val labels = visible().keys
                     "Subtitle track" in labels && "Audio track" !in labels && "Rotate video" !in labels
                 }
-                scenario.onActivity { host -> visible(host).getValue("Lock controls").performClick() }
-                eventually(scenario) { host -> visible(host).keys == setOf("Unlock controls") }
-                scenario.onActivity { host -> visible(host).getValue("Unlock controls").performClick() }
-                eventually(scenario) { host -> "Play" in visible(host) && "Unlock controls" !in visible(host) }
+                assertTrue(visible().getValue("Lock controls").performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                eventually(scenario) { host -> visible().keys == setOf("Unlock controls") }
+                assertTrue(visible().getValue("Unlock controls").performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                eventually(scenario) { host -> "Play" in visible() && "Unlock controls" !in visible() }
             } finally {
                 store.mutate { it.copy(settings = it.settings.copy(hiddenPlayerShortcuts = defaultHiddenPlayerShortcuts)) }
-                eventually(scenario) { "Rotate video" in visible(it) }
+                eventually(scenario) { "Rotate video" in visible() }
             }
         }
     }
@@ -50,17 +50,23 @@ class ControllerLayoutTest {
     private fun layout(scenario: ActivityScenario<PlayerActivity>, request: Int, orientation: Int) {
         scenario.onActivity { it.requestedOrientation = request }
         eventually(scenario) { host ->
-            host.resources.configuration.orientation == orientation && visible(host).containsKey("Play")
+            host.resources.configuration.orientation == orientation && visible().containsKey("Play")
         }
+        val all = visible()
         scenario.onActivity { host ->
-            val all = visible(host)
             val required = setOf("Back", "Play", "Playback position", "Rotate video", "Lock controls", "Fill screen")
             val allowed = required + setOf("Audio track", "Subtitle track", "Picture-in-picture", "Background playback",
                 "Queue", "Playback speed", "Replay 10 seconds", "Forward 10 seconds", "Repeat off", "Enable shuffle")
 
             assertTrue("Missing required buttons: ${required - all.keys}", all.keys.containsAll(required))
             assertFalse("Unexpected main buttons: ${all.keys - allowed}", (all.keys - allowed).isNotEmpty())
-            val timeline = all.getValue("Playback position") as android.widget.SeekBar
+            fun seekBar(view: android.view.View): android.widget.SeekBar? {
+                if (view is android.widget.SeekBar) return view
+                if (view !is android.view.ViewGroup) return null
+                for (index in 0 until view.childCount) seekBar(view.getChildAt(index))?.let { return it }
+                return null
+            }
+            val timeline = checkNotNull(seekBar(host.findViewById(R.id.player_chrome)))
             val themedAccent = com.google.android.material.color.MaterialColors.getColor(
                 host, androidx.appcompat.R.attr.colorPrimary, 0,
             )
@@ -74,26 +80,27 @@ class ControllerLayoutTest {
         }
     }
 
-    private fun visible(host: PlayerActivity): Map<String, View> {
-        fun descend(view: View): Sequence<View> = sequence {
-            if (view.isShown && view.alpha > .5f) {
-                yield(view)
-                if (view is ViewGroup) for (i in 0 until view.childCount) yieldAll(descend(view.getChildAt(i)))
-            }
+    private fun visible(): Map<String, AccessibilityNodeInfo> {
+        fun descend(node: AccessibilityNodeInfo): Sequence<AccessibilityNodeInfo> = sequence {
+            if (!node.isVisibleToUser) return@sequence
+            yield(node)
+            for (i in 0 until node.childCount) node.getChild(i)?.let { yieldAll(descend(it)) }
         }
-        return descend(host.findViewById(R.id.player_chrome)).filter { it.isClickable || it is android.widget.SeekBar }
-            .mapNotNull { view -> view.contentDescription?.toString()?.let { it to view } }.toMap()
+        val tree = InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow ?: return emptyMap()
+        return descend(tree).mapNotNull { node ->
+            node.contentDescription?.toString()?.let { it to node }
+        }.toMap()
     }
 
-    private fun x(v: View): Int = IntArray(2).also(v::getLocationOnScreen)[0] + v.width / 2
-    private fun y(v: View): Int = IntArray(2).also(v::getLocationOnScreen)[1] + v.height / 2
+    private fun x(v: AccessibilityNodeInfo): Int = Rect().also(v::getBoundsInScreen).centerX()
+    private fun y(v: AccessibilityNodeInfo): Int = Rect().also(v::getBoundsInScreen).centerY()
 
     private fun eventually(scenario: ActivityScenario<PlayerActivity>, check: (PlayerActivity) -> Boolean) {
         val end = SystemClock.uptimeMillis() + 5_000
         do {
-            var matched = false
-            scenario.onActivity { matched = check(it) }
-            if (matched) return
+            lateinit var host: PlayerActivity
+            scenario.onActivity { host = it }
+            if (check(host)) return
             SystemClock.sleep(70)
         } while (SystemClock.uptimeMillis() < end)
         assertTrue("Timed out waiting for the expected controller state", false)

@@ -3,6 +3,7 @@ package com.example.streamplayer
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inspector.WindowInspector
 import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
@@ -19,14 +20,16 @@ class PlaybackOptionsTest {
             val readyBy = SystemClock.uptimeMillis() + 5_000
             var opened = false
             do {
-                scenario.onActivity { host ->
-                    if (host.controller != null) {
-                        val layer = host.findViewById<View>(R.id.player_chrome)
-                        val title = children(layer).filterIsInstance<TextView>().first {
-                            it.text.isNotBlank() && it.isLongClickable
+                var ready = false
+                scenario.onActivity { ready = it.controller != null }
+                if (ready) {
+                    val root = InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow
+                    val title = root?.let(::accessibilityChildren)?.firstOrNull { node ->
+                        node.isLongClickable && node.actionList.any {
+                            it.id == AccessibilityNodeInfo.ACTION_LONG_CLICK
                         }
-                        opened = title.performLongClick()
                     }
+                    opened = title?.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK) == true
                 }
                 if (!opened) SystemClock.sleep(75)
             } while (!opened && SystemClock.uptimeMillis() < readyBy)
@@ -66,6 +69,11 @@ class PlaybackOptionsTest {
             node = node.parent as? View
         }
         return false
+    }
+
+    private fun accessibilityChildren(node: AccessibilityNodeInfo): Sequence<AccessibilityNodeInfo> = sequence {
+        yield(node)
+        for (i in 0 until node.childCount) node.getChild(i)?.let { yieldAll(accessibilityChildren(it)) }
     }
 
     private fun children(root: View): Sequence<View> = sequence {

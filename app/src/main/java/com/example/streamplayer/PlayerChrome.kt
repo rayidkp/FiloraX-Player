@@ -18,6 +18,17 @@ import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import com.example.streamplayer.nextcontroller.ActionButton
+import com.example.streamplayer.nextcontroller.ControllerTheme
+import com.example.streamplayer.nextcontroller.ControlsBottomActions
+import com.example.streamplayer.nextcontroller.ControlsMiddleView
+import com.example.streamplayer.nextcontroller.ControlsTopView
+import com.example.streamplayer.nextcontroller.RowAction
 import androidx.annotation.DrawableRes
 import androidx.annotation.OptIn
 import androidx.core.view.ViewCompat
@@ -37,6 +48,7 @@ internal class PlayerChrome(
     private val handler = Handler(Looper.getMainLooper())
     private val accessibility = host.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
     private val targets = mutableListOf<View>()
+    private var composeRevision by mutableIntStateOf(0)
     private val title = text(15f)
     private val time = timeLabel()
     private val durationTime = timeLabel()
@@ -106,34 +118,45 @@ internal class PlayerChrome(
         header.setPadding(dp(4), 0, dp(5), 0)
         header.background = fade(GradientDrawable.Orientation.TOP_BOTTOM, 0x9C000000.toInt())
         layer.addView(header, position(-1, dp(58), Gravity.TOP))
-        header.addView(icon(R.drawable.player_ic_back, "Back") {
+        val back = icon(R.drawable.next_ic_arrow_left, "Back") {
             host.onBackPressedDispatcher.onBackPressed()
-        }, width(48))
-        title.maxLines = 1
-        title.ellipsize = TextUtils.TruncateAt.END
-        title.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        title.gravity = Gravity.CENTER_VERTICAL
-        title.setPadding(dp(4), 0, dp(4), 0)
-        title.setOnLongClickListener { host.showPlaybackOptions(); true }
-        ViewCompat.replaceAccessibilityAction(
-            title, AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_LONG_CLICK,
-            "More playback options",
-        ) { _, _ -> host.showPlaybackOptions(); true }
-        targets += title
-        header.addView(title, LinearLayout.LayoutParams(0, dp(48), 1f))
-        quickActions["queue"] = icon(R.drawable.player_ic_queue, "Queue", ::showQueue)
-        quickActions["speed"] = icon(R.drawable.player_ic_speed, "Playback speed", host::showPlaybackSpeed)
-        quickActions["audio"] = icon(R.drawable.player_ic_music_note, "Audio track") { host.showPlaybackTrack(C.TRACK_TYPE_AUDIO) }
-        quickActions["subtitles"] = icon(R.drawable.player_ic_captions, "Subtitle track") { host.showPlaybackTrack(C.TRACK_TYPE_TEXT) }
-        quickActions.values.forEach { header.addView(it, width(48)) }
+        }
+        quickActions["queue"] = icon(R.drawable.next_ic_playlist, "Queue", ::showQueue)
+        quickActions["speed"] = icon(R.drawable.next_ic_speed, "Playback speed", host::showPlaybackSpeed)
+        quickActions["audio"] = icon(R.drawable.next_ic_audio_track, "Audio track") { host.showPlaybackTrack(C.TRACK_TYPE_AUDIO) }
+        quickActions["subtitles"] = icon(R.drawable.next_ic_subtitle_track, "Subtitle track") { host.showPlaybackTrack(C.TRACK_TYPE_TEXT) }
+        val topIcons = mapOf("queue" to R.drawable.next_ic_playlist, "speed" to R.drawable.next_ic_speed,
+            "audio" to R.drawable.next_ic_audio_track, "subtitles" to R.drawable.next_ic_subtitle_track)
+        header.addView(ComposeView(host).also { view ->
+            targets += view
+            view.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            view.setContent {
+                @Suppress("UNUSED_VARIABLE") val revision = composeRevision
+                ControllerTheme(accent, materialYou && !interactions.hideButtonBackgrounds) {
+                    ControlsTopView(title.text.toString(), asAction(back, R.drawable.next_ic_arrow_left),
+                        quickActions.filterValues { it.visibility == View.VISIBLE }.map { (key, button) ->
+                            asAction(button, topIcons.getValue(key))
+                        }, host::showPlaybackOptions)
+                }
+            }
+        }, LinearLayout.LayoutParams(-1, -2))
 
         transport.gravity = Gravity.CENTER
         replay = icon(R.drawable.player_ic_previous, "Replay 10 seconds") { skip(false) }
-        play = icon(R.drawable.player_ic_play, "Play", ::togglePlayback)
+        play = icon(R.drawable.next_ic_play, "Play", ::togglePlayback)
         forward = icon(R.drawable.player_ic_next, "Forward 10 seconds") { skip(true) }
-        transport.addView(replay, width(48))
-        transport.addView(play, width(64, 64).apply { marginStart = dp(18); marginEnd = dp(18) })
-        transport.addView(forward, width(48))
+        transport.addView(ComposeView(host).also { view ->
+            targets += view
+            view.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            view.setContent {
+                @Suppress("UNUSED_VARIABLE") val revision = composeRevision
+                ControllerTheme(accent, materialYou && !interactions.hideButtonBackgrounds) {
+                    ControlsMiddleView(asAction(replay, R.drawable.player_ic_previous, skip = interactions.seekSeconds to false),
+                        asAction(play, if (play.contentDescription == "Pause") R.drawable.next_ic_pause else R.drawable.next_ic_play),
+                        asAction(forward, R.drawable.player_ic_next, skip = interactions.seekSeconds to true))
+                }
+            }
+        }, LinearLayout.LayoutParams(-2, -2))
         layer.addView(transport, position(-2, -2, Gravity.CENTER))
 
         footer.orientation = LinearLayout.VERTICAL
@@ -147,7 +170,18 @@ internal class PlayerChrome(
         durationTime.setPadding(0, 0, dp(7), 0)
         timeRow.addView(durationTime, LinearLayout.LayoutParams(-2, -2))
         rotateButton = icon(R.drawable.player_ic_rotate, "Rotate video", host::rotatePlayback)
-        timeRow.addView(rotateButton, width(48))
+        timeRow.addView(ComposeView(host).also { view ->
+            targets += view
+            view.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            view.setContent {
+                @Suppress("UNUSED_VARIABLE") val revision = composeRevision
+                if (rotateButton.visibility == View.VISIBLE) {
+                    ControllerTheme(accent, materialYou && !interactions.hideButtonBackgrounds) {
+                        ActionButton(asAction(rotateButton, R.drawable.next_ic_screen_rotation))
+                    }
+                }
+            }
+        }, LinearLayout.LayoutParams(-2, -2))
         footer.addView(timeRow, LinearLayout.LayoutParams(-1, dp(48)))
         footer.addView(seek, LinearLayout.LayoutParams(-1, dp(48)))
         targets += seek
@@ -165,7 +199,32 @@ internal class PlayerChrome(
         utilities["shuffle"] = shuffle
         mute = icon(R.drawable.player_ic_audio, "Mute", host::togglePlaybackMute)
         utilities["mute"] = mute
-        utilities.values.forEach { utilityRow.addView(it, width(48)) }
+        utilityRow.addView(ComposeView(host).also { view ->
+            targets += view
+            view.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            view.setContent {
+                @Suppress("UNUSED_VARIABLE") val revision = composeRevision
+                ControllerTheme(accent, materialYou && !interactions.hideButtonBackgrounds) {
+                    val p = player
+                    val muted = (p?.volume ?: 1f) <= .001f
+                    val filled = host.aspect == 1
+                    val repeating = p?.repeatMode ?: Player.REPEAT_MODE_OFF
+                    val shuffled = p?.shuffleModeEnabled == true
+                    val actions = utilities.filterValues { it.visibility == View.VISIBLE }.map { (key, button) ->
+                        when (key) {
+                            "lock" -> asAction(button, R.drawable.next_ic_lock_open)
+                            "aspect" -> asAction(button, if (filled) R.drawable.player_ic_fullscreen_exit else R.drawable.player_ic_fullscreen, filled)
+                            "pip" -> asAction(button, R.drawable.next_ic_pip)
+                            "background" -> asAction(button, R.drawable.next_ic_headset, host.backgroundPlaybackEnabled)
+                            "repeat" -> asAction(button, if (repeating == Player.REPEAT_MODE_ONE) R.drawable.player_ic_one else R.drawable.player_ic_repeat, repeating != Player.REPEAT_MODE_OFF)
+                            "shuffle" -> asAction(button, if (shuffled) R.drawable.next_ic_shuffle_on else R.drawable.next_ic_shuffle, shuffled)
+                            else -> asAction(button, if (muted) R.drawable.player_ic_mute else R.drawable.player_ic_audio, muted)
+                        }
+                    }
+                    ControlsBottomActions(actions, interactions.alignment)
+                }
+            }
+        }, LinearLayout.LayoutParams(-1, -2))
         footer.addView(utilityRow, LinearLayout.LayoutParams(-1, dp(48)))
 
         layer.addView(lockBadge, position(-2, -2, Gravity.TOP or Gravity.END))
@@ -341,11 +400,8 @@ internal class PlayerChrome(
         mute.setImageResource(if (muted) R.drawable.player_ic_mute else R.drawable.player_ic_audio)
         mute.contentDescription = if (muted) "Unmute" else "Mute"
         mute.setColorFilter(if (muted) accent else Color.WHITE)
-        val canSkip = p?.isCurrentMediaItemSeekable == true
-        listOf(replay, forward).forEach {
-            it.isEnabled = canSkip
-            it.alpha = if (canSkip) 1f else .48f
-        }
+        replay.isEnabled = p?.isCurrentMediaItemSeekable == true
+        forward.isEnabled = replay.isEnabled
         val repeating = p?.repeatMode ?: Player.REPEAT_MODE_OFF
         repeat.setImageResource(if (repeating == Player.REPEAT_MODE_ONE) R.drawable.player_ic_one else R.drawable.player_ic_repeat)
         repeat.setColorFilter(if (repeating == Player.REPEAT_MODE_OFF) Color.WHITE else accent)
@@ -359,6 +415,7 @@ internal class PlayerChrome(
         refreshBackground()
         refreshFit()
         title.text = p?.currentMediaItem?.mediaMetadata?.title?.takeIf { it.isNotBlank() } ?: host.getString(R.string.app_name)
+        composeRevision++
         drawTime()
         scheduleHide()
     }
@@ -367,6 +424,7 @@ internal class PlayerChrome(
         val backgroundEnabled = host.backgroundPlaybackEnabled
         backgroundAudio.contentDescription = if (backgroundEnabled) "Turn off background playback" else "Background playback"
         backgroundAudio.setColorFilter(if (backgroundEnabled) accent else Color.WHITE)
+        composeRevision++
     }
 
     private fun drawTime() {
@@ -438,6 +496,7 @@ internal class PlayerChrome(
         fit.setImageResource(if (filled) R.drawable.player_ic_fullscreen_exit else R.drawable.player_ic_fullscreen)
         fit.contentDescription = if (filled) "Fit to screen" else "Fill screen"
         fit.setColorFilter(if (filled) accent else Color.WHITE)
+        composeRevision++
     }
 
     fun setControllerBehavior(timeoutSeconds: Int, materialYou: Boolean) {
@@ -474,18 +533,17 @@ internal class PlayerChrome(
         seek.progressTintList = tint(accent)
         seek.thumb = androidx.appcompat.content.res.AppCompatResources.getDrawable(host, R.drawable.player_timeline_thumb)
         seek.thumbOffset = dp(5)
-        play.background = ripple(Color.WHITE, Color.TRANSPARENT, 32)
-        play.setColorFilter(Color.WHITE)
-        play.scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-        val playInset = dp(if (materialYou) 13 else 14)
-        play.setPadding(playInset, playInset, playInset, playInset)
         val seconds = interactions.seekSeconds
-        listOf(replay to false, forward to true).forEach { (button, goesForward) ->
-            button.background = ripple(Color.WHITE, Color.TRANSPARENT, 24)
-            button.setImageDrawable(TransportSkipIcon(dp(27), seconds, goesForward))
-            button.contentDescription = "${if (goesForward) "Forward" else "Replay"} $seconds ${if (seconds == 1) "second" else "seconds"}"
-        }
+        val unit = if (seconds == 1) "second" else "seconds"
+        replay.contentDescription = "Replay $seconds $unit"
+        forward.contentDescription = "Forward $seconds $unit"
+        composeRevision++
     }
+
+    private fun asAction(button: View, drawable: Int, selected: Boolean = false, skip: Pair<Int, Boolean>? = null) =
+        RowAction(drawable, button.contentDescription.toString(), button.isEnabled, selected, skip) {
+            button.performClick()
+        }
 
     /** Hides optional buttons only. Transport, timeline, back and overflow cannot be disabled. */
     fun setVisibleShortcuts(hidden: Set<String>) {
@@ -503,12 +561,12 @@ internal class PlayerChrome(
             view.visibility = if (id in visibleQuick) View.VISIBLE else View.GONE
         }
         rotateButton.visibility = if ("rotate" !in hiddenShortcuts) View.VISIBLE else View.GONE
-        val capacity = ((available - dp(26)) / dp(48)).coerceAtLeast(1)
         val visible = utilities.keys.asSequence().filter { id ->
             id !in hiddenShortcuts && (id != "pip" || host.hasPip()) && (id != "background" || !host.isPrivatePlayback)
-        }.take(capacity).toSet()
+        }.toSet()
         utilities.forEach { (id, view) -> view.visibility = if (id in visible) View.VISIBLE else View.GONE }
         utilityRow.visibility = if (visible.isEmpty()) View.GONE else View.VISIBLE
+        composeRevision++
     }
 
     private fun icon(@DrawableRes icon: Int, label: String, click: () -> Unit): ImageButton =
