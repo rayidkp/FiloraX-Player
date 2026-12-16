@@ -46,9 +46,15 @@ internal data class RowAction(
 )
 
 @Composable
-internal fun ControllerTheme(accent: Int, materialControls: Boolean, content: @Composable () -> Unit) {
+internal fun ControllerTheme(
+    accent: Int, materialControls: Boolean, hitRegions: ControllerHitRegions,
+    content: @Composable () -> Unit,
+) {
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(accent))) {
-        CompositionLocalProvider(LocalUseMaterialYouControls provides materialControls) { content() }
+        CompositionLocalProvider(
+            LocalUseMaterialYouControls provides materialControls,
+            LocalControllerHitRegions provides hitRegions,
+        ) { content() }
     }
 }
 
@@ -68,7 +74,7 @@ internal fun ControlsTopView(title: String, back: RowAction, actions: List<RowAc
             color = Color.White,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).combinedClickable(
+            modifier = Modifier.weight(1f).controllerTarget("title").combinedClickable(
                 onClick = {},
                 onLongClickLabel = "More playback options",
                 onLongClick = more.action,
@@ -116,7 +122,8 @@ internal fun ControlsBottomActions(actions: List<RowAction>, alignment: String) 
 @Composable
 internal fun ActionButton(action: RowAction, size: Int = 48, glyph: Int = 24) {
     PlayerButton(
-        modifier = Modifier.size(size.dp),
+        modifier = Modifier.size(size.dp).controllerTarget(action.description, action.enabled)
+            .semantics { contentDescription = action.description },
         isEnabled = action.enabled,
         onClick = action.action,
     ) {
@@ -124,7 +131,7 @@ internal fun ActionButton(action: RowAction, size: Int = 48, glyph: Int = 24) {
         if (skip == null) {
             Icon(
                 painter = painterResource(action.icon),
-                contentDescription = action.description,
+                contentDescription = null,
                 modifier = Modifier.size(glyph.dp),
                 tint = when {
                     action.selected -> MaterialTheme.colorScheme.primary
@@ -134,7 +141,7 @@ internal fun ActionButton(action: RowAction, size: Int = 48, glyph: Int = 24) {
             )
         } else {
             val icon = remember(skip) { TransportSkipIcon(24, skip.first, skip.second) }
-            Canvas(Modifier.size(glyph.dp).semantics { contentDescription = action.description }) {
+            Canvas(Modifier.size(glyph.dp)) {
                 icon.setBounds(0, 0, this.size.width.roundToInt(), this.size.height.roundToInt())
                 icon.setAlpha(if (action.enabled) 255 else 122)
                 drawIntoCanvas { icon.draw(it.nativeCanvas) }

@@ -5,19 +5,27 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.graphics.Rect
-import android.view.accessibility.AccessibilityNodeInfo
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.isDisplayed
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class ControllerLayoutTest {
+    @get:Rule val compose = createEmptyComposeRule()
     @Test fun onlySpecifiedControlsAreVisibleAndPlacedInOrder() {
         ActivityScenario.launch(PlayerActivity::class.java).use { scenario ->
             layout(scenario, ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
@@ -33,16 +41,18 @@ class ControllerLayoutTest {
             store.mutate { it.copy(settings = it.settings.copy(hiddenPlayerShortcuts = setOf("audio", "rotate"))) }
             try {
                 eventually(scenario) { host ->
-                    val labels = visible().keys
+                    val labels = visible(scenario).keys
                     "Subtitle track" in labels && "Audio track" !in labels && "Rotate video" !in labels
                 }
-                assertTrue(visible().getValue("Lock controls").performAction(AccessibilityNodeInfo.ACTION_CLICK))
-                eventually(scenario) { host -> visible().keys == setOf("Unlock controls") }
-                assertTrue(visible().getValue("Unlock controls").performAction(AccessibilityNodeInfo.ACTION_CLICK))
-                eventually(scenario) { host -> "Play" in visible() && "Unlock controls" !in visible() }
+                compose.onNode(hasContentDescription("Lock controls")).performClick()
+                eventually(scenario) { visible(scenario).keys == setOf("Unlock controls") }
+                scenario.onActivity { host ->
+                    assertTrue(nativeControls(host).getValue("Unlock controls").performClick())
+                }
+                eventually(scenario) { "Play" in visible(scenario) && "Unlock controls" !in visible(scenario) }
             } finally {
                 store.mutate { it.copy(settings = it.settings.copy(hiddenPlayerShortcuts = defaultHiddenPlayerShortcuts)) }
-                eventually(scenario) { "Rotate video" in visible() }
+                eventually(scenario) { "Rotate video" in visible(scenario) }
             }
         }
     }
@@ -50,13 +60,13 @@ class ControllerLayoutTest {
     private fun layout(scenario: ActivityScenario<PlayerActivity>, request: Int, orientation: Int) {
         scenario.onActivity { it.requestedOrientation = request }
         eventually(scenario) { host ->
-            host.resources.configuration.orientation == orientation && visible().containsKey("Play")
+            host.resources.configuration.orientation == orientation && visible(scenario).containsKey("Play")
         }
-        val all = visible()
+        val all = visible(scenario)
         scenario.onActivity { host ->
-            val required = setOf("Back", "Play", "Playback position", "Rotate video", "Lock controls", "Fill screen")
+            val required = setOf("Back", "Play", "Playback position", "Rotate video", "Lock controls", "Fill screen", "More playback options")
             val allowed = required + setOf("Audio track", "Subtitle track", "Picture-in-picture", "Background playback",
-                "More playback options", "Queue", "Playback speed", "Replay 10 seconds", "Forward 10 seconds", "Repeat off", "Enable shuffle")
+                "Queue", "Playback speed", "Replay 10 seconds", "Forward 10 seconds", "Repeat off", "Enable shuffle")
 
             assertTrue("Missing required buttons: ${required - all.keys}", all.keys.containsAll(required))
             assertFalse("Unexpected main buttons: ${all.keys - allowed}", (all.keys - allowed).isNotEmpty())
@@ -80,20 +90,41 @@ class ControllerLayoutTest {
         }
     }
 
-    private fun visible(): Map<String, AccessibilityNodeInfo> {
-        fun descend(node: AccessibilityNodeInfo): Sequence<AccessibilityNodeInfo> = sequence {
-            if (!node.isVisibleToUser) return@sequence
-            yield(node)
-            for (i in 0 until node.childCount) node.getChild(i)?.let { yieldAll(descend(it)) }
+    private fun nativeControls(host: PlayerActivity): Map<String, View> {
+        fun descend(view: View): Sequence<View> = sequence {
+            if (view.isShown && view.alpha > .5f) {
+                yield(view)
+                if (view is ViewGroup) for (i in 0 until view.childCount) yieldAll(descend(view.getChildAt(i)))
+            }
         }
-        val tree = InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow ?: return emptyMap()
-        return descend(tree).mapNotNull { node ->
-            node.contentDescription?.toString()?.let { it to node }
-        }.toMap()
+        return descend(host.findViewById(R.id.player_chrome))
+            .filter { it.isClickable || it is android.widget.SeekBar }
+            .mapNotNull { view -> view.contentDescription?.toString()?.let { it to view } }.toMap()
     }
 
-    private fun x(v: AccessibilityNodeInfo): Int = Rect().also(v::getBoundsInScreen).centerX()
-    private fun y(v: AccessibilityNodeInfo): Int = Rect().also(v::getBoundsInScreen).centerY()
+    private fun visible(scenario: ActivityScenario<PlayerActivity>): Map<String, Rect> {
+        val result = linkedMapOf<String, Rect>()
+        scenario.onActivity { host ->
+            nativeControls(host).forEach { (label, view) ->
+                val xy = IntArray(2).also(view::getLocationInWindow)
+                result[label] = Rect(xy[0], xy[1], xy[0] + view.width, xy[1] + view.height)
+            }
+        }
+        val labels = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ContentDescription))
+            .fetchSemanticsNodes(atLeastOneRootRequired = false)
+            .flatMap { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }.distinct()
+        labels.forEach { label ->
+            val node = compose.onNode(hasContentDescription(label))
+            if (node.isDisplayed()) {
+                val bounds = node.fetchSemanticsNode().boundsInWindow
+                result[label] = Rect(bounds.left.toInt(), bounds.top.toInt(), bounds.right.toInt(), bounds.bottom.toInt())
+            }
+        }
+        return result
+    }
+
+    private fun x(bounds: Rect): Int = bounds.centerX()
+    private fun y(bounds: Rect): Int = bounds.centerY()
 
     private fun eventually(scenario: ActivityScenario<PlayerActivity>, check: (PlayerActivity) -> Boolean) {
         val end = SystemClock.uptimeMillis() + 5_000

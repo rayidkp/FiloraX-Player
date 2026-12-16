@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import com.example.streamplayer.nextcontroller.ActionButton
 import com.example.streamplayer.nextcontroller.ControllerTheme
+import com.example.streamplayer.nextcontroller.ControllerHitRegions
 import com.example.streamplayer.nextcontroller.ControlsBottomActions
 import com.example.streamplayer.nextcontroller.ControlsMiddleView
 import com.example.streamplayer.nextcontroller.ControlsTopView
@@ -48,6 +49,7 @@ internal class PlayerChrome(
     private val handler = Handler(Looper.getMainLooper())
     private val accessibility = host.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
     private val targets = mutableListOf<View>()
+    private val controllerHits = ControllerHitRegions()
     private var composeRevision by mutableIntStateOf(0)
     private val title = text(15f)
     private val time = timeLabel()
@@ -129,11 +131,10 @@ internal class PlayerChrome(
         val topIcons = mapOf("queue" to R.drawable.next_ic_playlist, "speed" to R.drawable.next_ic_speed,
             "audio" to R.drawable.next_ic_audio_track, "subtitles" to R.drawable.next_ic_subtitle_track)
         header.addView(ComposeView(host).also { view ->
-            targets += view
             view.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             view.setContent {
                 @Suppress("UNUSED_VARIABLE") val revision = composeRevision
-                ControllerTheme(accent, materialYou && !interactions.hideButtonBackgrounds) {
+                ControllerTheme(accent, materialYou && !interactions.hideButtonBackgrounds, controllerHits) {
                     ControlsTopView(title.text.toString(), asAction(back, R.drawable.next_ic_arrow_left),
                         quickActions.filterValues { it.visibility == View.VISIBLE }.map { (key, button) ->
                             asAction(button, topIcons.getValue(key))
@@ -147,11 +148,10 @@ internal class PlayerChrome(
         play = icon(R.drawable.next_ic_play, "Play", ::togglePlayback)
         forward = icon(R.drawable.player_ic_next, "Forward 10 seconds") { skip(true) }
         transport.addView(ComposeView(host).also { view ->
-            targets += view
             view.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             view.setContent {
                 @Suppress("UNUSED_VARIABLE") val revision = composeRevision
-                ControllerTheme(accent, materialYou && !interactions.hideButtonBackgrounds) {
+                ControllerTheme(accent, materialYou && !interactions.hideButtonBackgrounds, controllerHits) {
                     ControlsMiddleView(asAction(replay, R.drawable.player_ic_previous, skip = interactions.seekSeconds to false),
                         asAction(play, if (play.contentDescription == "Pause") R.drawable.next_ic_pause else R.drawable.next_ic_play),
                         asAction(forward, R.drawable.player_ic_next, skip = interactions.seekSeconds to true))
@@ -172,12 +172,11 @@ internal class PlayerChrome(
         timeRow.addView(durationTime, LinearLayout.LayoutParams(-2, -2))
         rotateButton = icon(R.drawable.player_ic_rotate, "Rotate video", host::rotatePlayback)
         timeRow.addView(ComposeView(host).also { view ->
-            targets += view
             view.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             view.setContent {
                 @Suppress("UNUSED_VARIABLE") val revision = composeRevision
                 if (rotateButton.visibility == View.VISIBLE) {
-                    ControllerTheme(accent, materialYou && !interactions.hideButtonBackgrounds) {
+                    ControllerTheme(accent, materialYou && !interactions.hideButtonBackgrounds, controllerHits) {
                         ActionButton(asAction(rotateButton, R.drawable.next_ic_screen_rotation))
                     }
                 }
@@ -201,11 +200,10 @@ internal class PlayerChrome(
         mute = icon(R.drawable.player_ic_audio, "Mute", host::togglePlaybackMute)
         utilities["mute"] = mute
         utilityRow.addView(ComposeView(host).also { view ->
-            targets += view
             view.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             view.setContent {
                 @Suppress("UNUSED_VARIABLE") val revision = composeRevision
-                ControllerTheme(accent, materialYou && !interactions.hideButtonBackgrounds) {
+                ControllerTheme(accent, materialYou && !interactions.hideButtonBackgrounds, controllerHits) {
                     val p = player
                     val muted = (p?.volume ?: 1f) <= .001f
                     val filled = host.aspect == 1
@@ -332,12 +330,16 @@ internal class PlayerChrome(
         if (value) setVisible(false) else show()
     }
 
-    fun intercepts(event: MotionEvent): Boolean = targets.any {
-        if (hidden || !it.isShown || it.width == 0 || it.height == 0) return@any false
-        val xy = IntArray(2)
-        it.getLocationOnScreen(xy)
-        event.rawX >= xy[0] && event.rawX < xy[0] + it.width &&
-            event.rawY >= xy[1] && event.rawY < xy[1] + it.height
+    fun intercepts(event: MotionEvent): Boolean {
+        if (hidden) return false
+        if (!locked && controllerHits.contains(event, host.window.decorView)) return true
+        return targets.any {
+            if (!it.isShown || it.width == 0 || it.height == 0) return@any false
+            val xy = IntArray(2)
+            it.getLocationOnScreen(xy)
+            event.rawX >= xy[0] && event.rawX < xy[0] + it.width &&
+                event.rawY >= xy[1] && event.rawY < xy[1] + it.height
+        }
     }
 
     fun show() {

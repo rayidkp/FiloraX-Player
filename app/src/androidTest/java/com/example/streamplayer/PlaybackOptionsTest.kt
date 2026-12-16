@@ -8,18 +8,23 @@ import java.nio.ByteOrder
 import org.junit.Assert.assertFalse
 import android.view.View
 import android.view.ViewGroup
-import android.view.accessibility.AccessibilityNodeInfo
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.isDisplayed
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.performClick
 import android.view.inspector.WindowInspector
 import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class PlaybackOptionsTest {
+    @get:Rule val compose = createEmptyComposeRule()
     @Test fun moreButtonOpensCategoriesAndVideoKeepsItsOwnActions() {
         ActivityScenario.launch(PlayerActivity::class.java).use { scenario ->
             openMore(scenario)
@@ -79,11 +84,11 @@ class PlaybackOptionsTest {
             var ready = false
             scenario.onActivity { ready = it.controller != null }
             if (ready) {
-                val root = InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow
-                val more = root?.let(::accessibilityChildren)?.firstOrNull { node ->
-                    node.contentDescription?.toString() == "More playback options" && node.isClickable
+                val more = compose.onNode(hasContentDescription("More playback options"))
+                if (more.isDisplayed()) {
+                    more.performClick()
+                    opened = true
                 }
-                opened = more?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
             }
             if (!opened) SystemClock.sleep(75)
         } while (!opened && SystemClock.uptimeMillis() < readyBy)
@@ -112,11 +117,6 @@ class PlaybackOptionsTest {
             node = node.parent as? View
         }
         return false
-    }
-
-    private fun accessibilityChildren(node: AccessibilityNodeInfo): Sequence<AccessibilityNodeInfo> = sequence {
-        yield(node)
-        for (i in 0 until node.childCount) node.getChild(i)?.let { yieldAll(accessibilityChildren(it)) }
     }
 
     private fun children(root: View): Sequence<View> = sequence {
