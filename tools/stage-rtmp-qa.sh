@@ -24,6 +24,11 @@ src = p.read_text()
 old = '"-Wl,-z,max-page-size=16384"'
 assert src.count(old) == 1
 p.write_text(src.replace(old, old + '\n                       "-Wl,-z,common-page-size=16384"'))
+# Clang in NDK 28 requires the standard declaration before memcpy is used.
+flv = p.parent / 'src/main/cpp/flvmuxer/xiecc_rtmp.c'
+flv_src = flv.read_text()
+assert '#include <string.h>' not in flv_src
+flv.write_text('#include <string.h>\n' + flv_src)
 PY
 for abi in arm64-v8a armeabi-v7a x86 x86_64; do
     out="$work/build-$abi"

@@ -52,7 +52,7 @@ class RtspPlaybackTest {
         val url = requireNotNull(uri)
         val store = StreamStore.get(runner.targetContext)
         try {
-            androidx.test.core.app.ActivityScenario.launch(PlayerActivity.intent(
+            androidx.test.core.app.ActivityScenario.launch<PlayerActivity>(PlayerActivity.intent(
                 runner.targetContext, listOf(StreamEntry(url = url)), 0, 0L, false, 0, fromNetworkTab = true,
             )).use {
                 val deadline = android.os.SystemClock.elapsedRealtime() + 30_000L

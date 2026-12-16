@@ -22,7 +22,7 @@ class RtmpQaPlaybackTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val store = StreamStore.get(context)
         try {
-            ActivityScenario.launch(PlayerActivity.intent(context, listOf(StreamEntry(url = url)),
+            ActivityScenario.launch<PlayerActivity>(PlayerActivity.intent(context, listOf(StreamEntry(url = url)),
                 0, 0L, false, 0, fromNetworkTab = true)).use {
                 val deadline = SystemClock.elapsedRealtime() + 30_000L
                 while (SystemClock.elapsedRealtime() < deadline &&
