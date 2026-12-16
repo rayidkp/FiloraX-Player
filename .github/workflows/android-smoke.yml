@@ -71,7 +71,7 @@ jobs:
           "$adb" install -t app/build/outputs/apk/debug/app-debug.apk
           "$adb" install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           mkdir -p app/build/outputs/androidTest-results
-          "$adb" shell am instrument -w -r -e class com.example.streamplayer.UpstreamPlaybackTest,com.example.streamplayer.AppearanceRegressionTest,com.example.streamplayer.LibraryNavigationTest,com.example.streamplayer.LockedFolderTest,com.example.streamplayer.PlaybackFilenameTest com.filorax.player.test/androidx.test.runner.AndroidJUnitRunner \
+          "$adb" shell am instrument -w -r -e class com.example.streamplayer.UpstreamPlaybackTest,com.example.streamplayer.HomeLibraryFirstLaunchTest#freshHomePromptsAndShowsActualFolderWithoutScanStrip,com.example.streamplayer.AppearanceRegressionTest,com.example.streamplayer.LibraryNavigationTest,com.example.streamplayer.LockedFolderTest,com.example.streamplayer.PlaybackFilenameTest com.filorax.player.test/androidx.test.runner.AndroidJUnitRunner \
             | tee app/build/outputs/androidTest-results/instrumentation.txt
           for screenshot in controller-portrait controller-landscape library-local library-playlist library-first-launch library-folders library-folder-detail gesture-brightness gesture-landscape gesture-volume gesture-seek; do
             "$adb" pull "/sdcard/Android/data/com.filorax.player/files/$screenshot.png" app/build/outputs/androidTest-results/ || true

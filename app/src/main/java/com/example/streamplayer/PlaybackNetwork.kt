@@ -266,7 +266,10 @@ internal fun nextPlayerSources(context: Context, mediaUri: Uri, headers: Map<Str
                 ) throw IOException("Use a direct media URL without sign-in details")
                 spec.withRequestHeaders(noCredentialHeaders(spec.httpRequestHeaders, sameOrigin(mediaUri, uri)))
             }
-            "file", "content", "asset", "rawresource" -> spec
+            "file", "content", "asset", "rawresource" -> {
+                if (mediaUri.scheme in setOf("http", "https")) throw IOException("Remote media cannot load local files")
+                spec
+            }
             else -> throw IOException("Unsupported media URL")
         }
     }

@@ -3,6 +3,7 @@ package com.example.streamplayer
 import android.app.Application
 import android.content.Context
 import coil3.ImageLoader
+import dev.anilbeesetti.nextplayer.core.common.di.DispatchersModule
 import dev.anilbeesetti.nextplayer.core.data.repository.PreferencesRepository
 import dev.anilbeesetti.nextplayer.core.model.ApplicationPreferences
 import dev.anilbeesetti.nextplayer.core.model.DoubleTapGesture
@@ -13,11 +14,14 @@ import dev.anilbeesetti.nextplayer.core.model.ThemeConfig
 import dev.anilbeesetti.nextplayer.feature.player.PlayerModule
 import dev.anilbeesetti.nextplayer.feature.player.service.FiloraXPlaybackEvents
 import dev.anilbeesetti.nextplayer.feature.player.service.FiloraXSourcePolicy
+import dev.anilbeesetti.nextplayer.feature.player.ui.controls.FiloraXSeekPreview
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.annotation.KoinApplication
@@ -25,7 +29,7 @@ import org.koin.core.annotation.Module
 import org.koin.core.annotation.Single
 import org.koin.plugin.module.dsl.startKoin
 
-@Module(includes = [PlayerModule::class])
+@Module(includes = [DispatchersModule::class, PlayerModule::class])
 class FiloraXPlayerModule {
     @Single fun preferences(context: Context): PreferencesRepository =
         (context.applicationContext as FiloraXApplication).playerPreferences
@@ -49,13 +53,15 @@ class FiloraXApplication : Application() {
             allowOverride(false)
         }
         CoroutineScope(Dispatchers.Main.immediate + SupervisorJob()).launch {
-            store.state.collect { bridge.apply(it.settings) }
+            store.state.map { it.settings }.distinctUntilChanged().collect(bridge::apply)
         }
         FiloraXSourcePolicy.factory = ::nextPlayerSources
+        FiloraXSeekPreview.enabled = { store.state.value.settings.playerInteraction.seekBarPreview }
+        FiloraXSeekPreview.allowLocalFrame = { context, uri -> !PrivateVault.isVaultUri(context, uri) }
         FiloraXPlaybackEvents.onProgress = progress@{ source, title, position, started ->
             val item = playbackInput[source] ?: return@progress
             if (!validStreamUrl(item.url) || item.referencesVault(this)) return@progress
-            val name = title?.toString()?.takeIf(String::isNotBlank)
+            val name = PlaybackFilename.clean(title)
             store.recordPlayback(if (name != null) item.copy(title = name) else item, position, started)
         }
     }
@@ -117,6 +123,12 @@ internal class FiloraXPreferences(context: Context, initial: AppSettings) : Pref
             hidePlayerButtonsBackground = !interaction.material3Controls,
             useSystemCaptionStyle = settings.subtitlePreferences.useSystemStyle,
             subtitleTextSize = settings.subtitlePreferences.sizeSp,
+            subtitleTextArgb = when (settings.subtitlePreferences.color) {
+                "yellow" -> android.graphics.Color.YELLOW
+                "green" -> android.graphics.Color.GREEN
+                "cyan" -> android.graphics.Color.CYAN
+                else -> android.graphics.Color.WHITE
+            },
             subtitleBackground = settings.subtitlePreferences.background,
         )
     }

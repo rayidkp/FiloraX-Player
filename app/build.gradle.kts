@@ -43,6 +43,7 @@ kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
 dependencies {
     implementation(project(":feature:player"))
     implementation(project(":core:data"))
+    implementation(project(":core:common"))
     implementation(project(":core:model"))
     implementation(libs.coil.compose)
     implementation(libs.koin.android)

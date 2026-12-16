@@ -24,14 +24,15 @@ internal suspend fun MainActivity.nextPlayerIntent(
     val sidecar = selected.subtitleUri.takeIf(String::isNotBlank)
         ?.let(Uri::parse)?.takeIf { it.scheme in setOf("content", "file") }
     val titles = withContext(Dispatchers.IO) {
-        queue.map { entry ->
+        queue.mapIndexed { index, entry ->
             val uri = Uri.parse(entry.url)
             if (uri.scheme in setOf("file", "content")) {
-                PlaybackFilename.queryContentName(this@nextPlayerIntent, uri)
-                    ?: PlaybackFilename.fallback(uri, entry.title)
-                    ?: entry.title.takeIf(String::isNotBlank)
+                val known = PlaybackFilename.fallback(uri, entry.title)
+                if (index == startIndex || known == null)
+                    PlaybackFilename.queryContentName(this@nextPlayerIntent, uri) ?: known
+                else known
             } else {
-                entry.title.takeIf(String::isNotBlank)
+                PlaybackFilename.clean(entry.title)
             }
         }.toTypedArray()
     }

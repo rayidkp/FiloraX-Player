@@ -177,9 +177,19 @@ class MainActivity : AppCompatActivity() {
             if (version == incomingVersion && !isFinishing && !isDestroyed &&
                 !appearanceRelaunchRequested && appliedAppearance == AppearanceSnapshot.from(store.state.value.settings)
             ) {
-                incomingHandled = true
-                if (local) playEntries(listOf(StreamEntry(url = url, title = PlaybackFilename.fallback(uri).orEmpty())))
-                else showEntry(StreamEntry(url = url))
+                if (local) {
+                    playEntries(
+                        listOf(StreamEntry(url = url, title = PlaybackFilename.fallback(uri).orEmpty())),
+                        launchGuard = {
+                            version == incomingVersion && !appearanceRelaunchRequested &&
+                                appliedAppearance == AppearanceSnapshot.from(store.state.value.settings)
+                        },
+                        onStarted = { incomingHandled = true },
+                    )
+                } else {
+                    showEntry(StreamEntry(url = url))
+                    incomingHandled = true
+                }
             }
         }
     }
@@ -299,7 +309,9 @@ class MainActivity : AppCompatActivity() {
         playEntries(listOf(entry))
     }
     fun playEntries(entries: List<StreamEntry>, startIndex: Int = 0, shuffle: Boolean = false,
-        repeatMode: Int = 0, offerResume: Boolean = true, fromNetworkTab: Boolean = false, explicitQueue: Boolean = false) {
+        repeatMode: Int = 0, offerResume: Boolean = true, fromNetworkTab: Boolean = false, explicitQueue: Boolean = false,
+        launchGuard: () -> Boolean = { true }, onStarted: () -> Unit = {},
+    ) {
         if (resumePrompt != null || SystemClock.elapsedRealtime() < launchPendingUntil || isFinishing) return
         val item = entries.getOrNull(startIndex) ?: return
         if (entries.any { !isOrdinaryEntry(it) }) {
@@ -314,8 +326,10 @@ class MainActivity : AppCompatActivity() {
             launchPendingUntil = SystemClock.elapsedRealtime() + 1400L
             lifecycleScope.launch {
                 val request = nextPlayerIntent(entries, startIndex, whenMs, shuffle, repeatMode, explicitQueue, fromNetworkTab)
-                if (!isFinishing && !isDestroyed && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+                if (!isFinishing && !isDestroyed && launchGuard()) {
                     startActivity(request)
+                    onStarted()
                 }
             }
         }

@@ -162,13 +162,13 @@ class HomeLibraryFirstLaunchTest {
                     scenario.onActivity { host -> opened = changedName in text(host.window.decorView) }
                     opened
                 }
-                val monitor = runner.addMonitor(PlayerActivity::class.java.name, null, false)
+                val monitor = runner.addMonitor(dev.anilbeesetti.nextplayer.feature.player.PlayerActivity::class.java.name, null, false)
                 try {
                     val badge = android.text.format.Formatter.formatShortFileSize(context,
                         Base64.decode(VIDEO, Base64.DEFAULT).size.toLong())
                     tapVisibleLabel(scenario, badge)
                     val player = runner.waitForMonitorWithTimeout(monitor, 8_000)
-                    assertTrue("A single tap on a video badge must open playback", player is PlayerActivity)
+                    assertTrue("A single tap on a video badge must open playback", player is dev.anilbeesetti.nextplayer.feature.player.PlayerActivity)
                     runner.runOnMainSync { player?.finish() }
                 } finally {
                     runner.removeMonitor(monitor)

@@ -1,0 +1,374 @@
+--- a/.nextplayer/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/MediaPlayerControls.kt
++++ b/.nextplayer/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/MediaPlayerControls.kt
+@@ -10,4 +10,5 @@
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.CompositionLocalProvider
++import androidx.compose.runtime.staticCompositionLocalOf
+ import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.getValue
+@@ -45,4 +46,6 @@
+ import kotlin.time.Duration.Companion.seconds
+ 
++internal val LocalFiloraxNetworkPlayback = staticCompositionLocalOf { false }
++
+ /** Controls and overlays shared by live playback and the previewable content. */
+ @OptIn(UnstableApi::class)
+@@ -60,4 +63,5 @@
+     modifier: Modifier = Modifier,
+     dpadUpDown: Int? = null,
++    filoraxNetworkPlayback: Boolean = false,
+ ) {
+     val playerPreferences = state.playerPreferences
+@@ -77,5 +81,7 @@
+     var overlayView by remember { mutableStateOf<OverlayView?>(value = null) }
+     LaunchedEffect(metadataState.mediaId) {
+-        if (overlayView == OverlayView.CHAPTERS) overlayView = null
++        if (overlayView == OverlayView.CHAPTERS || overlayView == OverlayView.NETWORK_TRACKS ||
++            overlayView == OverlayView.NETWORK_QUALITY
++        ) overlayView = null
+     }
+ 
+@@ -114,4 +120,5 @@
+     CompositionLocalProvider(
+         LocalControlsVisibilityState provides controlsVisibilityState,
++        LocalFiloraxNetworkPlayback provides filoraxNetworkPlayback,
+         LocalUseMaterialYouControls provides playerPreferences.useMaterialYouControls,
+     ) {
+@@ -185,4 +192,5 @@
+                 player = player,
+                 overlayView = overlayView,
++                onOverlaySelected = ::showOverlay,
+                 chapters = chaptersState.chapters,
+                 currentChapterIndex = chaptersState.currentChapterIndex,
+--- a/.nextplayer/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/MediaPlayerScreen.kt
++++ b/.nextplayer/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/MediaPlayerScreen.kt
+@@ -194,5 +194,4 @@
+                     font = playerPreferences.subtitleFont,
+                     textSize = playerPreferences.subtitleTextSize,
+-                    textArgb = playerPreferences.subtitleTextArgb,
+                     textBold = playerPreferences.subtitleTextBold,
+                     applyEmbeddedStyles = playerPreferences.applyEmbeddedStyles,
+@@ -218,4 +217,5 @@
+         MediaPlayerControls(
+             player = player,
++            filoraxNetworkPlayback = api?.filoraxNetworkPlayback == true,
+             state = state,
+             onAction = onAction,
+--- a/.nextplayer/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/PlayerControls.kt
++++ b/.nextplayer/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/PlayerControls.kt
+@@ -70,4 +70,5 @@
+                     onSubtitleClick = { onShowOverlay(OverlayView.SUBTITLE_SELECTOR) },
+                     onPlaylistClick = { onShowOverlay(OverlayView.PLAYLIST) },
++                    onStreamingTracksClick = { onShowOverlay(OverlayView.NETWORK_TRACKS) },
+                     onBackClick = onBackClick,
+                 )
+--- a/.nextplayer/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ui/OverlayShowView.kt
++++ b/.nextplayer/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ui/OverlayShowView.kt
+@@ -30,4 +30,5 @@
+     onSubtitleOptionEvent: (SubtitleOptionsEvent) -> Unit = {},
+     onVideoContentScaleChanged: (VideoContentScale) -> Unit = {},
++    onOverlaySelected: (OverlayView) -> Unit = {},
+ ) {
+     Box(
+@@ -43,4 +44,12 @@
+     )
+ 
++    if (overlayView == OverlayView.NETWORK_TRACKS || overlayView == OverlayView.NETWORK_QUALITY) {
++        StreamingTracksOverlay(
++            player = player,
++            showQuality = overlayView == OverlayView.NETWORK_QUALITY,
++            onSelect = onOverlaySelected,
++        )
++    }
++
+     AudioTrackSelectorView(
+         show = overlayView == OverlayView.AUDIO_SELECTOR,
+@@ -102,3 +111,5 @@
+     PLAYLIST,
+     CHAPTERS,
++    NETWORK_TRACKS,
++    NETWORK_QUALITY,
+ }
+--- /dev/null
++++ b/.nextplayer/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ui/StreamingTracksOverlay.kt
+@@ -0,0 +1,174 @@
++/* FiloraX integration for Next Player v0.21.0. SPDX-License-Identifier: GPL-3.0-only */
++package dev.anilbeesetti.nextplayer.feature.player.ui
++
++import androidx.annotation.OptIn
++import androidx.compose.foundation.layout.BoxScope
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.selection.selectableGroup
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material3.FilledTonalButton
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.DisposableEffect
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.unit.dp
++import androidx.media3.common.C
++import androidx.media3.common.Player
++import androidx.media3.common.TrackGroup
++import androidx.media3.common.TrackSelectionOverride
++import androidx.media3.common.Tracks
++import androidx.media3.common.util.UnstableApi
++import dev.anilbeesetti.nextplayer.core.ui.R
++
++@OptIn(UnstableApi::class)
++@Composable
++internal fun BoxScope.StreamingTracksOverlay(
++    player: Player,
++    showQuality: Boolean,
++    onSelect: (OverlayView) -> Unit,
++) {
++    var state by remember(player) { mutableStateOf(StreamingTrackSnapshot.read(player)) }
++    DisposableEffect(player) {
++        val listener = object : Player.Listener {
++            override fun onEvents(player: Player, events: Player.Events) {
++                state = StreamingTrackSnapshot.read(player)
++            }
++        }
++        player.addListener(listener)
++        state = StreamingTrackSnapshot.read(player)
++        onDispose { player.removeListener(listener) }
++    }
++    OverlayView(show = true, title = if (showQuality) "Streaming quality" else "Streaming tracks") {
++        Column(
++            modifier = Modifier
++                .verticalScroll(rememberScrollState())
++                .padding(horizontal = 24.dp, vertical = 8.dp)
++                .selectableGroup(),
++        ) {
++            if (showQuality) {
++                if (state.variants.size > 1) {
++                    RadioButtonRow(selected = state.selected == null, text = "Auto") {
++                        if (state.apply(player, null)) onSelect(OverlayView.NETWORK_TRACKS)
++                    }
++                    state.variants.forEach { variant ->
++                        RadioButtonRow(selected = state.selected == variant, text = variant.label) {
++                            if (state.apply(player, variant)) onSelect(OverlayView.NETWORK_TRACKS)
++                        }
++                    }
++                } else {
++                    Text("This stream has no alternate video qualities.")
++                }
++                FilledTonalButton(modifier = Modifier.fillMaxWidth(), onClick = { onSelect(OverlayView.NETWORK_TRACKS) }) {
++                    Text("Back to tracks")
++                }
++            } else {
++                if (state.variants.size > 1) {
++                    val current = state.selected?.label ?: "Auto"
++                    FilledTonalButton(modifier = Modifier.fillMaxWidth(), onClick = { onSelect(OverlayView.NETWORK_QUALITY) }) {
++                        Text("Quality · $current")
++                    }
++                }
++                if (state.hasAudio) {
++                    FilledTonalButton(modifier = Modifier.fillMaxWidth(), onClick = { onSelect(OverlayView.AUDIO_SELECTOR) }) {
++                        Text(stringResource(R.string.select_audio_track))
++                    }
++                }
++                if (state.mediaId != null) {
++                    FilledTonalButton(modifier = Modifier.fillMaxWidth(), onClick = { onSelect(OverlayView.SUBTITLE_SELECTOR) }) {
++                        Text("Subtitles")
++                    }
++                } else {
++                    Text("Tracks aren’t available yet.")
++                }
++            }
++        }
++    }
++}
++
++@OptIn(UnstableApi::class)
++internal data class StreamingVideoVariant(
++    val group: TrackGroup,
++    val index: Int,
++    val height: Int,
++    val bitrate: Int,
++    val label: String,
++)
++
++@OptIn(UnstableApi::class)
++internal data class StreamingTrackSnapshot(
++    val mediaId: String?,
++    val mediaIndex: Int,
++    val variants: List<StreamingVideoVariant>,
++    val selected: StreamingVideoVariant?,
++    val hasAudio: Boolean,
++) {
++    fun apply(player: Player, variant: StreamingVideoVariant?): Boolean {
++        if (mediaId == null || player.currentMediaItem?.mediaId != mediaId || player.currentMediaItemIndex != mediaIndex ||
++            !player.isCommandAvailable(Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS)
++        ) return false
++        if (variant != null && player.currentTracks.groups.none { group ->
++                group.mediaTrackGroup == variant.group && variant.index in 0 until group.length &&
++                    group.isTrackSupported(variant.index)
++            }
++        ) return false
++        val parameters = player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_VIDEO)
++        if (variant != null) parameters.setOverrideForType(TrackSelectionOverride(variant.group, variant.index))
++        player.trackSelectionParameters = parameters.build()
++        return true
++    }
++
++    companion object {
++        fun variants(tracks: Tracks): List<StreamingVideoVariant> {
++            val sorted = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.flatMap { group ->
++                (0 until group.length).filter { group.isTrackSupported(it) }.map { index ->
++                    val format = group.getTrackFormat(index)
++                    val dimensions = format.height.takeIf { it > 0 }?.let { "${it}p" }
++                    val bitrate = format.bitrate.takeIf { it > 0 }?.let { "${it / 1000} kbps" }
++                    StreamingVideoVariant(
++                        group.mediaTrackGroup,
++                        index,
++                        format.height,
++                        format.bitrate,
++                        listOfNotNull(dimensions, bitrate).joinToString(" · "),
++                    )
++                }
++            }.sortedWith(compareByDescending<StreamingVideoVariant> { it.height }.thenByDescending { it.bitrate })
++            val occurrences = sorted.groupingBy { it.label }.eachCount()
++            return sorted.mapIndexed { index, variant ->
++                variant.copy(label = when {
++                    variant.label.isBlank() -> "Variant ${index + 1}"
++                    occurrences[variant.label] != 1 -> "${variant.label} · Variant ${index + 1}"
++                    else -> variant.label
++                })
++            }
++        }
++
++        fun read(player: Player): StreamingTrackSnapshot {
++            val tracks = player.currentTracks
++            val mediaId = player.currentMediaItem?.mediaId
++            val supported = if (mediaId != null && player.isCommandAvailable(Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS)) {
++                variants(tracks)
++            } else {
++                emptyList()
++            }
++            val override = player.trackSelectionParameters.overrides.values.firstOrNull {
++                it.mediaTrackGroup.type == C.TRACK_TYPE_VIDEO && it.trackIndices.size == 1
++            }
++            return StreamingTrackSnapshot(
++                mediaId,
++                player.currentMediaItemIndex,
++                supported,
++                supported.firstOrNull { override != null && it.group == override.mediaTrackGroup && it.index == override.trackIndices.single() },
++                tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO && it.isSupported },
++            )
++        }
++    }
++}
+--- a/.nextplayer/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ui/controls/ControlsTopView.kt
++++ b/.nextplayer/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ui/controls/ControlsTopView.kt
+@@ -11,4 +11,6 @@
+ import androidx.compose.foundation.layout.systemBars
+ import androidx.compose.foundation.layout.union
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.rounded.Tune
+ import androidx.compose.material3.Icon
+ import androidx.compose.material3.MaterialTheme
+@@ -36,4 +38,5 @@
+ import dev.anilbeesetti.nextplayer.core.ui.extensions.copy
+ import dev.anilbeesetti.nextplayer.core.ui.theme.NextPlayerTheme
++import dev.anilbeesetti.nextplayer.feature.player.LocalFiloraxNetworkPlayback
+ import dev.anilbeesetti.nextplayer.feature.player.buttons.PlayerButton
+ import dev.anilbeesetti.nextplayer.feature.player.model.labelRes
+@@ -51,4 +54,5 @@
+     onSubtitleClick: () -> Unit = {},
+     onPlaylistClick: () -> Unit = {},
++    onStreamingTracksClick: () -> Unit = {},
+ ) {
+     val firstControlFocusRequester = remember { FocusRequester() }
+@@ -85,37 +89,46 @@
+         )
+ 
+-        Row(
+-            verticalAlignment = Alignment.CenterVertically,
+-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+-        ) {
++        if (LocalFiloraxNetworkPlayback.current) {
+             PlayerButton(
+-                modifier = Modifier
+-                    .semantics { contentDescription = decoderDescription }
+-                    .focusRequester(focusRequester = firstControlFocusRequester),
+-                onClick = onDecoderClick,
++                modifier = Modifier.focusRequester(firstControlFocusRequester),
++                onClick = onStreamingTracksClick,
+             ) {
+-                Text(
+-                    text = stringResource((videoDecoderMode ?: DecoderMode.HARDWARE).labelRes),
+-                    style = MaterialTheme.typography.labelLarge,
+-                    maxLines = 1,
+-                )
++                Icon(imageVector = Icons.Rounded.Tune, contentDescription = "Streaming tracks")
+             }
+-            PlayerButton(onClick = onPlaylistClick) {
+-                Icon(
+-                    painter = painterResource(R.drawable.ic_playlist),
+-                    contentDescription = null,
+-                )
+-            }
+-            PlayerButton(onClick = onAudioClick) {
+-                Icon(
+-                    painter = painterResource(R.drawable.ic_audio_track),
+-                    contentDescription = null,
+-                )
+-            }
+-            PlayerButton(onClick = onSubtitleClick) {
+-                Icon(
+-                    painter = painterResource(R.drawable.ic_subtitle_track),
+-                    contentDescription = null,
+-                )
++        } else {
++            Row(
++                verticalAlignment = Alignment.CenterVertically,
++                horizontalArrangement = Arrangement.spacedBy(8.dp),
++            ) {
++                PlayerButton(
++                    modifier = Modifier
++                        .semantics { contentDescription = decoderDescription }
++                        .focusRequester(focusRequester = firstControlFocusRequester),
++                    onClick = onDecoderClick,
++                ) {
++                    Text(
++                        text = stringResource((videoDecoderMode ?: DecoderMode.HARDWARE).labelRes),
++                        style = MaterialTheme.typography.labelLarge,
++                        maxLines = 1,
++                    )
++                }
++                PlayerButton(onClick = onPlaylistClick) {
++                    Icon(
++                        painter = painterResource(R.drawable.ic_playlist),
++                        contentDescription = null,
++                    )
++                }
++                PlayerButton(onClick = onAudioClick) {
++                    Icon(
++                        painter = painterResource(R.drawable.ic_audio_track),
++                        contentDescription = null,
++                    )
++                }
++                PlayerButton(onClick = onSubtitleClick) {
++                    Icon(
++                        painter = painterResource(R.drawable.ic_subtitle_track),
++                        contentDescription = null,
++                    )
++                }
+             }
+         }
+--- a/.nextplayer/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/utils/PlayerApi.kt
++++ b/.nextplayer/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/utils/PlayerApi.kt
+@@ -17,4 +17,5 @@
+     private val extras = intent.extras
+     val isApiAccess: Boolean get() = extras?.keySet()?.any { it in API_KEYS } == true
++    val filoraxNetworkPlayback: Boolean get() = boolean("filorax_network") == true
+     val hasPosition: Boolean get() = position != null
+     val hasTitle: Boolean get() = title != null
