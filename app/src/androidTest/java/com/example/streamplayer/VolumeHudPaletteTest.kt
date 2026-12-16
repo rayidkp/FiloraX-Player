@@ -2,15 +2,14 @@ package com.example.streamplayer
 
 import android.app.Activity
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.Rect
 import android.media.AudioManager
 import android.net.Uri
-import android.os.Build
-import android.os.SystemClock
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
@@ -20,8 +19,6 @@ import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import dev.anilbeesetti.nextplayer.feature.player.PlayerActivity as NextPlayerActivity
 import java.io.File
-import kotlin.math.ceil
-import kotlin.math.floor
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -32,7 +29,7 @@ class VolumeHudPaletteTest {
     @get:Rule val compose = createEmptyComposeRule()
     private val runner = InstrumentationRegistry.getInstrumentation()
 
-    @Test fun rightSideVolumeSwipePaintsCurrentFiloraXAccent() {
+    @Test fun rightSideVolumeSwipeShowsActualMediaVolumeInBothFiloraXPalettes() {
         val context = runner.targetContext
         val store = StreamStore.get(context)
         compose.waitUntil(10_000) { store.ready.value }
@@ -45,8 +42,9 @@ class VolumeHudPaletteTest {
             runner.context.assets.open("track-timing-fixture.mkv").use { input ->
                 file.outputStream().use { input.copyTo(it) }
             }
-            val primaryColors = mapOf("ocean" to 0xff99cbff.toInt(), "forest" to 0xff9bd7a7.toInt())
-            for ((palette, primary) in primaryColors) {
+            val maxVolume = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            assertTrue("The emulator needs an adjustable media volume", maxVolume >= 3)
+            for (palette in listOf("ocean", "forest")) {
                 store.mutate { current -> current.copy(settings = current.settings.copy(
                     theme = "dark", palette = palette, volumeBoostEnabled = false, localWatchHistory = true,
                     playerOrientation = "portrait", playerInteraction = current.settings.playerInteraction.copy(volumeSwipe = true),
@@ -56,7 +54,8 @@ class VolumeHudPaletteTest {
                     current.settings.theme == "dark" && current.settings.palette == palette &&
                         current.history.none { it.entry.url == uri }
                 }
-                audio.setStreamVolume(AudioManager.STREAM_MUSIC, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) / 2, 0)
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC, maxVolume / 3, 0)
+                val startVolume = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
                 ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                     scenario.onActivity { it.playEntries(listOf(StreamEntry(url = uri)), offerResume = false) }
                     try {
@@ -66,19 +65,20 @@ class VolumeHudPaletteTest {
                             root.performTouchInput {
                                 val start = Offset(width * .72f, height * .59f)
                                 down(start)
-                                moveTo(start.copy(y = start.y - height * .045f))
-                                moveTo(start.copy(y = start.y - height * .09f))
+                                moveTo(start.copy(y = start.y - height * .08f))
+                                moveTo(start.copy(y = start.y - height * .17f))
+                                moveTo(start.copy(y = start.y - height * .25f))
                             }
-                            // SurfaceView playback can make Compose's Window PixelCopy fail. Keep
-                            // the real gesture held while sampling the composited display instead.
-                            var accentPixels = 0
-                            val deadline = SystemClock.uptimeMillis() + 4_000
-                            do {
-                                accentPixels = countHudAccentPixels(primary)
-                                if (accentPixels >= 20) break
-                                SystemClock.sleep(50)
-                            } while (SystemClock.uptimeMillis() < deadline)
-                            assertTrue("Volume HUD did not render $palette primary ($accentPixels pixels)", accentPixels >= 20)
+                            compose.waitUntil(4_000) { audio.getStreamVolume(AudioManager.STREAM_MUSIC) > startVolume }
+                            val percentage = (audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume * 100).toInt()
+                            assertTrue("$palette swipe should produce a nonzero normal volume", percentage in 1..100)
+                            // PlaybackPaletteTest owns the exact colors and contrast. Here prove
+                            // a held swipe updates the actual visible HUD for the media volume.
+                            val label = hasText(percentage.toString()) and hasAnyAncestor(hasTestTag("playerVolumeHud"))
+                            compose.waitUntil(4_000) {
+                                compose.onAllNodes(label, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                            }
+                            compose.onNode(label, useUnmergedTree = true).assertIsDisplayed()
                         } finally {
                             root.performTouchInput { cancel() }
                         }
@@ -92,42 +92,6 @@ class VolumeHudPaletteTest {
             audio.setStreamVolume(AudioManager.STREAM_MUSIC, originalVolume, 0)
             store.mutate { current -> current.copy(settings = initial, history = current.history.filterNot { it.entry.url == uri }) }
             file.delete()
-        }
-    }
-
-    private fun countHudAccentPixels(primary: Int): Int {
-        val player = currentPlayer() ?: return 0
-        val offset = IntArray(2)
-        runner.runOnMainSync {
-            val decor = player.window.decorView
-            val windowOrigin = IntArray(2)
-            decor.getLocationOnScreen(offset)
-            decor.getLocationInWindow(windowOrigin)
-            offset[0] -= windowOrigin[0]
-            offset[1] -= windowOrigin[1]
-        }
-        val bounds = compose.onAllNodesWithTag("playerVolumeHud").fetchSemanticsNodes()
-            .singleOrNull()?.boundsInWindow ?: return 0
-        val crop = Rect(
-            floor(bounds.left).toInt() + offset[0],
-            floor(bounds.top).toInt() + offset[1],
-            ceil(bounds.right).toInt() + offset[0],
-            ceil(bounds.bottom).toInt() + offset[1],
-        )
-        val screenshot = runner.uiAutomation.takeScreenshot() ?: return 0
-        try {
-            if (!crop.intersect(0, 0, screenshot.width, screenshot.height)) return 0
-            val readable = if (Build.VERSION.SDK_INT >= 26 && screenshot.config == Bitmap.Config.HARDWARE)
-                (screenshot.copy(Bitmap.Config.ARGB_8888, false) ?: return 0) else screenshot
-            try {
-                val pixels = IntArray(crop.width() * crop.height())
-                readable.getPixels(pixels, 0, crop.width(), crop.left, crop.top, crop.width(), crop.height())
-                return pixels.count { it == primary }
-            } finally {
-                if (readable !== screenshot) readable.recycle()
-            }
-        } finally {
-            screenshot.recycle()
         }
     }
 
