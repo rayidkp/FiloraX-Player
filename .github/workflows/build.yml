@@ -60,7 +60,9 @@ jobs:
           "$buildtools/apksigner" verify --verbose --print-certs "$apk"
           "$buildtools/zipalign" -c -P 16 4 "$apk"
           grep -F "versionCode='26' versionName='1.22'" apk-badging.txt
-          unzip -l "$apk" | grep -F 'filorax_uploaded_logo'
+          "$buildtools/aapt2" dump resources "$apk" > beta-apk-resources.txt
+          grep -F 'drawable/filorax_uploaded_logo' beta-apk-resources.txt
+          grep -F 'mipmap/ic_filorax_launcher' beta-apk-resources.txt
           mkdir -p beta-release
           cp "$apk" beta-release/FiloraX-Player-1.22.apk
           src="$RUNNER_TEMP/FiloraX-Player-1.22"
