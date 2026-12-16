@@ -191,7 +191,9 @@ class LocalRowRenderingTest {
             assertTrue(host.findViewById<android.view.View>(R.id.toolbar_quick_settings).performClick())
         }
         scenario.onActivity {
-            assertTrue(action(label).performClick())
+            val choice = action(label) as com.google.android.material.button.MaterialButton
+            choice.performClick()
+            assertTrue("Selected $label in Quick Settings", choice.isChecked)
             assertTrue(action("Done").performClick())
         }
         val store = StreamStore.get(InstrumentationRegistry.getInstrumentation().targetContext)

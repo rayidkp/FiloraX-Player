@@ -131,7 +131,24 @@ class NetworkTabControllerTest {
                         blankCredentialRequests.all { "cookie" !in it.headers && "authorization" !in it.headers })
 
                     checkpoints += "Before Streaming tracks: ${visibleState()}"
-                    click(description = tracks)
+                    // Use the actionable accessibility node as soon as it appears: waiting
+                    // for two coordinate samples can outlast the auto-hiding overlay in CI.
+                    var reopenedAt = 0L
+                    await(10_000L, "Open Streaming tracks before auto-hide") {
+                        val button = nodes().firstOrNull { it.matches(null, tracks) && it.isClickable && it.isEnabled }
+                        if (button?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) return@await true
+                        val now = SystemClock.elapsedRealtime()
+                        if (button == null && now - reopenedAt >= 1_200L) {
+                            reopenedAt = now
+                            val bounds = Rect()
+                            device.rootInActiveWindow?.getBoundsInScreen(bounds)
+                            if (bounds.width() > bounds.height()) {
+                                touchscreenTap((bounds.left + bounds.width() / 3).toFloat(),
+                                    (bounds.top + bounds.height() / 3).toFloat(), "reopen video controls")
+                            }
+                        }
+                        false
+                    }
                     await(8_000L, "Streaming tracks panel") { hasNode(text = tracks) }
                     checkpoints += "Streaming tracks open: ${visibleState()}"
                     click(text = "Quality · Auto")

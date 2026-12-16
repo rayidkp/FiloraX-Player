@@ -31,15 +31,15 @@ nohup ffmpeg -nostdin -hide_banner -loglevel error -re -f lavfi -i 'color=c=navy
     -c:v libx264 -profile:v baseline -pix_fmt yuv420p -g 12 -preset ultrafast -tune zerolatency \
     -rtsp_transport tcp -f rtsp rtsp://127.0.0.1:18554/fixture > "$dir/publisher.log" 2>&1 &
 if [ "$rtmp_enabled" = true ]; then
-    nohup ffmpeg -nostdin -hide_banner -loglevel error -re -f lavfi -i 'color=c=teal:s=160x90:r=12' \
-        -c:v libx264 -profile:v baseline -pix_fmt yuv420p -g 12 -preset ultrafast -tune zerolatency \
-        -f flv rtmp://127.0.0.1:11935/fixture > "$dir/rtmp-publisher.log" 2>&1 &
+    nohup ffmpeg -nostdin -hide_banner -loglevel error -re -f lavfi -i 'color=c=teal:s=160x90:r=12' -f lavfi -i 'sine=frequency=440:sample_rate=48000' \
+        -c:a aac -b:a 48k -c:v libx264 -profile:v baseline -pix_fmt yuv420p -g 12 -preset ultrafast -tune zerolatency \
+        -f flv rtmp://127.0.0.1:11935/rtmp-fixture > "$dir/rtmp-publisher.log" 2>&1 &
 fi
 for _ in $(seq 1 20); do
     if timeout 3s ffprobe -v error -rtsp_transport tcp -select_streams v:0 -show_entries stream=codec_name \
         -of default=noprint_wrappers=1 rtsp://127.0.0.1:18554/fixture 2>/dev/null | grep -Fx 'codec_name=h264'; then
-        if [ "$rtmp_enabled" = false ] || timeout 3s ffprobe -v error -select_streams v:0 \
-            -show_entries stream=codec_name -of default=noprint_wrappers=1 rtmp://127.0.0.1:11935/fixture \
+        if [ "$rtmp_enabled" = false ] || timeout 6s ffprobe -v error -analyzeduration 300000 -probesize 32768 -select_streams v:0 \
+            -show_entries stream=codec_name -of default=noprint_wrappers=1 rtmp://127.0.0.1:11935/rtmp-fixture \
             2>/dev/null | grep -Fx 'codec_name=h264'; then
             exit 0
         fi

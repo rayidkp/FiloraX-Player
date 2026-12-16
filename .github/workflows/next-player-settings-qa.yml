@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: filorax-next-player-settings-and-network
+  group: filorax-next-player-settings-and-network-${{ github.sha }}
   cancel-in-progress: true
 jobs:
   android-ui:
@@ -106,7 +106,7 @@ jobs:
           adb shell settings put secure immersive_mode_confirmations confirmed
           adb install -t app/build/outputs/apk/debug/app-debug.apk
           adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          adb shell am instrument -w -r -e syntheticRtmp rtmp://127.0.0.1:11935/fixture -e class com.example.streamplayer.RtmpQaPlaybackTest \
+          adb shell am instrument -w -r -e syntheticRtmp rtmp://127.0.0.1:11935/rtmp-fixture -e class com.example.streamplayer.RtmpQaPlaybackTest \
              com.filorax.player.v121test.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/rtmp-test-result.txt"
           grep -E '^OK \(1 test\)' "$RUNNER_TEMP/rtmp-test-result.txt"
       - uses: actions/upload-artifact@v4

@@ -30,6 +30,7 @@ for abi in arm64-v8a armeabi-v7a x86 x86_64; do
     cmake -G Ninja -S "$lib" -B "$out" \
         -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
         -DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-24 \
+        -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
         -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_C_FLAGS="-ffile-prefix-map=$work=/rtmp-source -ffile-prefix-map=$ndk=/android-ndk"
     cmake --build "$out" --target rtmp-jni
