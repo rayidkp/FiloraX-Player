@@ -1,18 +1,11 @@
 package com.example.streamplayer
 
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
-import androidx.compose.ui.test.hasContentDescription
-import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.isDisplayed
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.printToString
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -30,13 +23,12 @@ import org.junit.Assert.assertEquals
 import kotlin.concurrent.thread
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class NetworkTabControllerTest {
-    @get:Rule val compose = createEmptyComposeRule()
+    private val device get() = InstrumentationRegistry.getInstrumentation().uiAutomation
 
     @Test fun networkTabOpensCompactControlsAndActualAdaptiveTracks() {
         FixtureServer().use { server ->
@@ -44,7 +36,7 @@ class NetworkTabControllerTest {
                 scenario.onActivity { host ->
                     host.findViewById<BottomNavigationView>(R.id.bottom_nav).selectedItemId = R.id.tab_home
                 }
-                compose.waitUntil(8_000L) {
+                await(8_000L) {
                     var ready = false
                     scenario.onActivity { ready = it.findViewById<EditText>(R.id.url) != null }
                     ready
@@ -63,7 +55,7 @@ class NetworkTabControllerTest {
                 // Await the actual Android launch before asserting on a Compose tree. The Network
                 // entry screen is a View hierarchy and can still be visible during the handoff.
                 var upstream: UpstreamActivity? = null
-                compose.waitUntil(12_000L) {
+                await(12_000L) {
                     runner.runOnMainSync {
                         upstream = ActivityLifecycleMonitorRegistry.getInstance()
                             .getActivitiesInStage(Stage.RESUMED).filterIsInstance<UpstreamActivity>().firstOrNull()
@@ -71,46 +63,60 @@ class NetworkTabControllerTest {
                     upstream != null
                 }
                 try {
-                compose.waitUntil(12_000L) {
-                    server.requests.any { it.path.substringBefore('?').endsWith(".ts") }
-                }
-                val tracks = compose.onNode(hasContentDescription("Streaming tracks"))
-                if (!runCatching { tracks.isDisplayed() }.getOrDefault(false)) {
-                    runner.runOnMainSync {
-                        val content = requireNotNull(upstream).window.decorView
-                        val now = android.os.SystemClock.uptimeMillis()
-                        for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
-                            val tap = android.view.MotionEvent.obtain(
-                                now, now, action, content.width / 2f, content.height / 3f, 0,
-                            )
-                            try { content.dispatchTouchEvent(tap) } finally { tap.recycle() }
+                    await(12_000L, "HLS segment request") {
+                        server.requests.any { it.path.substringBefore('?').endsWith(".ts") }
+                    }
+                    val tracks = "Streaming tracks"
+                    // Wait for the actual a11y target; if the real controls timed out, a
+                    // tap away from the transport buttons reveals them without pausing.
+                    if (!hasNode(description = tracks)) {
+                        runner.runOnMainSync {
+                            val content = requireNotNull(upstream).window.decorView
+                            val now = SystemClock.uptimeMillis()
+                            for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+                                val tap = android.view.MotionEvent.obtain(
+                                    now, now, action, content.width / 2f, content.height / 3f, 0,
+                                )
+                                try { content.dispatchTouchEvent(tap) } finally { tap.recycle() }
+                            }
                         }
                     }
-                }
-                compose.waitUntil(8_000L) { runCatching { tracks.isDisplayed() }.getOrDefault(false) }
-                assertTrue("Network title should show the filename without query credentials",
-                    compose.onNode(hasTestTag("playbackFilename") and hasText("fixture.m3u8"), useUnmergedTree = true).isDisplayed())
-                assertFalse(texts().any { it.contains("fixture=1") })
-                val direct = server.requests.first { it.path == "/fixture.m3u8?fixture=1" }
-                assertEquals(server.origin, direct.headers["origin"])
-                assertEquals(server.origin + "/page", direct.headers["referer"])
-                assertFalse(direct.headers.containsKey("cookie"))
-                assertFalse(direct.headers.containsKey("authorization"))
-                tracks.performClick()
-                compose.waitUntil(6_000L) { texts().contains("Quality · Auto") }
-                compose.onNodeWithText("Quality · Auto").performClick()
-                compose.waitUntil(6_000L) {
-                    val labels = texts()
-                    labels.contains("Auto") && labels.any { it.startsWith("90p") } && labels.any { it.startsWith("180p") }
-                }
-                compose.onNodeWithText(texts().first { it.startsWith("90p") }).performClick()
-                compose.waitUntil(6_000L) { texts().any { it.startsWith("Quality · 90p") } }
-                compose.onNodeWithText(texts().first { it.startsWith("Quality · 90p") }).performClick()
-                compose.onNodeWithText("Auto").performClick()
-                compose.waitUntil(6_000L) { texts().contains("Quality · Auto") }
+                    await(8_000L, tracks) { hasNode(description = tracks) }
+                    assertTrue("Network title should show the filename without query credentials",
+                        hasNode(text = "fixture.m3u8"))
+                    assertFalse(texts().any { it.contains("fixture=1") })
+                    val direct = server.requests.first { it.path == "/fixture.m3u8?fixture=1" }
+                    assertEquals(server.origin, direct.headers["origin"])
+                    assertEquals(server.origin + "/page", direct.headers["referer"])
+                    assertFalse(direct.headers.containsKey("cookie"))
+                    assertFalse(direct.headers.containsKey("authorization"))
+
+                    click(description = tracks)
+                    click(text = "Quality · Auto")
+                    await(8_000L, "adaptive quality options") {
+                        val labels = texts()
+                        labels.contains("Auto") && labels.any { it.startsWith("90p") } && labels.any { it.startsWith("180p") }
+                    }
+                    val panelBack = "Back to streaming tracks"
+                    click(description = panelBack)
+                    click(text = "Select audio track")
+                    await(8_000L, "audio page") { hasNode(description = panelBack) && !hasNode(text = "Quality · Auto") }
+                    click(description = panelBack)
+                    click(text = "Subtitles")
+                    await(8_000L, "subtitle page") { hasNode(description = panelBack) && hasNode(text = "Select subtitle track") }
+                    click(description = panelBack)
+                    click(text = "Subtitles")
+                    await(8_000L, "subtitle page again") { hasNode(text = "Select subtitle track") }
+                    runner.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                    click(text = "Quality · Auto")
+                    await(8_000L, "90p track") { texts().any { it.startsWith("90p") } }
+                    click(text = texts().first { it.startsWith("90p") })
+                    await(8_000L, "manual quality selected") { texts().any { it.startsWith("Quality · 90p") } }
+                    click(text = texts().first { it.startsWith("Quality · 90p") })
+                    click(text = "Auto")
+                    await(8_000L, "Auto restored") { hasNode(text = "Quality · Auto") }
                 } catch (cause: Throwable) {
-                    val tree = runCatching { compose.onRoot(useUnmergedTree = true).printToString() }.getOrNull()
-                    throw AssertionError("Stream UI: $tree; fixture requests: ${server.requests.map { it.path }}", cause)
+                    throw AssertionError("Stream UI: ${texts()}; fixture requests: ${server.requests.map { it.path }}", cause)
                 } finally {
                     runner.runOnMainSync { upstream?.finish() }
                     runner.waitForIdleSync()
@@ -125,8 +131,8 @@ class NetworkTabControllerTest {
             val launch = PlayerActivity.intent(context, listOf(StreamEntry(url = server.url, title = "Ordinary")),
                 0, 0L, false, 0)
             ActivityScenario.launch<PlayerActivity>(launch).use {
-                compose.waitUntil(8_000L) { compose.onNode(hasContentDescription("Playback speed")).isDisplayed() }
-                assertFalse(compose.onNode(hasContentDescription("Streaming tracks")).isDisplayed())
+                await(8_000L) { hasNode(description = "Playback speed") }
+                assertFalse(hasNode(description = "Streaming tracks"))
             }
         }
     }
@@ -137,8 +143,8 @@ class NetworkTabControllerTest {
             val launch = PlayerActivity.intent(context, listOf(StreamEntry(url = server.liveUrl, title = "Live fixture")),
                 0, 0L, false, 0, fromNetworkTab = true)
             ActivityScenario.launch<PlayerActivity>(launch).use {
-                compose.waitUntil(8_000L) { texts().any { label -> label == "LIVE" || label.startsWith("LIVE  ·") } }
-                assertTrue(compose.onNode(hasContentDescription("Streaming tracks")).isDisplayed())
+                await(8_000L) { texts().any { label -> label == "LIVE" || label.startsWith("LIVE  ·") } }
+                assertTrue(hasNode(description = "Streaming tracks"))
             }
         }
     }
@@ -150,7 +156,7 @@ class NetworkTabControllerTest {
                 val entry = StreamEntry(url = origin.url, referer = origin.origin + "/page",
                     origin = origin.origin, userAgent = "Custom", customUserAgent = "FiloraX Fixture")
                 ActivityScenario.launch<PlayerActivity>(PlayerActivity.intent(context, listOf(entry), 0, 0L, false, 0)).use {
-                    compose.waitUntil(8_000L) { destination.requests.any { it.path == "/fixture.m3u8" } }
+                    await(8_000L) { destination.requests.any { it.path == "/fixture.m3u8" } }
                     val before = origin.requests.first { it.path == "/fixture.m3u8" }
                     val after = destination.requests.first { it.path == "/fixture.m3u8" }
                     assertEquals(origin.origin, before.headers["origin"])
@@ -163,11 +169,40 @@ class NetworkTabControllerTest {
         }
     }
 
-    private fun texts(): Set<String> = runCatching {
-        compose.onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsProperties.Text),
-            useUnmergedTree = true).fetchSemanticsNodes()
-            .flatMap { it.config[SemanticsProperties.Text].map { label -> label.text } }.toSet()
-    }.getOrDefault(emptySet())
+    private fun await(timeoutMs: Long, target: String = "condition", ready: () -> Boolean) {
+        val until = SystemClock.elapsedRealtime() + timeoutMs
+        do {
+            if (ready()) return
+            SystemClock.sleep(80)
+        } while (SystemClock.elapsedRealtime() < until)
+        throw AssertionError("Timed out waiting for $target")
+    }
+
+    private fun nodes(): List<AccessibilityNodeInfo> = buildList {
+        fun visit(node: AccessibilityNodeInfo?) {
+            if (node == null) return
+            if (node.isVisibleToUser) add(node)
+            for (i in 0 until node.childCount) visit(node.getChild(i))
+        }
+        visit(device.rootInActiveWindow)
+    }
+
+    private fun AccessibilityNodeInfo.matches(text: String?, description: String?) =
+        if (text != null) this.text?.toString() == text else contentDescription?.toString() == description
+
+    private fun texts(): Set<String> = nodes().mapNotNull { it.text?.toString() }.toSet()
+
+    private fun hasNode(text: String? = null, description: String? = null) =
+        nodes().any { it.matches(text, description) }
+
+    private fun click(text: String? = null, description: String? = null) {
+        await(8_000L, text ?: description ?: "clickable item") {
+            nodes().filter { it.matches(text, description) }.any { start ->
+                generateSequence(start) { it.parent }
+                    .any { it.isClickable && it.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
+            }
+        }
+    }
 
     private fun children(view: View): Sequence<View> = sequence {
         yield(view)

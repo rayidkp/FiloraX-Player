@@ -8,6 +8,7 @@
     android:fitsSystemWindows="true"
     android:clipChildren="false">
     <LinearLayout
+        android:id="@+id/toolbar_row"
         android:layout_width="match_parent"
         android:layout_height="70dp"
         android:gravity="center_vertical"

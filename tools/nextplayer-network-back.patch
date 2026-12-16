@@ -1,0 +1,176 @@
+--- a/.nextplayer/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/MediaPlayerControls.kt
++++ b/.nextplayer/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/MediaPlayerControls.kt
+@@ -83,5 +83,5 @@
+     LaunchedEffect(metadataState.mediaId) {
+         if (overlayView == OverlayView.CHAPTERS || overlayView == OverlayView.NETWORK_TRACKS ||
+-            overlayView == OverlayView.NETWORK_QUALITY
++            overlayView?.isStreamingTrackPage == true
+         ) overlayView = null
+     }
+@@ -227,4 +227,6 @@
+     BackHandler {
+         when {
++            overlayView?.isStreamingTrackPage == true -> showOverlay(OverlayView.NETWORK_TRACKS)
++
+             overlayView != null -> overlayView = null
+ 
+--- a/.nextplayer/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ui/OverlayShowView.kt
++++ b/.nextplayer/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ui/OverlayShowView.kt
+@@ -32,4 +32,5 @@
+     onOverlaySelected: (OverlayView) -> Unit = {},
+ ) {
++    val backToTracks = { onOverlaySelected(OverlayView.NETWORK_TRACKS) }
+     Box(
+         modifier = Modifier
+@@ -49,9 +50,11 @@
+             showQuality = overlayView == OverlayView.NETWORK_QUALITY,
+             onSelect = onOverlaySelected,
++            onBack = backToTracks,
+         )
+     }
+ 
+     AudioTrackSelectorView(
+-        show = overlayView == OverlayView.AUDIO_SELECTOR,
++        show = overlayView == OverlayView.AUDIO_SELECTOR || overlayView == OverlayView.NETWORK_AUDIO,
++        onBack = backToTracks.takeIf { overlayView == OverlayView.NETWORK_AUDIO },
+         player = player,
+         onSelectAudioClick = onSelectAudioClick,
+@@ -68,5 +71,6 @@
+ 
+     SubtitleSelectorView(
+-        show = overlayView == OverlayView.SUBTITLE_SELECTOR,
++        show = overlayView == OverlayView.SUBTITLE_SELECTOR || overlayView == OverlayView.NETWORK_SUBTITLE,
++        onBack = backToTracks.takeIf { overlayView == OverlayView.NETWORK_SUBTITLE },
+         player = player,
+         onSelectSubtitleClick = onSelectSubtitleClick,
+@@ -113,3 +117,8 @@
+     NETWORK_TRACKS,
+     NETWORK_QUALITY,
++    NETWORK_AUDIO,
++    NETWORK_SUBTITLE;
++
++    val isStreamingTrackPage: Boolean
++        get() = this == NETWORK_QUALITY || this == NETWORK_AUDIO || this == NETWORK_SUBTITLE
+ }
+--- a/.nextplayer/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ui/AudioTrackSelectorView.kt
++++ b/.nextplayer/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ui/AudioTrackSelectorView.kt
+@@ -43,4 +43,5 @@
+     onSelectAudioClick: () -> Unit,
+     onDismiss: () -> Unit,
++    onBack: (() -> Unit)? = null,
+ ) {
+     val audioTracksState = rememberTracksState(
+@@ -63,4 +64,5 @@
+         show = show,
+         title = stringResource(R.string.select_audio_track),
++        onBack = onBack,
+     ) {
+         Column(
+--- a/.nextplayer/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ui/SubtitleSelectorView.kt
++++ b/.nextplayer/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ui/SubtitleSelectorView.kt
+@@ -59,4 +59,5 @@
+     onEvent: (SubtitleOptionsEvent) -> Unit = {},
+     onDismiss: () -> Unit,
++    onBack: (() -> Unit)? = null,
+ ) {
+     val subtitleTracksState = rememberTracksState(
+@@ -73,4 +74,5 @@
+         show = show,
+         title = stringResource(R.string.select_subtitle_track),
++        onBack = onBack,
+     ) {
+         Column(
+--- a/.nextplayer/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ui/OverlayView.kt
++++ b/.nextplayer/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ui/OverlayView.kt
+@@ -11,4 +11,5 @@
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.ColumnScope
++import androidx.compose.foundation.layout.Row
+ import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.WindowInsets
+@@ -23,4 +24,6 @@
+ import androidx.compose.foundation.layout.size
+ import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.material3.Icon
++import androidx.compose.material3.IconButton
+ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.Surface
+@@ -40,4 +43,5 @@
+ import dev.anilbeesetti.nextplayer.core.common.extensions.isTelevision
+ import dev.anilbeesetti.nextplayer.core.ui.components.requestFocusUntilLanded
++import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
+ import dev.anilbeesetti.nextplayer.core.ui.theme.NextPlayerTheme
+ 
+@@ -47,4 +51,5 @@
+     show: Boolean,
+     title: String,
++    onBack: (() -> Unit)? = null,
+     content: @Composable ColumnScope.() -> Unit,
+ ) {
+@@ -106,9 +111,21 @@
+                     .padding(end = endPadding),
+             ) {
+-                Text(
+-                    modifier = Modifier.padding(horizontal = 24.dp),
+-                    text = title,
+-                    style = MaterialTheme.typography.headlineSmall,
+-                )
++                if (onBack == null) {
++                    Text(
++                        modifier = Modifier.padding(horizontal = 24.dp),
++                        text = title,
++                        style = MaterialTheme.typography.headlineSmall,
++                    )
++                } else {
++                    Row(
++                        modifier = Modifier.padding(start = 8.dp, end = 16.dp),
++                        verticalAlignment = Alignment.CenterVertically,
++                    ) {
++                        IconButton(onClick = onBack) {
++                            Icon(NextIcons.ArrowBack, contentDescription = "Back to streaming tracks")
++                        }
++                        Text(text = title, style = MaterialTheme.typography.headlineSmall)
++                    }
++                }
+                 Spacer(modifier = Modifier.size(8.dp))
+                 content()
+--- a/.nextplayer/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ui/StreamingTracksOverlay.kt
++++ b/.nextplayer/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ui/StreamingTracksOverlay.kt
+@@ -35,4 +35,5 @@
+     showQuality: Boolean,
+     onSelect: (OverlayView) -> Unit,
++    onBack: () -> Unit,
+ ) {
+     var state by remember(player) { mutableStateOf(StreamingTrackSnapshot.read(player)) }
+@@ -47,5 +48,9 @@
+         onDispose { player.removeListener(listener) }
+     }
+-    OverlayView(show = true, title = if (showQuality) "Streaming quality" else "Streaming tracks") {
++    OverlayView(
++        show = true,
++        title = if (showQuality) "Streaming quality" else "Streaming tracks",
++        onBack = onBack.takeIf { showQuality },
++    ) {
+         Column(
+             modifier = Modifier
+@@ -67,7 +72,4 @@
+                     Text("This stream has no alternate video qualities.")
+                 }
+-                FilledTonalButton(modifier = Modifier.fillMaxWidth(), onClick = { onSelect(OverlayView.NETWORK_TRACKS) }) {
+-                    Text("Back to tracks")
+-                }
+             } else {
+                 if (state.variants.size > 1) {
+@@ -78,10 +80,10 @@
+                 }
+                 if (state.hasAudio) {
+-                    FilledTonalButton(modifier = Modifier.fillMaxWidth(), onClick = { onSelect(OverlayView.AUDIO_SELECTOR) }) {
++                    FilledTonalButton(modifier = Modifier.fillMaxWidth(), onClick = { onSelect(OverlayView.NETWORK_AUDIO) }) {
+                         Text(stringResource(R.string.select_audio_track))
+                     }
+                 }
+                 if (state.mediaId != null) {
+-                    FilledTonalButton(modifier = Modifier.fillMaxWidth(), onClick = { onSelect(OverlayView.SUBTITLE_SELECTOR) }) {
++                    FilledTonalButton(modifier = Modifier.fillMaxWidth(), onClick = { onSelect(OverlayView.NETWORK_SUBTITLE) }) {
+                         Text("Subtitles")
+                     }

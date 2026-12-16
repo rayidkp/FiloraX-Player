@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   workflow_call:
   push:
-    branches: ['streamplayer-v1.*', '!streamplayer-v1.14-player-test', '!streamplayer-v1.15-player-test', '!streamplayer-v1.16-player-test', '!streamplayer-v1.17-player-test']
+    branches: ['streamplayer-v1.*', '!streamplayer-v1.14-player-test', '!streamplayer-v1.15-player-test', '!streamplayer-v1.16-player-test',  '!streamplayer-v1.17-player-test', '!streamplayer-v1.18-player-test']
 permissions:
   contents: read
 jobs:

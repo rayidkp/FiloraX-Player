@@ -7,6 +7,7 @@ plugins {
 }
 
 val filoraxPreview = providers.gradleProperty("filoraxPreview").orNull == "true"
+val filoraxArm64Preview = filoraxPreview && providers.gradleProperty("filoraxArm64Preview").orNull == "true"
 
 android {
     namespace = "com.example.streamplayer"
@@ -15,13 +16,14 @@ android {
         version = release(37) { minorApiLevel = 0 }
     }
     defaultConfig {
-        applicationId = if (filoraxPreview) "com.filorax.player.v117test" else "com.filorax.player"
+        applicationId = if (filoraxPreview) "com.filorax.player.v118test" else "com.filorax.player"
         manifestPlaceholders["filoraxLabel"] = if (filoraxPreview) "FiloraX Test" else "@string/app_name"
+        if (filoraxArm64Preview) ndk { abiFilters += "arm64-v8a" }
         minSdk = 24
         targetSdk = 34
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 21
-        versionName = "1.17"
+        versionCode = 22
+        versionName = "1.18"
     }
     packaging {
         resources.excludes.addAll(setOf("META-INF/AL2.0", "META-INF/LGPL2.1"))

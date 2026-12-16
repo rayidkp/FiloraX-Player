@@ -232,6 +232,7 @@ class MainActivity : AppCompatActivity() {
         val settings = overlay is SettingsFragment
         val locked = overlay is LockedFolderFragment
         val openFolder = (overlay as? LocalFragment)?.openFolderTitle
+        val localSelecting = (overlay as? LocalFragment)?.isSelectingLibrary == true
         val label = when {
             settings -> (overlay as SettingsFragment).toolbarTitle ?: getString(R.string.tab_settings)
             locked -> "Locked folder"
@@ -239,6 +240,7 @@ class MainActivity : AppCompatActivity() {
             else -> nav.menu.findItem(selectedTab).title
         }
         findViewById<android.widget.TextView>(R.id.screen_title).text = label
+        findViewById<View>(R.id.toolbar_row).isVisible = !localSelecting
         findViewById<android.widget.ImageButton>(R.id.toolbar_action).apply {
             setImageResource(R.drawable.ic_settings)
             contentDescription = getString(R.string.tab_settings)
@@ -251,9 +253,9 @@ class MainActivity : AppCompatActivity() {
             isVisible = settings || locked || (home && openFolder != null)
             contentDescription = if (home) "Back to folders" else "Back"
         }
-        findViewById<View>(R.id.library_play).isVisible = home && openFolder == null
+        findViewById<View>(R.id.library_play).isVisible = home && openFolder == null && !localSelecting
         findViewById<View>(R.id.tab_dock_container).apply {
-            isVisible = !settings && !locked && openFolder == null
+            isVisible = !settings && !locked && openFolder == null && !localSelecting
             val surface = MaterialColors.getColor(this,
                 if (home) MaterialR.attr.colorSurfaceContainerLowest else MaterialR.attr.colorSurface)
             setBackgroundColor(surface)

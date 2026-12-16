@@ -11,6 +11,8 @@ import android.util.Base64
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewConfiguration
+import android.view.inspector.WindowInspector
 import android.widget.TextView
 import com.google.android.material.card.MaterialCardView
 import java.nio.ByteBuffer
@@ -109,6 +111,35 @@ class HomeLibraryFirstLaunchTest {
                     var opened = false
                     scenario.onActivity { host -> opened = videoName in text(host.window.decorView) }
                     opened
+                }
+                longPressLabel(scenario, videoName)
+                scenario.onActivity { host ->
+                    val labels = text(host.window.decorView)
+                    listOf("1/1 Selected", "Deselect all", "Play", "Add to playlist", "Rename", "Share", "Details").forEach { label ->
+                        assertTrue("Video selection action is missing: $label", label in labels)
+                    }
+                    assertTrue("Selection replaces the ordinary toolbar", !host.findViewById<View>(R.id.toolbar_row).isShown)
+                    val rename = descendants(host.window.decorView).filterIsInstance<TextView>().first { it.text == "Rename" }
+                    assertTrue(rename.performClick())
+                }
+                runner.waitForIdleSync()
+                scenario.onActivity { _ ->
+                    assertTrue("Rename opens an editable filename and requires confirmation",
+                        WindowInspector.getGlobalWindowViews().asSequence().flatMap(::descendants)
+                            .filterIsInstance<android.widget.EditText>().any { it.isShown && it.text.toString() == videoName })
+                    val cancel = WindowInspector.getGlobalWindowViews().asSequence().flatMap(::descendants)
+                        .filterIsInstance<TextView>().first { it.isShown && it.text.toString().equals("cancel", true) }
+                    assertTrue(cancel.performClick())
+                }
+                scenario.onActivity { host ->
+                    val all = descendants(host.window.decorView).filterIsInstance<TextView>().first { it.text == "Deselect all" }
+                    assertTrue(all.performClick())
+                    assertTrue("0/1 Selected" in text(host.window.decorView))
+                    val select = descendants(host.window.decorView).filterIsInstance<TextView>().first { it.text == "Select all" }
+                    assertTrue(select.performClick())
+                    assertTrue("1/1 Selected" in text(host.window.decorView))
+                    val clear = descendants(host.window.decorView).filterIsInstance<TextView>().first { it.text == "1/1 Selected" }
+                    assertTrue(clear.performClick())
                 }
                 scenario.onActivity { host ->
                     val toolbarTitle = host.findViewById<TextView>(R.id.screen_title)
@@ -224,6 +255,30 @@ class HomeLibraryFirstLaunchTest {
         generateSequence(descendants(host.window.decorView).filterIsInstance<TextView>()
             .first { it.isShown && it.text.toString() == label } as View) { it.parent as? View }
             .filterIsInstance<MaterialCardView>().first()
+
+    private fun longPressLabel(scenario: ActivityScenario<MainActivity>, label: String) {
+        val coordinates = FloatArray(2)
+        val downTime = SystemClock.uptimeMillis()
+        fun dispatch(host: MainActivity, action: Int) {
+            val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, coordinates[0], coordinates[1], 0)
+            try { host.dispatchTouchEvent(event) } finally { event.recycle() }
+        }
+        scenario.onActivity { host ->
+            val target = descendants(host.window.decorView).filterIsInstance<TextView>()
+                .first { it.isShown && it.text == label }
+            val xy = IntArray(2).also(target::getLocationInWindow)
+            coordinates[0] = xy[0] + target.width / 2f
+            coordinates[1] = xy[1] + target.height / 2f
+            dispatch(host, MotionEvent.ACTION_DOWN)
+        }
+        SystemClock.sleep(ViewConfiguration.getLongPressTimeout().toLong() + 150L)
+        scenario.onActivity { dispatch(it, MotionEvent.ACTION_UP) }
+        waitUntil {
+            var active = false
+            scenario.onActivity { active = "1/1 Selected" in text(it.window.decorView) }
+            active
+        }
+    }
 
     private fun tapVisibleLabel(scenario: ActivityScenario<MainActivity>, label: String,
         cancelled: Boolean = false): MaterialCardView {

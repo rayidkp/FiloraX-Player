@@ -5,32 +5,23 @@ import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
+import android.graphics.Rect
 import android.provider.MediaStore
-import androidx.compose.ui.test.hasContentDescription
-import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isDisplayed
-import androidx.compose.ui.test.printToString
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import dev.anilbeesetti.nextplayer.feature.player.PlayerActivity as UpstreamActivity
-import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class PlaybackFilenameTest {
-    @get:Rule val compose = createEmptyComposeRule()
-
     @Test fun externalMkvShareShowsProviderFilenameNotItsOpaqueId() {
         assumeTrue(Build.VERSION.SDK_INT >= 29)
         val runner = InstrumentationRegistry.getInstrumentation()
@@ -57,22 +48,26 @@ class PlaybackFilenameTest {
                 .apply { clipData = ClipData.newUri(resolver, expected, uri) }
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             ActivityScenario.launch<MainActivity>(share).use {
-                val name = compose.onNode(hasTestTag("playbackFilename") and hasText(expected), useUnmergedTree = true)
+                var player: UpstreamActivity? = null
                 try {
-                    compose.waitUntil(15_000L) {
-                        var resumed = false
+                    assertTrue("The external share must open the actual player", waitFor(12_000L) {
                         runner.runOnMainSync {
-                            resumed = ActivityLifecycleMonitorRegistry.getInstance()
-                                .getActivitiesInStage(Stage.RESUMED).any { it is UpstreamActivity }
-                        }
-                        resumed
-                    }
-                    if (!runCatching { name.isDisplayed() }.getOrDefault(false)) {
-                        runner.runOnMainSync {
-                            val decor = ActivityLifecycleMonitorRegistry.getInstance()
+                            player = ActivityLifecycleMonitorRegistry.getInstance()
                                 .getActivitiesInStage(Stage.RESUMED).filterIsInstance<UpstreamActivity>()
-                                .firstOrNull()?.window?.decorView ?: return@runOnMainSync
-                            val now = android.os.SystemClock.uptimeMillis()
+                                .firstOrNull()
+                        }
+                        player != null
+                    })
+                    val bounds = Rect()
+                    fun hasFilename(): Boolean = runner.uiAutomation.rootInActiveWindow
+                        ?.findAccessibilityNodeInfosByText(expected).orEmpty().any {
+                            it.getBoundsInScreen(bounds)
+                            it.isVisibleToUser && it.text?.toString() == expected && bounds.width() > 25
+                        }
+                    if (!waitFor(2_000L, ::hasFilename)) {
+                        runner.runOnMainSync {
+                            val decor = requireNotNull(player).window.decorView
+                            val now = SystemClock.uptimeMillis()
                             for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
                                 val tap = android.view.MotionEvent.obtain(
                                     now, now, action, decor.width / 2f, decor.height / 3f, 0,
@@ -81,17 +76,25 @@ class PlaybackFilenameTest {
                             }
                         }
                     }
-                    compose.waitUntil(15_000L) { runCatching { name.isDisplayed() }.getOrDefault(false) }
-                } catch (error: Exception) {
-                    val nodes = runCatching { compose.onRoot(useUnmergedTree = true).printToString() }.getOrNull()
-                    throw AssertionError(nodes ?: "No player Compose hierarchy for external MKV", error)
+                    assertTrue("Playback controls must display the provider filename in a visible title",
+                        waitFor(10_000L, ::hasFilename))
+                } finally {
+                    runner.runOnMainSync { player?.finish() }
+                    runner.waitForIdleSync()
                 }
-                assertTrue(name.fetchSemanticsNode().boundsInWindow.width > 25f)
-                compose.onNode(hasContentDescription("Back")).performClick()
             }
         } finally {
             resolver.delete(uri, null, null)
         }
+    }
+
+    private fun waitFor(timeoutMs: Long, test: () -> Boolean): Boolean {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        do {
+            if (test()) return true
+            SystemClock.sleep(100L)
+        } while (SystemClock.elapsedRealtime() < deadline)
+        return false
     }
 
     @Test fun namedFilesAndNetworkUrlsDoNotDisplayPrivateParts() {

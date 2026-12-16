@@ -1,6 +1,11 @@
 package com.example.streamplayer
 
 import android.Manifest
+import android.app.Activity
+import android.app.RecoverableSecurityException
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.IntentSender
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
@@ -28,6 +33,7 @@ import android.view.ViewGroup
 import android.view.ViewConfiguration
 import android.widget.*
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.view.doOnLayout
@@ -73,9 +79,8 @@ class LocalFragment : Fragment() {
     private var adapter: Rows? = null
     private var reload: Job? = null
     private var libraryBack: OnBackPressedCallback? = null
-    private lateinit var selectButton: MaterialButton
-    private lateinit var addButton: MaterialButton
-    private lateinit var selectionBar: LinearLayout
+    private lateinit var selectionChrome: LocalSelectionChrome
+    internal val isSelectingLibrary: Boolean get() = selecting
     private lateinit var emptyState: LinearLayout
     private lateinit var emptyTitle: TextView
     private lateinit var folderPlay: FloatingActionButton
@@ -84,13 +89,25 @@ class LocalFragment : Fragment() {
     private var libraryTouchActive = false
     private var renderPending = false
 
+    private data class PendingRename(val url: String, val name: String)
+    private var pendingRename: PendingRename? = null
+    private val renameConsent = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        val request = pendingRename.also { pendingRename = null }
+        if (request != null && it.resultCode == Activity.RESULT_OK) performRename(request, consentGranted = true)
+    }
+
     private val documents = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isEmpty()) return@registerForActivityResult
         val resolver = requireContext().contentResolver
         val usable = uris.mapNotNull { uri ->
             try {
                 if (resolver.getType(uri)?.startsWith("audio/") == true) return@mapNotNull null
-                resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                try {
+                    resolver.takePersistableUriPermission(uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                } catch (_: SecurityException) {
+                    resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
                 StreamEntry(url = uri.toString())
             } catch (_: SecurityException) {
                 null
@@ -107,6 +124,9 @@ class LocalFragment : Fragment() {
         directory = savedInstanceState?.getString("directory").orEmpty()
         selecting = savedInstanceState?.getBoolean("localSelecting") ?: false
         picked.addAll(savedInstanceState?.getStringArrayList("localSelection").orEmpty())
+        savedInstanceState?.getString("rename.url")?.let { url ->
+            savedInstanceState.getString("rename.name")?.let { name -> pendingRename = PendingRename(url, name) }
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -115,6 +135,10 @@ class LocalFragment : Fragment() {
         outState.putString("directory", directory)
         outState.putBoolean("localSelecting", selecting)
         outState.putStringArrayList("localSelection", ArrayList(picked))
+        pendingRename?.let {
+            outState.putString("rename.url", it.url)
+            outState.putString("rename.name", it.name)
+        }
     }
 
     override fun onCreateView(inflater: android.view.LayoutInflater, container: ViewGroup?, state: Bundle?): View {
@@ -146,22 +170,15 @@ class LocalFragment : Fragment() {
             setTextColor(MaterialColors.getColor(this, MaterialR.attr.colorOnSurface))
             setOnClickListener(click)
         }
-        selectButton = button("Done") {
-            selecting = !selecting
-            if (!selecting) picked.clear()
-            syncSelection()
-        }
-        addButton = button("Add to playlist") {
-            val entries = includedFiles(store.state.value.settings).filter { it.item.url in picked }.map { it.item }
-            if (entries.isNotEmpty()) host.addToPlaylist(entries)
-        }
-        selectionBar = LinearLayout(c).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(selectButton, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(addButton, LinearLayout.LayoutParams(0, -2, 2f))
-        }
-        addButton.setTextColor(MaterialColors.getColor(addButton, androidx.appcompat.R.attr.colorPrimary))
-        surface.addView(selectionBar, LinearLayout.LayoutParams(-1, -2))
+        selectionChrome = LocalSelectionChrome(c,
+            close = ::clearSelection,
+            selectAll = ::toggleAll,
+            play = { selectedVideos().map { it.item }.takeIf { it.isNotEmpty() }?.let { host.playEntries(it) } },
+            add = { selectedVideos().map { it.item }.takeIf { it.isNotEmpty() }?.let { host.addToPlaylist(it) } },
+            rename = ::showRename,
+            share = ::sharePicked,
+            details = ::showDetails)
+        surface.addView(selectionChrome.top, LinearLayout.LayoutParams(-1, -2))
         location = TextView(c).apply {
             setPaddingRelative(dp(12), dp(8), dp(12), dp(8))
             visibility = View.GONE
@@ -288,6 +305,7 @@ class LocalFragment : Fragment() {
         })
         surface.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
         box.addView(surface, LinearLayout.LayoutParams(-1, 0, 1f))
+        box.addView(selectionChrome.bottom, LinearLayout.LayoutParams(-1, -2))
         return box
     }
 
@@ -297,7 +315,8 @@ class LocalFragment : Fragment() {
             directory = row.folder
             render()
         } else if (selecting) {
-            val ids = (row.members ?: listOf(row)).map { it.item.url }.toSet()
+            val candidates = (row.members ?: listOf(row)).mapTo(HashSet()) { it.item.url }
+            val ids = selectableVideos().filter { it.item.url in candidates }.mapTo(HashSet()) { it.item.url }
             if (picked.containsAll(ids)) picked.removeAll(ids) else picked.addAll(ids)
             syncSelection()
         } else {
@@ -307,11 +326,186 @@ class LocalFragment : Fragment() {
         }
     }
 
+    private fun selectableVideos(): List<Row> {
+        val candidates = adapter?.items.orEmpty().flatMap { it.members ?: listOf(it) }
+        val allowed = includedFiles(store.state.value.settings).mapTo(HashSet()) { it.item.url }
+        return candidates.filter { it.video && it.item.url in allowed && ordinaryUri(it.item.url) != null }
+            .distinctBy { it.item.url }
+    }
+
+    private fun selectedVideos(): List<Row> = selectableVideos().filter { it.item.url in picked }
+
     private fun selectRow(row: Row): Boolean {
+        val keys = (row.members ?: listOf(row)).mapTo(HashSet()) { it.item.url }
+        val eligible = selectableVideos().filter { it.item.url in keys }
+        if (eligible.isEmpty()) return false
         selecting = true
-        picked.addAll((row.members ?: listOf(row)).map { it.item.url })
+        picked.addAll(eligible.map { it.item.url })
         syncSelection()
         return true
+    }
+
+    private fun clearSelection() {
+        selecting = false
+        picked.clear()
+        syncSelection()
+    }
+
+    private fun toggleAll() {
+        val urls = selectableVideos().mapTo(HashSet()) { it.item.url }
+        if (picked.containsAll(urls)) picked.removeAll(urls) else picked.addAll(urls)
+        syncSelection()
+    }
+
+    private fun ordinaryUri(url: String): Uri? {
+        val ctx = context ?: return null
+        val uri = Uri.parse(url)
+        return uri.takeIf { (it.scheme == "content" || it.scheme == "file") && !PrivateVault.isVaultUri(ctx, it) }
+    }
+
+    private fun renameSupported(url: String): Boolean {
+        val ctx = context ?: return false
+        val uri = ordinaryUri(url) ?: return false
+        return uri.authority == MediaStore.AUTHORITY || DocumentsContract.isDocumentUri(ctx, uri)
+    }
+
+    private fun showRename() {
+        val row = selectedVideos().singleOrNull() ?: return
+        if (!renameSupported(row.item.url) || pendingRename != null) return
+        val title = row.item.displayTitle()
+        val edit = EditText(requireContext()).apply {
+            setSingleLine()
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            setText(title)
+            setSelection(0, title.lastIndexOf('.').takeIf { it > 0 } ?: title.length)
+        }
+        val dialog = MaterialAlertDialogBuilder(requireContext()).setTitle("Rename video").setView(edit)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton("Rename", null).show()
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+            val name = edit.text.toString().trim()
+            if (name.isEmpty() || name == "." || name == ".." || name.any { it == '/' || it == '\\' || it.isISOControl() }) {
+                edit.error = "Enter a valid filename"
+            } else {
+                dialog.dismiss()
+                if (name != title) performRename(PendingRename(row.item.url, name), consentGranted = false)
+            }
+        }
+    }
+
+    @Suppress("NewApi")
+    private fun performRename(request: PendingRename, consentGranted: Boolean) {
+        val ctx = context?.applicationContext ?: return
+        val uri = ordinaryUri(request.url) ?: return
+        if (!renameSupported(request.url)) return
+        lifecycleScope.launch {
+            var consent: IntentSender? = null
+            val renamed = withContext(Dispatchers.IO) {
+                val resolver = ctx.contentResolver
+                try {
+                    if (DocumentsContract.isDocumentUri(ctx, uri)) {
+                        DocumentsContract.renameDocument(resolver, uri, request.name)?.also { newUri ->
+                            if (newUri != uri) {
+                                runCatching {
+                                    resolver.takePersistableUriPermission(newUri,
+                                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                                }.recoverCatching {
+                                    resolver.takePersistableUriPermission(newUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                            }
+                        }
+                    } else {
+                        val values = android.content.ContentValues().apply {
+                            put(MediaStore.MediaColumns.DISPLAY_NAME, request.name)
+                        }
+                        uri.takeIf { resolver.update(it, values, null, null) > 0 }
+                    }
+                } catch (failure: SecurityException) {
+                    if (!consentGranted && uri.authority == MediaStore.AUTHORITY) {
+                        consent = runCatching {
+                            when {
+                                Build.VERSION.SDK_INT >= 30 -> MediaStore.createWriteRequest(resolver, listOf(uri)).intentSender
+                                Build.VERSION.SDK_INT == 29 && failure is RecoverableSecurityException ->
+                                    failure.userAction.actionIntent.intentSender
+                                else -> null
+                            }
+                        }.getOrNull()
+                    }
+                    null
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            if (!isAdded) return@launch
+            val sender = consent
+            if (sender != null) {
+                pendingRename = request
+                try {
+                    renameConsent.launch(IntentSenderRequest.Builder(sender).build())
+                } catch (_: Exception) {
+                    pendingRename = null
+                    Toast.makeText(ctx, "Permission to rename could not be requested", Toast.LENGTH_SHORT).show()
+                }
+                return@launch
+            }
+            if (renamed == null) {
+                Toast.makeText(ctx, "Could not rename this video. The file provider may not allow changes.", Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            val newUrl = renamed.toString()
+            val actualName = withContext(Dispatchers.IO) {
+                runCatching {
+                    ctx.contentResolver.query(renamed, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                        if (it.moveToFirst()) it.getString(0) else null
+                    }
+                }.getOrNull() ?: request.name
+            }
+            fun StreamEntry.updateReference(): StreamEntry =
+                if (url == request.url) copy(url = newUrl, title = actualName) else this
+            StreamStore.get(ctx).mutate { state ->
+                state.copy(
+                    local = state.local.map { it.updateReference() },
+                    home = state.home?.updateReference(),
+                    playlists = state.playlists.map { list -> list.copy(items = list.items.map { it.updateReference() }) },
+                    history = state.history.map { it.copy(entry = it.entry.updateReference()) },
+                )
+            }
+            if (picked.remove(request.url)) picked.add(newUrl)
+            if (view != null) refresh()
+        }
+    }
+
+    private fun sharePicked() {
+        val rows = selectedVideos()
+        val uris = rows.mapNotNull { ordinaryUri(it.item.url)?.takeIf { uri -> uri.scheme == "content" } }
+        if (uris.isEmpty() || uris.size != rows.size) return
+        val send = Intent(if (uris.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "video/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            clipData = ClipData.newRawUri("Videos", uris.first()).apply {
+                uris.drop(1).forEach { addItem(ClipData.Item(it)) }
+            }
+            if (uris.size == 1) putExtra(Intent.EXTRA_STREAM, uris.first())
+            else putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+        }
+        try {
+            startActivity(Intent.createChooser(send, "Share video").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(requireContext(), "No app available to share this video", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showDetails() {
+        val row = selectedVideos().singleOrNull() ?: return
+        val message = buildList {
+            if (row.duration > 0) add("Duration: ${formatPlayerTime(row.duration)}")
+            if (row.resolution.isNotBlank()) add("Resolution: ${row.resolution}")
+            if (row.bytes > 0) add("Size: ${android.text.format.Formatter.formatFileSize(requireContext(), row.bytes)}")
+            if (row.path.isNotBlank()) add("Folder: ${row.path.trimEnd('/')}")
+        }.joinToString("\n")
+        MaterialAlertDialogBuilder(requireContext()).setTitle(row.item.displayTitle())
+            .setMessage(message.ifBlank { "No additional video information" })
+            .setPositiveButton(android.R.string.ok, null).show()
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -373,7 +567,7 @@ class LocalFragment : Fragment() {
         get() = directory.trimEnd('/').substringAfterLast('/').takeIf(String::isNotBlank)
 
     internal fun closeFolder(): Boolean {
-        if (directory.isEmpty()) return false
+        if (directory.isEmpty() && !selecting) return false
         backUp()
         return true
     }
@@ -388,7 +582,7 @@ class LocalFragment : Fragment() {
 
     private fun backUp() {
         when {
-            selecting -> { selecting = false; picked.clear(); syncSelection(); return }
+            selecting -> { clearSelection(); return }
             query.isNotEmpty() -> query = ""
             directory.isNotEmpty() -> {
                 directory = if (store.state.value.settings.localView == "tree") {
@@ -402,8 +596,12 @@ class LocalFragment : Fragment() {
     private fun syncSelection(updateRows: Boolean = true) {
         if (adapter == null) return
         libraryBack?.isEnabled = selecting || query.isNotEmpty() || directory.isNotEmpty()
-        selectionBar.visibility = if (selecting) View.VISIBLE else View.GONE
-        addButton.isEnabled = picked.isNotEmpty()
+        val visible = if (selecting) selectableVideos() else emptyList()
+        val chosen = visible.filter { it.item.url in picked }
+        selectionChrome.update(selecting, chosen.size, visible.size,
+            canRename = chosen.singleOrNull()?.let { renameSupported(it.item.url) } == true,
+            canShare = chosen.isNotEmpty() && chosen.all { ordinaryUri(it.item.url)?.scheme == "content" })
+        host.updateLibraryFolder(openFolderTitle)
         folderPlay.visibility = if (!selecting && directory.isNotEmpty() &&
             adapter?.items?.any { it.members == null } == true) View.VISIBLE else View.GONE
         val bottomPadding = dp(if (folderPlay.visibility == View.VISIBLE) 84 else 22)
@@ -518,7 +716,6 @@ class LocalFragment : Fragment() {
         if (grid.numColumns != columns) grid.numColumns = columns
         location.visibility = if (query.isEmpty()) View.GONE else View.VISIBLE
         location.text = "‹  $query"
-        host.updateLibraryFolder(openFolderTitle)
         val c = requireContext()
         val anyAccess = hasVideoAccess(c) || mediaPermissions().any { allowed(c, it) }
         val canRequestMore = mediaPermissions().any { !allowed(c, it) }
@@ -822,7 +1019,7 @@ class LocalFragment : Fragment() {
             thumbnail.clipToOutline = true
             thumbnail.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             art.addView(thumbnail, FrameLayout.LayoutParams(-1, -1))
-            art.addView(folderDuration, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
+             art.addView(folderDuration, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
                 marginEnd = dp(8)
                 bottomMargin = dp(7)
             })

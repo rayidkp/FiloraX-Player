@@ -253,4 +253,5 @@ change(ns + "PlayerActivity.kt", """        val mediaItemIndexToPlay = playlist.
             .takeIf { playlist.getOrNull(it) == targetUri }
             ?: playlist.indexOf(targetUri).takeIf { it >= 0 }
             ?: 0""")
+subprocess.run(["git", "apply", str(root / "tools/nextplayer-network-back.patch")], cwd=root, check=True)
 print(f"Prepared verified Next Player {pin} modules")

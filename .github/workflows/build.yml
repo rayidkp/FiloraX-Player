@@ -7,10 +7,10 @@ permissions:
   contents: read
 jobs:
   android-ui:
-    if: github.ref_name == 'streamplayer-v1.17-player-test'
+    if: github.ref_name == 'streamplayer-v1.18-player-test'
     uses: ./.github/workflows/android-smoke.yml
   settings-restart:
-    if: github.ref_name == 'streamplayer-v1.17-player-test'
+    if: github.ref_name == 'streamplayer-v1.18-player-test'
     uses: ./.github/workflows/settings-restart-qa.yml
   apk:
     # Produce an installable private preview while instrumentation runs independently.
@@ -35,13 +35,13 @@ jobs:
           manager="$(find "$sdk/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)"
           "$manager" --sdk_root="$sdk" --install 'platforms;android-37.0' 'build-tools;37.0.0'
       - name: Run unit tests before building production
-        if: github.ref_name != 'streamplayer-v1.17-player-test'
+        if: github.ref_name != 'streamplayer-v1.18-player-test'
         run: gradle --no-daemon :app:test
       - name: Assemble production APK
-        if: github.ref_name != 'streamplayer-v1.17-player-test'
+        if: github.ref_name != 'streamplayer-v1.18-player-test'
         run: gradle --no-daemon assembleRelease
       - name: Verify APK identity
-        if: github.ref_name != 'streamplayer-v1.17-player-test'
+        if: github.ref_name != 'streamplayer-v1.18-player-test'
         run: |
           set -eu
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -50,33 +50,35 @@ jobs:
           grep -F "package: name='com.filorax.player'" apk-badging.txt
           grep -F "application-label:'FiloraX Player'" apk-badging.txt
       - uses: actions/upload-artifact@v4
-        if: github.ref_name != 'streamplayer-v1.17-player-test'
+        if: github.ref_name != 'streamplayer-v1.18-player-test'
         with:
           name: FiloraX-Player-apk
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
       - name: Build a side-by-side test APK
-        if: github.ref_name == 'streamplayer-v1.17-player-test'
+        if: github.ref_name == 'streamplayer-v1.18-player-test'
         shell: bash
         run: |
           set -euo pipefail
-          gradle --no-daemon -PfiloraxPreview=true assembleRelease
+          gradle --no-daemon -PfiloraxPreview=true -PfiloraxArm64Preview=true :app:assembleRelease
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           aapt="$(find "$sdk/build-tools" -type f -name aapt | sort -V | tail -1)"
           "$aapt" dump badging app/build/outputs/apk/release/app-release.apk | tee preview-badging.txt
-          grep -F "package: name='com.filorax.player.v117test'" preview-badging.txt
+          grep -F "package: name='com.filorax.player.v118test'" preview-badging.txt
           grep -F "application-label:'FiloraX Test'" preview-badging.txt
+          grep -Fx "native-code: 'arm64-v8a' " preview-badging.txt || grep -Ex "native-code: 'arm64-v8a'[[:space:]]*" preview-badging.txt
+          "$(dirname "$aapt")/zipalign" -c -P 16 4 app/build/outputs/apk/release/app-release.apk
           "$(dirname "$aapt")/apksigner" verify app/build/outputs/apk/release/app-release.apk
           mkdir -p preview-dist
-          cp app/build/outputs/apk/release/app-release.apk preview-dist/FiloraX-Test-v1.17.apk
+          cp app/build/outputs/apk/release/app-release.apk preview-dist/FiloraX-Test-v1.18.apk
       - uses: actions/upload-artifact@v4
-        if: github.ref_name == 'streamplayer-v1.17-player-test'
+        if: github.ref_name == 'streamplayer-v1.18-player-test'
         with:
-          name: FiloraX-Test-1.17
-          path: preview-dist/FiloraX-Test-v1.17.apk
+          name: FiloraX-Test-1.18
+          path: preview-dist/FiloraX-Test-v1.18.apk
           if-no-files-found: error
       - name: Run preview unit tests after packaging
-        if: github.ref_name == 'streamplayer-v1.17-player-test'
+        if: github.ref_name == 'streamplayer-v1.18-player-test'
         run: gradle --no-daemon :app:test
       - uses: actions/upload-artifact@v4
         if: always()
