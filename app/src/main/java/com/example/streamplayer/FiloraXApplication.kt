@@ -56,6 +56,9 @@ class FiloraXApplication : Application() {
             store.state.map { it.settings }.distinctUntilChanged().collect(bridge::apply)
         }
         FiloraXSourcePolicy.factory = ::nextPlayerSources
+        FiloraXSourcePolicy.drm = { uri, token ->
+            NetworkPlaybackSessions.find(token, uri)?.drmConfiguration()
+        }
         FiloraXSeekPreview.enabled = { store.state.value.settings.playerInteraction.seekBarPreview }
         FiloraXSeekPreview.allowLocalFrame = { context, uri -> !PrivateVault.isVaultUri(context, uri) }
         FiloraXPlaybackEvents.onProgress = progress@{ source, title, position, started ->

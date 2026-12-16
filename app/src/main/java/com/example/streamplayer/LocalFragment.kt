@@ -125,7 +125,7 @@ class LocalFragment : Fragment() {
         selecting = savedInstanceState?.getBoolean("localSelecting") ?: false
         picked.addAll(savedInstanceState?.getStringArrayList("localSelection").orEmpty())
         savedInstanceState?.getString("rename.url")?.let { url ->
-            savedInstanceState.getString("rename.name")?.let { name -> pendingRename = PendingRename(url, name) }
+            savedInstanceState?.getString("rename.name")?.let { name -> pendingRename = PendingRename(url, name) }
         }
     }
 
@@ -1019,7 +1019,7 @@ class LocalFragment : Fragment() {
             thumbnail.clipToOutline = true
             thumbnail.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             art.addView(thumbnail, FrameLayout.LayoutParams(-1, -1))
-             art.addView(folderDuration, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
+            art.addView(folderDuration, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
                 marginEnd = dp(8)
                 bottomMargin = dp(7)
             })

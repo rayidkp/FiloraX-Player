@@ -110,17 +110,34 @@ change(ns + "PlayerActivity.kt", """            request.applyPlaybackSpeed(contr
             controller.playWhenReady""")
 change(ns + "service/ApiMediaSourceFactory.kt", "/** Creates independent sources", """@UnstableApi
 object FiloraXSourcePolicy {
-    var factory: ((Context, android.net.Uri, Map<String, String>) -> DataSource.Factory)? = null
+    var factory: ((Context, android.net.Uri, Map<String, String>, String?) -> DataSource.Factory)? = null
+    var drm: ((android.net.Uri, String?) -> MediaItem.DrmConfiguration?)? = null
 }
 
 /** Creates independent sources""")
-change(ns + "service/ApiMediaSourceFactory.kt", """        val sources = RequestHeadersDataSourceFactory(""", """        val sources = mediaItem.localConfiguration?.uri?.let { uri ->
-            FiloraXSourcePolicy.factory?.invoke(context, uri, mediaItem.apiHeaders)
+change(ns + "service/ApiMediaSourceFactory.kt", """        val sources = RequestHeadersDataSourceFactory(""", """        val sessionToken = mediaItem.requestMetadata.extras?.getString("filorax_network_session")
+        val sources = mediaItem.localConfiguration?.uri?.let { uri ->
+            FiloraXSourcePolicy.factory?.invoke(context, uri, mediaItem.apiHeaders, sessionToken)
         } ?: RequestHeadersDataSourceFactory(""")
-change(ns + "service/ApiMediaSourceFactory.kt", """            .withFfmpegSubtitles(sources)
-            .createMediaSource(mediaItem)""", """            .withFfmpegSubtitles(sources)
-            .setDrmSessionManagerProvider { androidx.media3.exoplayer.drm.DrmSessionManager.DRM_UNSUPPORTED }
-            .createMediaSource(mediaItem)""")
+change(ns + "service/ApiMediaSourceFactory.kt", """        return DefaultMediaSourceFactory(
+""", """        val drmConfiguration = mediaItem.localConfiguration?.uri?.let { uri ->
+            FiloraXSourcePolicy.drm?.invoke(uri, sessionToken)
+        }
+        val configuredMedia = mediaItem.buildUpon().setDrmConfiguration(drmConfiguration).build()
+        return DefaultMediaSourceFactory(
+""")
+change(ns + "service/ApiMediaSourceFactory.kt", """            .createMediaSource(mediaItem)""",
+       """            .createMediaSource(configuredMedia)""")
+change(ns + "utils/PlayerApi.kt", """                            if (index == selectedIndex &&
+                                hasPosition
+""", """                            if (index == selectedIndex && filoraxNetworkPlayback) {
+                                (value("filorax_network_session") as? String)?.let { token ->
+                                    putString("filorax_network_session", token)
+                                }
+                            }
+                            if (index == selectedIndex &&
+                                hasPosition
+""")
 change(ns + "ui/controls/ControlsTopView.kt", "modifier = Modifier.weight(weight = 1f),",
        'modifier = Modifier.weight(weight = 1f).then(Modifier.testTag("playbackFilename")),')
 change(ns + "ui/controls/ControlsTopView.kt", "import androidx.compose.ui.Modifier",

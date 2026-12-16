@@ -23,6 +23,18 @@
             <com.google.android.material.textfield.TextInputLayout
                 style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
                 android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:hint="Cookie Value" android:layout_marginBottom="12dp"
+                android:importantForAutofill="noExcludeDescendants" android:saveEnabled="false">
+                <com.google.android.material.textfield.TextInputEditText android:id="@+id/network_cookie"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:inputType="textPassword" android:singleLine="true"
+                    android:imeOptions="flagNoPersonalizedLearning" android:saveEnabled="false"
+                    android:importantForAutofill="no" android:importantForContentCapture="no" />
+            </com.google.android.material.textfield.TextInputLayout>
+
+            <com.google.android.material.textfield.TextInputLayout
+                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:hint="Referer Value" android:layout_marginBottom="12dp">
                 <com.google.android.material.textfield.TextInputEditText android:id="@+id/referer"
                     android:layout_width="match_parent" android:layout_height="wrap_content"
@@ -39,13 +51,37 @@
             </com.google.android.material.textfield.TextInputLayout>
 
             <com.google.android.material.textfield.TextInputLayout
-                style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
+                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
                 android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:hint="User agent">
-                <com.google.android.material.textfield.MaterialAutoCompleteTextView android:id="@+id/ua"
+                android:hint="DRM License URL" android:layout_marginBottom="12dp"
+                android:importantForAutofill="noExcludeDescendants" android:saveEnabled="false">
+                <com.google.android.material.textfield.TextInputEditText android:id="@+id/network_drm_license"
                     android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:inputType="none" />
+                    android:inputType="textPassword" android:singleLine="true"
+                    android:imeOptions="flagNoPersonalizedLearning" android:saveEnabled="false"
+                    android:importantForAutofill="no" android:importantForContentCapture="no" />
             </com.google.android.material.textfield.TextInputLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="horizontal">
+                <com.google.android.material.textfield.TextInputLayout
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
+                    android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                    android:layout_marginEnd="12dp" android:hint="UserAgent">
+                    <com.google.android.material.textfield.MaterialAutoCompleteTextView android:id="@+id/ua"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:inputType="none" android:maxLines="1" android:ellipsize="end" />
+                </com.google.android.material.textfield.TextInputLayout>
+                <com.google.android.material.textfield.TextInputLayout
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
+                    android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                    android:hint="DrmScheme" android:saveEnabled="false">
+                    <com.google.android.material.textfield.MaterialAutoCompleteTextView android:id="@+id/network_drm_scheme"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:inputType="none" android:saveEnabled="false" />
+                </com.google.android.material.textfield.TextInputLayout>
+            </LinearLayout>
             <com.google.android.material.textfield.TextInputLayout
                 android:id="@+id/custom_ua_layout" style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
                 android:layout_width="match_parent" android:layout_height="wrap_content"

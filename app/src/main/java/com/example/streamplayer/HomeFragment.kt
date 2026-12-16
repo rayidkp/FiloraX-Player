@@ -19,6 +19,9 @@ class HomeFragment : Fragment(R.layout.activity_main) {
     private val host get() = requireActivity() as MainActivity
     private lateinit var inputs: List<EditText>
     private lateinit var ua: MaterialAutoCompleteTextView
+    private lateinit var cookie: EditText
+    private lateinit var drmLicense: EditText
+    private lateinit var drmScheme: MaterialAutoCompleteTextView
     private lateinit var customLayout: TextInputLayout
     private var current: StreamEntry? = null
     private var filling = false
@@ -27,16 +30,24 @@ class HomeFragment : Fragment(R.layout.activity_main) {
         inputs = listOf(R.id.url, R.id.referer, R.id.origin, R.id.custom_ua)
             .map { view.findViewById(it) }
         ua = view.findViewById(R.id.ua)
+        cookie = view.findViewById(R.id.network_cookie)
+        drmLicense = view.findViewById(R.id.network_drm_license)
+        drmScheme = view.findViewById(R.id.network_drm_scheme)
+        drmScheme.setAdapter(ArrayAdapter(requireContext(), android.R.layout.simple_list_item_1, DRM_SCHEMES))
+        drmScheme.setText(DRM_SCHEMES.first(), false)
         customLayout = view.findViewById(R.id.custom_ua_layout)
         ua.setAdapter(ArrayAdapter(requireContext(), android.R.layout.simple_list_item_1, agentOptions))
         (inputs + ua).forEach { text -> text.doAfterTextChanged { changed() } }
+        inputs.first().doAfterTextChanged {
+            if (!filling) clearNetworkSecrets()
+        }
         view.findViewById<TextInputLayout>(R.id.url_layout).setEndIconOnClickListener {
             val cm = requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             val clip = cm.primaryClip ?: return@setEndIconOnClickListener
             if (clip.itemCount > 0) inputs[0].setText(clip.getItemAt(0).coerceToText(requireContext()).toString().trim())
         }
         view.findViewById<View>(R.id.home_add).setOnClickListener { withValid { host.addToPlaylist(listOf(it)) } }
-        view.findViewById<View>(R.id.play).setOnClickListener { withValid { host.playEntries(listOf(it), fromNetworkTab = true) } }
+        view.findViewById<View>(R.id.play).setOnClickListener { playOnce() }
         viewLifecycleOwner.lifecycleScope.launch {
             host.store.ready.first { it }
             if (!touched && current == null) {
@@ -49,6 +60,7 @@ class HomeFragment : Fragment(R.layout.activity_main) {
         current = entry
         if (!::inputs.isInitialized || view == null) return
         filling = true
+        clearNetworkSecrets()
         listOf(entry.url, entry.referer, entry.origin, entry.customUserAgent)
             .forEachIndexed { i, text -> inputs[i].setText(text) }
         ua.setText(entry.userAgent, false)
@@ -69,6 +81,29 @@ class HomeFragment : Fragment(R.layout.activity_main) {
         return base.copy(url = field(0), referer = field(1), origin = field(2),
             customUserAgent = field(3), userAgent = ua.text.toString().ifBlank { "Default" })
     }
+    private fun clearNetworkSecrets() {
+        cookie.text?.clear()
+        drmLicense.text?.clear()
+        drmScheme.setText(DRM_SCHEMES.first(), false)
+    }
+
+    private fun playOnce() {
+        withValid { entry ->
+            val options = NetworkPlaybackOptions(
+                cookie = cookie.text.toString(),
+                drmLicenseUrl = drmLicense.text.toString().trim(),
+                drmScheme = drmScheme.text.toString().takeIf { it in DRM_SCHEMES } ?: DRM_SCHEMES.first(),
+            )
+            val error = options.validationError(entry.url)
+            if (error != null) {
+                Toast.makeText(requireContext(), error, Toast.LENGTH_SHORT).show()
+                return@withValid
+            }
+            host.playEntries(listOf(entry), fromNetworkTab = true, networkOptions = options)
+            clearNetworkSecrets()
+        }
+    }
+
     private fun isLockedEntry(entry: StreamEntry): Boolean =
         entry.referencesVault(requireContext())
 
@@ -80,5 +115,8 @@ class HomeFragment : Fragment(R.layout.activity_main) {
         }
         host.store.mutate { it.copy(home = entry) }
         action(entry)
+    }
+    private companion object {
+        val DRM_SCHEMES = listOf("widevine", "playready", "clearkey")
     }
 }

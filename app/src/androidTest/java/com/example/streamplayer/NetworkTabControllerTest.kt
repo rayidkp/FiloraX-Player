@@ -45,7 +45,10 @@ class NetworkTabControllerTest {
                     val hints = children(host.window.decorView).filterIsInstance<TextInputLayout>()
                         .mapNotNull { it.hint?.toString() }.toList()
                     assertTrue(hints.any { it.contains("Stream URL") })
-                    assertFalse(hints.any { it.contains("Cookie", true) || it.contains("DRM", true) })
+                    assertTrue("Optional cookie input is present", hints.any { it.contains("Cookie", true) })
+                    assertTrue("Optional DRM license URL input is present",
+                        hints.any { it.contains("License", true) && it.contains("URL", true) })
+                    assertTrue("DRM scheme selector is present", hints.any { it.contains("Scheme", true) })
                     host.findViewById<EditText>(R.id.url).setText(server.url + "?fixture=1")
                     host.findViewById<EditText>(R.id.referer).setText(server.origin + "/page")
                     host.findViewById<EditText>(R.id.origin).setText(server.origin)
@@ -88,8 +91,10 @@ class NetworkTabControllerTest {
                     val direct = server.requests.first { it.path == "/fixture.m3u8?fixture=1" }
                     assertEquals(server.origin, direct.headers["origin"])
                     assertEquals(server.origin + "/page", direct.headers["referer"])
-                    assertFalse(direct.headers.containsKey("cookie"))
-                    assertFalse(direct.headers.containsKey("authorization"))
+                    val blankCredentialRequests = server.requests.toList()
+                    assertTrue(blankCredentialRequests.any { it.path.substringBefore('?').endsWith(".ts") })
+                    assertTrue("Blank credential fields must not emit Cookie or Authorization on any HLS request",
+                        blankCredentialRequests.all { "cookie" !in it.headers && "authorization" !in it.headers })
 
                     click(description = tracks)
                     click(text = "Quality · Auto")

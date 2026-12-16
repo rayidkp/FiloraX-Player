@@ -119,7 +119,7 @@ class HomeLibraryFirstLaunchTest {
                         assertTrue("Video selection action is missing: $label", label in labels)
                     }
                     assertTrue("Selection replaces the ordinary toolbar", !host.findViewById<View>(R.id.toolbar_row).isShown)
-                    val rename = descendants(host.window.decorView).filterIsInstance<TextView>().first { it.text == "Rename" }
+                    val rename = descendants(host.window.decorView).filterIsInstance<TextView>().first { it.text.toString() == "Rename" }
                     assertTrue(rename.performClick())
                 }
                 runner.waitForIdleSync()
@@ -132,13 +132,13 @@ class HomeLibraryFirstLaunchTest {
                     assertTrue(cancel.performClick())
                 }
                 scenario.onActivity { host ->
-                    val all = descendants(host.window.decorView).filterIsInstance<TextView>().first { it.text == "Deselect all" }
+                    val all = descendants(host.window.decorView).filterIsInstance<TextView>().first { it.text.toString() == "Deselect all" }
                     assertTrue(all.performClick())
                     assertTrue("0/1 Selected" in text(host.window.decorView))
-                    val select = descendants(host.window.decorView).filterIsInstance<TextView>().first { it.text == "Select all" }
+                    val select = descendants(host.window.decorView).filterIsInstance<TextView>().first { it.text.toString() == "Select all" }
                     assertTrue(select.performClick())
                     assertTrue("1/1 Selected" in text(host.window.decorView))
-                    val clear = descendants(host.window.decorView).filterIsInstance<TextView>().first { it.text == "1/1 Selected" }
+                    val clear = descendants(host.window.decorView).filterIsInstance<TextView>().first { it.text.toString() == "1/1 Selected" }
                     assertTrue(clear.performClick())
                 }
                 scenario.onActivity { host ->
@@ -265,7 +265,7 @@ class HomeLibraryFirstLaunchTest {
         }
         scenario.onActivity { host ->
             val target = descendants(host.window.decorView).filterIsInstance<TextView>()
-                .first { it.isShown && it.text == label }
+                .first { it.isShown && it.text.toString() == label }
             val xy = IntArray(2).also(target::getLocationInWindow)
             coordinates[0] = xy[0] + target.width / 2f
             coordinates[1] = xy[1] + target.height / 2f

@@ -16,6 +16,7 @@ internal suspend fun MainActivity.nextPlayerIntent(
     repeat: Int,
     explicitQueue: Boolean,
     network: Boolean,
+    networkOptions: NetworkPlaybackOptions? = null,
 ): Intent {
     val selected = entries[startIndex]
     val queue = entries
@@ -50,6 +51,11 @@ internal suspend fun MainActivity.nextPlayerIntent(
         putExtra("video_list_is_explicit", explicitQueue)
         putExtra("filorax_queue_index", startIndex)
         putExtra("filorax_network", network)
+        if (network && networkOptions != null) {
+            NetworkPlaybackSessions.issue(selected.url, networkOptions)?.let { token ->
+                putExtra("filorax_network_session", token)
+            }
+        }
         putExtra("filorax_shuffle", shuffle)
         putExtra("filorax_repeat", repeat)
         putParcelableArrayListExtra("filorax_media_headers", ArrayList(queue.map { item ->

@@ -148,7 +148,11 @@ internal class OriginHttpDataSource(
                 c.requestMethod = method
                 val requestedUri = Uri.parse(destination.toString())
                 val trusted = sameOrigin(origin, requestedUri)
-                if (trusted) privateHeaders.forEach { (k, v) -> c.setRequestProperty(k, v) }
+                if (trusted) privateHeaders.forEach { (k, v) ->
+                    if (!k.equals("Cookie", true) || requestedUri.scheme.equals("https", true)) {
+                        c.setRequestProperty(k, v)
+                    }
+                }
                 noCredentialHeaders(dataSpec.httpRequestHeaders, trusted).forEach(c::setRequestProperty)
                 c.setRequestProperty("User-Agent", userAgent)
                 c.setRequestProperty("Accept-Encoding", "identity")
@@ -242,7 +246,7 @@ internal fun noCredentialHeaders(headers: Map<String, String>, sameOrigin: Boole
     }
 
 private fun sameOrigin(a: Uri, b: Uri): Boolean {
-    fun port(uri: Uri) = uri.port.takeUnless { it == -1 } ?: if (uri.scheme == "https") 443 else 80
+    fun port(uri: Uri) = uri.port.takeUnless { it == -1 } ?: if (uri.scheme.equals("https", true)) 443 else 80
     return a.scheme.equals(b.scheme, true) && a.host != null &&
         a.host.equals(b.host, true) && port(a) == port(b)
 }
@@ -250,13 +254,20 @@ private fun sameOrigin(a: Uri, b: Uri): Boolean {
 
 /** Retains FiloraX's validation for upstream requests, including nested HLS/DASH resources. */
 @OptIn(UnstableApi::class)
-internal fun nextPlayerSources(context: Context, mediaUri: Uri, headers: Map<String, String>): DataSource.Factory {
+internal fun nextPlayerSources(
+    context: Context, mediaUri: Uri, headers: Map<String, String>, sessionToken: String?,
+): DataSource.Factory {
+    val session = NetworkPlaybackSessions.find(sessionToken, mediaUri)
     val compat = noCredentialHeaders(headers, true).filterKeys {
         it.equals("Referer", true) || it.equals("Origin", true)
+    }.toMutableMap()
+    if (mediaUri.scheme.equals("https", true)) {
+        session?.cookie?.takeIf { it.isNotBlank() }?.let { compat["Cookie"] = it }
     }
     val ua = headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value ?: "FiloraX Player"
     val http = DataSource.Factory { OriginHttpDataSource(mediaUri, compat, ua, 15_000) }
     return ResolvingDataSource.Factory(DefaultDataSource.Factory(context, http)) { spec ->
+        if (sessionToken != null && session == null) throw IOException("Reopen the stream and enter its Network options again")
         val uri = spec.uri
         if (PrivateVault.isVaultUri(context, uri)) throw IOException("Media is unavailable")
         when (uri.scheme?.lowercase(java.util.Locale.ROOT)) {

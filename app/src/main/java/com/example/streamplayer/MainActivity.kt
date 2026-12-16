@@ -312,12 +312,17 @@ class MainActivity : AppCompatActivity() {
         showEntry(entry)
         playEntries(listOf(entry))
     }
-    fun playEntries(entries: List<StreamEntry>, startIndex: Int = 0, shuffle: Boolean = false,
+    internal fun playEntries(entries: List<StreamEntry>, startIndex: Int = 0, shuffle: Boolean = false,
         repeatMode: Int = 0, offerResume: Boolean = true, fromNetworkTab: Boolean = false, explicitQueue: Boolean = false,
         launchGuard: () -> Boolean = { true }, onStarted: () -> Unit = {},
+        networkOptions: NetworkPlaybackOptions? = null,
     ) {
         if (resumePrompt != null || preparingPlayback?.isActive == true || SystemClock.elapsedRealtime() < launchPendingUntil || isFinishing) return
         val item = entries.getOrNull(startIndex) ?: return
+        if (fromNetworkTab) networkOptions?.validationError(item.url)?.let { reason ->
+            Toast.makeText(this, reason, Toast.LENGTH_SHORT).show()
+            return
+        }
         if (entries.any { !isOrdinaryEntry(it) }) {
             Toast.makeText(this, "Invalid media URL", Toast.LENGTH_SHORT).show()
             return
@@ -329,7 +334,7 @@ class MainActivity : AppCompatActivity() {
             // One video launch during the transition; resume prompts use a separate guard.
             launchPendingUntil = SystemClock.elapsedRealtime() + 1400L
             preparingPlayback = lifecycleScope.launch {
-                val request = nextPlayerIntent(entries, startIndex, whenMs, shuffle, repeatMode, explicitQueue, fromNetworkTab)
+                val request = nextPlayerIntent(entries, startIndex, whenMs, shuffle, repeatMode, explicitQueue, fromNetworkTab, networkOptions)
                 lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
                 if (!isFinishing && !isDestroyed && launchGuard()) {
                     startActivity(request)
