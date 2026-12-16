@@ -6,7 +6,7 @@ permissions:
   contents: read
 concurrency:
   group: filorax-beta-colors-v1.23
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   android-ui:
     uses: ./.github/workflows/android-smoke.yml
@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 0
       - name: Check if the tested app bytes are unchanged
         id: inputs
         shell: bash
