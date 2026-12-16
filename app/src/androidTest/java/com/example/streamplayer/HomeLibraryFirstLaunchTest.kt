@@ -12,7 +12,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
-import android.widget.GridView
+import com.google.android.material.card.MaterialCardView
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import androidx.annotation.OptIn
@@ -92,12 +92,13 @@ class HomeLibraryFirstLaunchTest {
                     assertFalse("Home must not show audio files", soundName in labels)
                     assertTrue(host.findViewById<View>(R.id.tab_dock_container).isShown)
                     capture(host, "library-folders.png")
-                    val grid = descendants(decor).filterIsInstance<GridView>().single { it.isShown }
-                    val index = (0 until grid.childCount).first { folder in text(grid.getChildAt(it)) }
-                    val position = grid.firstVisiblePosition + index
-                    assertTrue("Folder row must open on tap",
-                        grid.performItemClick(grid.getChildAt(index), position, grid.adapter.getItemId(position)))
                 }
+                tapVisibleLabel(scenario, folder, cancelled = true)
+                scenario.onActivity { host ->
+                    assertTrue("Cancelling a press must not open the folder",
+                        host.findViewById<TextView>(R.id.screen_title).text == host.getString(R.string.library_title))
+                }
+                tapVisibleLabel(scenario, folder)
                 waitUntil {
                     var opened = false
                     scenario.onActivity { host -> opened = videoName in text(host.window.decorView) }
@@ -118,7 +119,7 @@ class HomeLibraryFirstLaunchTest {
                     assertTrue(toolbarTitle.text == host.getString(R.string.library_title))
                 }
 
-                // Exercise the actual pointer route: performItemClick would miss nested hit-target bugs.
+                // Test the pointer route on the actual folder title and video badge.
                 tapVisibleLabel(scenario, folder)
                 waitUntil {
                     var opened = false
@@ -178,18 +179,28 @@ class HomeLibraryFirstLaunchTest {
         }
     }
 
-    private fun tapVisibleLabel(scenario: ActivityScenario<MainActivity>, label: String) {
+    private fun tapVisibleLabel(scenario: ActivityScenario<MainActivity>, label: String, cancelled: Boolean = false) {
         scenario.onActivity { host ->
             val target = descendants(host.window.decorView).filterIsInstance<TextView>()
                 .first { it.isShown && it.text.toString() == label }
+            val card = generateSequence(target as View) { it.parent as? View }
+                .filterIsInstance<MaterialCardView>().first()
             val coordinates = IntArray(2).also(target::getLocationInWindow)
             val x = coordinates[0] + target.width / 2f
             val y = coordinates[1] + target.height / 2f
             val downTime = SystemClock.uptimeMillis()
-            for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val end = if (cancelled) MotionEvent.ACTION_CANCEL else MotionEvent.ACTION_UP
+            for (action in intArrayOf(MotionEvent.ACTION_DOWN, end)) {
                 val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, x, y, 0)
                 // Real ViewGroup hit-testing without targeting unrelated system windows.
                 try { host.dispatchTouchEvent(event) } finally { event.recycle() }
+                if (action == MotionEvent.ACTION_DOWN) {
+                    assertTrue("The tapped row must react on touch-down: $label", card.isPressed)
+                    assertTrue("The feedback should be a single native ripple",
+                        card.foreground is android.graphics.drawable.RippleDrawable)
+                } else {
+                    assertFalse("The ripple must release on touch-up or cancel: $label", card.isPressed)
+                }
             }
         }
     }

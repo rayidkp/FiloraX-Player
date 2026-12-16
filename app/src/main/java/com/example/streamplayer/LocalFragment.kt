@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Typeface
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.media.MediaMetadataRetriever
@@ -167,17 +168,52 @@ class LocalFragment : Fragment() {
         adapter = rows
         grid = object : GridView(c) {
             private var touchSequence = 0
+            private val slop = ViewConfiguration.get(c).scaledTouchSlop
+            private val bounds = Rect()
+            private var pressedCard: MaterialCardView? = null
+            private var downX = 0f
+            private var downY = 0f
+
+            private fun endFeedback() {
+                pressedCard?.isPressed = false
+                pressedCard = null
+            }
 
             override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                val action = event.actionMasked
+                if (action == MotionEvent.ACTION_DOWN) {
+                    endFeedback()
                     touchSequence++
                     libraryTouchActive = true
+                    downX = event.x
+                    downY = event.y
+                    val index = pointToPosition(downX.toInt(), downY.toInt()) - firstVisiblePosition
+                    val row = if (index in 0 until childCount) getChildAt(index) else null
+                    val card = (row?.tag as? Holder)?.card
+                    if (card != null) {
+                        card.getDrawingRect(bounds)
+                        offsetDescendantRectToMyCoords(card, bounds)
+                        pressedCard = card
+                        card.drawableHotspotChanged(
+                            (downX - bounds.left).coerceIn(0f, card.width.toFloat()),
+                            (downY - bounds.top).coerceIn(0f, card.height.toFloat()),
+                        )
+                        card.isPressed = true
+                    }
+                } else if (action == MotionEvent.ACTION_MOVE) {
+                    val dx = event.x - downX
+                    val dy = event.y - downY
+                    if (dx * dx + dy * dy > slop * slop) endFeedback()
+                } else if (action == MotionEvent.ACTION_POINTER_DOWN ||
+                    action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    endFeedback()
                 }
                 val handled = super.dispatchTouchEvent(event)
-                if ((!handled && event.actionMasked == MotionEvent.ACTION_DOWN) ||
-                    event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                if (!handled && action == MotionEvent.ACTION_DOWN) endFeedback()
+                if ((!handled && action == MotionEvent.ACTION_DOWN) ||
+                    action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                     val sequence = touchSequence
-                    // AbsListView can delay its click by the pressed-state duration after ACTION_UP.
+                    // Navigation stays with AbsListView. Its delayed click must finish before a refresh.
                     postDelayed({
                         if (sequence == touchSequence && this@LocalFragment.adapter === rows) {
                             libraryTouchActive = false
@@ -186,6 +222,11 @@ class LocalFragment : Fragment() {
                     }, ViewConfiguration.getPressedStateDuration().toLong() + 16L)
                 }
                 return handled
+            }
+
+            override fun onDetachedFromWindow() {
+                endFeedback()
+                super.onDetachedFromWindow()
             }
         }.apply {
             this.adapter = rows
@@ -635,7 +676,10 @@ class LocalFragment : Fragment() {
     }
 
     private inner class Holder(context: Context) {
-        val root = FrameLayout(context)
+        val root = object : FrameLayout(context) {
+            // AbsListView also posts a pressed state for its selector; don't replay the row ripple.
+            override fun dispatchSetPressed(pressed: Boolean) = Unit
+        }
         val card = MaterialCardView(context)
         private val content = LinearLayout(context)
         private val labels = LinearLayout(context)
@@ -678,12 +722,13 @@ class LocalFragment : Fragment() {
             root.setPadding(0, 0, 0, dp(9))
             card.radius = dp(16).toFloat()
             card.cardElevation = 0f
-            card.isDuplicateParentStateEnabled = true
             card.strokeWidth = dp(1)
             card.setStrokeColor(localStroke(card))
             root.addView(card, FrameLayout.LayoutParams(-1, -2))
             card.addView(content)
-            val ripple = ColorStateList.valueOf(MaterialColors.layer(card, MaterialR.attr.colorSurface, androidx.appcompat.R.attr.colorPrimary, 0.11f))
+            val ripple = ColorStateList.valueOf(
+                androidx.core.graphics.ColorUtils.setAlphaComponent(
+                    MaterialColors.getColor(card, MaterialR.attr.colorOnSurface), 42))
             card.foreground = RippleDrawable(ripple, null, GradientDrawable().apply {
                 cornerRadius = dp(16).toFloat()
                 setColor(android.graphics.Color.WHITE)
