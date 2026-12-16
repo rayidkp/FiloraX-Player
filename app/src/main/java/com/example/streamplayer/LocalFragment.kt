@@ -239,27 +239,10 @@ class LocalFragment : Fragment() {
             clipToPadding = false
             setPadding(0, 0, 0, dp(20))
             isVerticalScrollBarEnabled = false
-            setOnItemClickListener { _, _, i, _ ->
-                val row = rows.items.getOrNull(i) ?: return@setOnItemClickListener
-                if (row.members != null && !selecting) {
-                    directory = row.folder
-                    render()
-                } else if (selecting) {
-                    val ids = (row.members ?: listOf(row)).map { it.item.url }
-                    if (picked.containsAll(ids)) picked.removeAll(ids.toSet()) else picked.addAll(ids)
-                    syncSelection()
-                } else {
-                    val queue = rows.items.filter { it.members == null }.map { it.item }
-                    host.playEntries(queue, startIndex = queue.indexOfFirst { it.url == row.item.url }.coerceAtLeast(0))
-                }
-            }
+            // Keep AdapterView's activation path for keyboard and accessibility events.
+            setOnItemClickListener { _, _, i, _ -> rows.items.getOrNull(i)?.let { activateRow(rows, it) } }
             setOnItemLongClickListener { _, _, i, _ ->
-                rows.items.getOrNull(i)?.let {
-                    selecting = true
-                    picked.addAll((it.members ?: listOf(it)).map { row -> row.item.url })
-                    syncSelection()
-                }
-                true
+                rows.items.getOrNull(i)?.let(::selectRow) ?: false
             }
         }
         val content = FrameLayout(c)
@@ -304,6 +287,29 @@ class LocalFragment : Fragment() {
         surface.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
         box.addView(surface, LinearLayout.LayoutParams(-1, 0, 1f))
         return box
+    }
+
+    private fun activateRow(rows: Rows, row: Row) {
+        if (adapter !== rows) return
+        if (row.members != null && !selecting) {
+            directory = row.folder
+            render()
+        } else if (selecting) {
+            val ids = (row.members ?: listOf(row)).map { it.item.url }.toSet()
+            if (picked.containsAll(ids)) picked.removeAll(ids) else picked.addAll(ids)
+            syncSelection()
+        } else {
+            val queue = rows.items.filter { it.members == null }.map { it.item }
+            val start = queue.indexOfFirst { it.url == row.item.url }
+            if (start >= 0) host.playEntries(queue, startIndex = start)
+        }
+    }
+
+    private fun selectRow(row: Row): Boolean {
+        selecting = true
+        picked.addAll((row.members ?: listOf(row)).map { it.item.url })
+        syncSelection()
+        return true
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -638,6 +644,11 @@ class LocalFragment : Fragment() {
             val holder = (convertView?.tag as? Holder) ?: Holder(context)
             val row = getItem(position)
             holder.bindFeedback(row.item.id)
+            // Use one real clickable surface for touch; don't depend on GridView's deferred click.
+            // GridView still intercepts scrolling and cancels the child on drag.
+            holder.root.setOnClickListener { activateRow(this, row) }
+            holder.root.setOnLongClickListener { adapter === this && selectRow(row) }
+            holder.root.isFocusable = false
             holder.title.text = row.item.title
             val seconds = row.duration / 1000
             val durationText = if (seconds >= 3600) String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
