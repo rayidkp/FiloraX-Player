@@ -10,12 +10,6 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -34,13 +28,11 @@ import org.junit.Assert.assertEquals
 import kotlin.concurrent.thread
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class NetworkTabControllerTest {
-    @get:Rule val compose = createEmptyComposeRule()
     private val device get() = InstrumentationRegistry.getInstrumentation().uiAutomation
 
     @Test fun networkTabOpensCompactControlsAndActualAdaptiveTracks() {
@@ -80,10 +72,8 @@ class NetworkTabControllerTest {
                 }
                 val checkpoints = mutableListOf<String>()
                 try {
-                    // rememberMediaController updates Compose state asynchronously and
-                    // the next composition starts the media queue. Advance Compose's test
-                    // clock while waiting, instead of polling a socket with a frozen frame.
-                    compose.waitUntil(timeoutMillis = 30_000L) {
+                    await(25_000L, "HLS segment request") {
+                        waitForEmulatorSystemUi()
                         server.requests.any { it.path.substringBefore('?').endsWith(".ts") }
                     }
                     // This landscape fixture starts in the device orientation, then the player
@@ -142,33 +132,32 @@ class NetworkTabControllerTest {
                         blankCredentialRequests.all { "cookie" !in it.headers && "authorization" !in it.headers })
 
                     checkpoints += "Before Streaming tracks: ${visibleState()}"
-                    // The public overlay's Compose semantics are reliable across its
-                    // auto-hide and dialog transitions, unlike a stale platform node.
-                    compose.onNodeWithContentDescription("Play/Pause").performClick()
-                    compose.onNodeWithContentDescription(tracks).performClick()
-                    compose.onNodeWithText(tracks).assertIsDisplayed()
-                    compose.onNodeWithText("Quality · Auto").performClick()
-                    compose.onNodeWithText("Auto").assertIsDisplayed()
-                    compose.onNodeWithText("90p", substring = true).assertIsDisplayed()
-                    compose.onNodeWithText("180p", substring = true).assertIsDisplayed()
+                    click(description = tracks)
+                    await(8_000L, "Streaming tracks panel") { hasNode(text = tracks) }
+                    checkpoints += "Streaming tracks open: ${visibleState()}"
+                    click(text = "Quality · Auto")
+                    await(8_000L, "adaptive quality options") {
+                        val labels = texts()
+                        labels.contains("Auto") && labels.any { it.startsWith("90p") } && labels.any { it.startsWith("180p") }
+                    }
                     val panelBack = "Back to streaming tracks"
-                    compose.onNodeWithContentDescription(panelBack).performClick()
-                    compose.onNodeWithText("Select audio track").performClick()
-                    compose.onNodeWithContentDescription(panelBack).assertIsDisplayed()
-                    compose.onNodeWithText("Quality · Auto").assertDoesNotExist()
-                    compose.onNodeWithContentDescription(panelBack).performClick()
-                    compose.onNodeWithText("Subtitles").performClick()
-                    compose.onNodeWithText("Select subtitle track").assertIsDisplayed()
-                    compose.onNodeWithContentDescription(panelBack).performClick()
-                    compose.onNodeWithText("Subtitles").performClick()
-                    compose.onNodeWithText("Select subtitle track").assertIsDisplayed()
+                    click(description = panelBack)
+                    click(text = "Select audio track")
+                    await(8_000L, "audio page") { hasNode(description = panelBack) && !hasNode(text = "Quality · Auto") }
+                    click(description = panelBack)
+                    click(text = "Subtitles")
+                    await(8_000L, "subtitle page") { hasNode(description = panelBack) && hasNode(text = "Select subtitle track") }
+                    click(description = panelBack)
+                    click(text = "Subtitles")
+                    await(8_000L, "subtitle page again") { hasNode(text = "Select subtitle track") }
                     runner.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-                    compose.onNodeWithText("Quality · Auto").performClick()
-                    compose.onNode(hasText("90p", substring = true)).performClick()
-                    compose.onNodeWithText("Quality · 90p", substring = true).assertIsDisplayed()
-                    compose.onNodeWithText("Quality · 90p", substring = true).performClick()
-                    compose.onNodeWithText("Auto").performClick()
-                    compose.onNodeWithText("Quality · Auto").assertIsDisplayed()
+                    click(text = "Quality · Auto")
+                    await(8_000L, "90p track") { texts().any { it.startsWith("90p") } }
+                    click(text = texts().first { it.startsWith("90p") })
+                    await(8_000L, "manual quality selected") { texts().any { it.startsWith("Quality · 90p") } }
+                    click(text = texts().first { it.startsWith("Quality · 90p") })
+                    click(text = "Auto")
+                    await(8_000L, "Auto restored") { hasNode(text = "Quality · Auto") }
                 } catch (cause: Throwable) {
                     val screenshot = captureFailureScreenshot()
                     throw AssertionError(
