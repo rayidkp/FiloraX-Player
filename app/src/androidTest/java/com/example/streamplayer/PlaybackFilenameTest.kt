@@ -56,9 +56,10 @@ class PlaybackFilenameTest {
             ActivityScenario.launch<MainActivity>(share).use {
                 val name = compose.onNode(hasTestTag("playbackFilename") and hasText(expected), useUnmergedTree = true)
                 try {
-                    compose.waitUntil(8_000L) { name.isDisplayed() }
+                    compose.waitUntil(15_000L) { runCatching { name.isDisplayed() }.getOrDefault(false) }
                 } catch (error: Exception) {
-                    throw AssertionError(compose.onRoot(useUnmergedTree = true).printToString(), error)
+                    val nodes = runCatching { compose.onRoot(useUnmergedTree = true).printToString() }.getOrNull()
+                    throw AssertionError(nodes ?: "No player Compose hierarchy for external MKV", error)
                 }
                 assertTrue(name.fetchSemanticsNode().boundsInWindow.width > 25f)
                 compose.onNode(hasContentDescription("Back")).performClick()

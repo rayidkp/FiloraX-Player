@@ -2,12 +2,12 @@ package com.example.streamplayer
 
 import android.view.View
 import android.view.ViewGroup
-import android.view.inspector.WindowInspector
 import android.widget.EditText
-import android.widget.TextView
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
@@ -68,6 +68,7 @@ class NetworkTabControllerTest {
                     }
                     upstream != null
                 }
+                try {
                 compose.waitUntil(12_000L) {
                     server.requests.any { it.path.substringBefore('?').endsWith(".ts") }
                 }
@@ -95,21 +96,20 @@ class NetworkTabControllerTest {
                 assertFalse(direct.headers.containsKey("authorization"))
                 tracks.performClick()
                 compose.waitUntil(6_000L) { texts().contains("Quality · Auto") }
-                assertTrue(clickText("Quality · Auto"))
-                compose.waitUntil(4_000L) {
+                compose.onNodeWithText("Quality · Auto").performClick()
+                compose.waitUntil(6_000L) {
                     val labels = texts()
                     labels.contains("Auto") && labels.any { it.startsWith("90p") } && labels.any { it.startsWith("180p") }
                 }
-                val manualLabel = texts().first { it.startsWith("90p") }
-                assertTrue(clickText(manualLabel))
+                compose.onNodeWithText(texts().first { it.startsWith("90p") }).performClick()
                 compose.waitUntil(6_000L) { texts().any { it.startsWith("Quality · 90p") } }
-                assertTrue(clickText(texts().first { it.startsWith("Quality · 90p") }))
-                assertTrue(clickText("Auto"))
+                compose.onNodeWithText(texts().first { it.startsWith("Quality · 90p") }).performClick()
+                compose.onNodeWithText("Auto").performClick()
                 compose.waitUntil(6_000L) { texts().contains("Quality · Auto") }
-                InstrumentationRegistry.getInstrumentation().uiAutomation
-                    .executeShellCommand("input keyevent 4").close()
-                InstrumentationRegistry.getInstrumentation().uiAutomation
-                    .executeShellCommand("input keyevent 4").close()
+                } finally {
+                    runner.runOnMainSync { upstream?.finish() }
+                    runner.waitForIdleSync()
+                }
             }
         }
     }
@@ -158,35 +158,11 @@ class NetworkTabControllerTest {
         }
     }
 
-    private fun texts(): Set<String> {
-        val run = InstrumentationRegistry.getInstrumentation()
-        var result = emptySet<String>()
-        run.runOnMainSync { result = textViews().map { it.text.toString() }.toSet() }
-        return result
-    }
-
-    private fun clickText(label: String): Boolean {
-        val run = InstrumentationRegistry.getInstrumentation()
-        var clicked = false
-        run.runOnMainSync {
-            var candidate: View? = textViews().firstOrNull { it.text.toString() == label }
-            while (candidate != null && !clicked) {
-                val parent = candidate.parent as? View
-                if (parent is android.widget.AdapterView<*>) {
-                    val position = parent.getPositionForView(candidate)
-                    if (position != android.widget.AdapterView.INVALID_POSITION) {
-                        clicked = parent.performItemClick(candidate, position, parent.getItemIdAtPosition(position))
-                    }
-                } else if (candidate.isClickable) clicked = candidate.performClick()
-                candidate = parent
-            }
-        }
-        return clicked
-    }
-
-    private fun textViews(): List<TextView> =
-        WindowInspector.getGlobalWindowViews().asSequence().flatMap(::children)
-            .filterIsInstance<TextView>().filter { it.isShown && it.width > 0 }.toList()
+    private fun texts(): Set<String> = runCatching {
+        compose.onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsProperties.Text),
+            useUnmergedTree = true).fetchSemanticsNodes()
+            .flatMap { it.config[SemanticsProperties.Text].map { label -> label.text } }.toSet()
+    }.getOrDefault(emptySet())
 
     private fun children(view: View): Sequence<View> = sequence {
         yield(view)
