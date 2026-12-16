@@ -189,11 +189,13 @@ internal class SeekBarFramePreview(private val host: PlayerActivity, private val
                 extractionSource = key.uri
             }
             return withTimeoutOrNull(1_800L) {
-                suspendCancellableCoroutine { continuation ->
+                suspendCancellableCoroutine<Bitmap?> { continuation ->
                     val future = requireNotNull(extraction).getFrame(key.positionMs)
                     continuation.invokeOnCancellation { future.cancel(false) }
                     future.addListener({
-                        continuation.resumeWith(runCatching { future.get().bitmap })
+                        if (!continuation.isActive) return@addListener
+                        if (future.isCancelled) continuation.resumeWith(Result.success(null))
+                        else continuation.resumeWith(runCatching { future.get().bitmap })
                     }, java.util.concurrent.Executor { it.run() })
                 }
             }.also { if (it == null) closeExtractor() }
