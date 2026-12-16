@@ -87,18 +87,18 @@ internal object AudioTrackPicker {
                 card.dismiss()
                 openLocal()
             }
+        }
+        if (text && !host.isPrivatePlayback && player.currentMediaItem != null) {
             card.addPill("Translate subtitles") {
                 card.dismiss()
                 host.translateSubtitles()
             }
-            card.addDelay(delay)
-        }
-        if (text && !host.isPrivatePlayback && player.currentMediaItem != null) {
             card.addPill("Search online subtitles") {
                 card.dismiss()
                 host.searchOnlineSubtitles()
             }
         }
+        if (text && !host.isPrivatePlayback) card.addDelay(delay)
         val dialog = card.show()
         val item = player.currentMediaItem
         if (!text && !host.isPrivatePlayback && item != null && audioRows.any { LocalAudioMetadata.needsProbe(it.first) }) {

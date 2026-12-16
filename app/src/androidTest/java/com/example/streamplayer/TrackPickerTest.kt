@@ -80,6 +80,26 @@ class TrackPickerTest {
         }
     }
 
+    @Test fun subtitleToolsAreOfferedForAnExistingTrackEvenWithoutFileImport() {
+        ActivityScenario.launch(PlayerActivity::class.java).use { scenario ->
+            scenario.onActivity { host ->
+                val player = ExoPlayer.Builder(host).build()
+                try {
+                    player.setMediaItem(androidx.media3.common.MediaItem.fromUri("file:///offline-track-test.mkv"))
+                    val dialog = AudioTrackPicker.show(host, player, C.TRACK_TYPE_TEXT)
+                    val labels = descendants(requireNotNull(dialog.window).decorView)
+                        .filterIsInstance<TextView>().map { it.text.toString() }.toSet()
+                    assertTrue("Embedded subtitle translation is independent of importing a file", "Translate subtitles" in labels)
+                    assertTrue("Search is in the subtitle panel", "Search online subtitles" in labels)
+                    assertTrue("Import stays disabled when unavailable", "Open local subtitle" !in labels)
+                    dialog.dismiss()
+                } finally {
+                    player.release()
+                }
+            }
+        }
+    }
+
     @Test fun metadataIsShownWithoutInventingMissingAttributes() {
         val original = Locale.getDefault()
         try {
