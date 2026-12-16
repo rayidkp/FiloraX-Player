@@ -13,6 +13,9 @@ import android.view.inspector.WindowInspector
 import android.widget.TextView
 import androidx.annotation.OptIn
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -312,26 +315,19 @@ class SettingsRestartAuditTest {
         return matches
     }
 
-    private fun playerSetting(label: String): android.view.accessibility.AccessibilityNodeInfo {
-        var match: android.view.accessibility.AccessibilityNodeInfo? = null
-        fun search(node: android.view.accessibility.AccessibilityNodeInfo?): android.view.accessibility.AccessibilityNodeInfo? {
-            if (node == null) return null
-            if (node.isVisibleToUser && node.text?.lineSequence()?.any { it == label } == true) return node
-            for (index in 0 until node.childCount) {
-                search(node.getChild(index))?.let { return it }
-            }
-            return null
+    private fun playerSetting(label: String) {
+        compose.waitUntil(timeoutMillis = 10_000) {
+            compose.onAllNodesWithText(label, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
         }
-        eventually("Player settings displays $label") {
-            match = search(runner.uiAutomation.rootInActiveWindow)
-            match != null
-        }
-        return requireNotNull(match)
+        compose.onNodeWithText(label, useUnmergedTree = true).assertExists()
     }
 
     private fun clickPlayerSetting(label: String) {
-        val row = generateSequence(playerSetting(label)) { it.parent }.first { it.isEnabled && it.isClickable }
-        assertTrue(row.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+        val row = hasClickAction() and hasText(label)
+        compose.waitUntil(timeoutMillis = 10_000) {
+            compose.onAllNodes(row).fetchSemanticsNodes().size == 1
+        }
+        compose.onNode(row).performClick()
     }
 
     private fun onMainAfterIdle(activity: ActivityScenario<MainActivity>, block: (MainActivity) -> Unit) {

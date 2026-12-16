@@ -35,8 +35,9 @@ class LocalQuickSettingsTest {
                 val duration = preferenceButton("Duration") ?: error("Missing Duration sort option")
                 duration.performClick()
                 assertTrue(preferenceButton("Shortest") != null)
-                assertTrue(preferenceButton("Longest")?.performClick() == true)
-                assertTrue(preferenceButton("Longest")?.isChecked == true)
+                val longest = preferenceButton("Longest") ?: error("Missing Longest order option")
+                longest.performClick()
+                assertTrue("Longest order should be checked", longest.isChecked)
                 val grid = visibleText("Grid") as? com.google.android.material.button.MaterialButton
                     ?: error("Missing Grid segment")
                 grid.performClick()

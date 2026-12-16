@@ -131,24 +131,10 @@ class NetworkTabControllerTest {
                         blankCredentialRequests.all { "cookie" !in it.headers && "authorization" !in it.headers })
 
                     checkpoints += "Before Streaming tracks: ${visibleState()}"
-                    // Use the actionable accessibility node as soon as it appears: waiting
-                    // for two coordinate samples can outlast the auto-hiding overlay in CI.
-                    var reopenedAt = 0L
-                    await(10_000L, "Open Streaming tracks before auto-hide") {
-                        val button = nodes().firstOrNull { it.matches(null, tracks) && it.isClickable && it.isEnabled }
-                        if (button?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) return@await true
-                        val now = SystemClock.elapsedRealtime()
-                        if (button == null && now - reopenedAt >= 1_200L) {
-                            reopenedAt = now
-                            val bounds = Rect()
-                            device.rootInActiveWindow?.getBoundsInScreen(bounds)
-                            if (bounds.width() > bounds.height()) {
-                                touchscreenTap((bounds.left + bounds.width() / 3).toFloat(),
-                                    (bounds.top + bounds.height() / 3).toFloat(), "reopen video controls")
-                            }
-                        }
-                        false
-                    }
+                    // Freeze the on-screen controls before opening the profile.
+                    // A playing video auto-hides them while the emulator is slow.
+                    clickNow(description = "Play/Pause")
+                    clickNow(description = tracks)
                     await(8_000L, "Streaming tracks panel") { hasNode(text = tracks) }
                     checkpoints += "Streaming tracks open: ${visibleState()}"
                     click(text = "Quality · Auto")
@@ -301,6 +287,20 @@ class NetworkTabControllerTest {
 
     private fun hasNode(text: String? = null, description: String? = null) =
         nodes().any { it.matches(text, description) }
+
+    private fun clickNow(description: String) {
+        await(8_000L, description) {
+            val label = nodes().firstOrNull { it.matches(null, description) } ?: return@await false
+            val action = generateSequence(label) { it.parent }
+                .firstOrNull { it.isVisibleToUser && it.isEnabled && it.isClickable } ?: return@await false
+            if (!action.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                val bounds = Rect().also(action::getBoundsInScreen)
+                if (bounds.isEmpty) return@await false
+                touchscreenTap(bounds.exactCenterX(), bounds.exactCenterY(), description)
+            }
+            true
+        }
+    }
 
     private fun click(text: String? = null, description: String? = null) {
         val bounds = Rect()
