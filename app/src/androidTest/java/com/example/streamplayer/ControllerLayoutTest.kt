@@ -95,15 +95,21 @@ class ControllerLayoutTest {
                     assertTrue("The filename must be visible", title.isDisplayed())
                     assertTrue("The title has usable width", title.fetchSemanticsNode().boundsInWindow.width > 30f)
                     paused.performClick()
-                    eventually(scenario) { it.controller?.playWhenReady == true }
+                    eventually(scenario) { isPlayingRequested(scenario, true) }
                     compose.onNode(hasContentDescription("Pause") and hasTestTag(style), useUnmergedTree = true).performClick()
-                    eventually(scenario) { it.controller?.playWhenReady == false }
+                    eventually(scenario) { isPlayingRequested(scenario, false) }
                 }
             }
         } finally {
             store.mutate { it.copy(settings = it.settings.copy(playerInteraction = previous.playerInteraction)) }
             file.delete()
         }
+    }
+
+    private fun isPlayingRequested(scenario: ActivityScenario<PlayerActivity>, playing: Boolean): Boolean {
+        var matches = false
+        scenario.onActivity { matches = it.controller?.playWhenReady == playing }
+        return matches
     }
 
     private fun layout(scenario: ActivityScenario<PlayerActivity>, request: Int, orientation: Int) {
