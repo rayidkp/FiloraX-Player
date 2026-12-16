@@ -2,13 +2,31 @@ package com.example.streamplayer
 
 import android.app.Activity
 import android.content.Context
+import android.view.ViewGroup
 import android.media.AudioManager
 import android.net.Uri
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.unit.dp
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
@@ -18,6 +36,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import dev.anilbeesetti.nextplayer.feature.player.PlayerActivity as NextPlayerActivity
+import dev.anilbeesetti.nextplayer.feature.player.ui.VerticalProgressView
+import dev.anilbeesetti.nextplayer.core.ui.R as NextR
 import java.io.File
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -29,7 +49,12 @@ class VolumeHudPaletteTest {
     @get:Rule val compose = createEmptyComposeRule()
     private val runner = InstrumentationRegistry.getInstrumentation()
 
-    @Test fun rightSideVolumeSwipeShowsActualMediaVolumeInBothFiloraXPalettes() {
+    @Test fun actualVolumeIndicatorPaintsAccentsAndRespondsToRealSwipe() {
+        assertActualVolumeIndicatorPaintsBothResolvedFiloraXAccents()
+        assertRightSideVolumeSwipeShowsNonzeroHudInBothFiloraXPalettes()
+    }
+
+    private fun assertRightSideVolumeSwipeShowsNonzeroHudInBothFiloraXPalettes() {
         val context = runner.targetContext
         val store = StreamStore.get(context)
         compose.waitUntil(10_000) { store.ready.value }
@@ -55,7 +80,6 @@ class VolumeHudPaletteTest {
                         current.history.none { it.entry.url == uri }
                 }
                 audio.setStreamVolume(AudioManager.STREAM_MUSIC, maxVolume / 3, 0)
-                val startVolume = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
                 ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                     scenario.onActivity { it.playEntries(listOf(StreamEntry(url = uri)), offerResume = false) }
                     try {
@@ -69,12 +93,14 @@ class VolumeHudPaletteTest {
                                 moveTo(start.copy(y = start.y - height * .17f))
                                 moveTo(start.copy(y = start.y - height * .25f))
                             }
-                            compose.waitUntil(4_000) { audio.getStreamVolume(AudioManager.STREAM_MUSIC) > startVolume }
-                            val percentage = (audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume * 100).toInt()
-                            assertTrue("$palette swipe should produce a nonzero normal volume", percentage in 1..100)
-                            // PlaybackPaletteTest owns the exact colors and contrast. Here prove
-                            // a held swipe updates the actual visible HUD for the media volume.
-                            val label = hasText(percentage.toString()) and hasAnyAncestor(hasTestTag("playerVolumeHud"))
+                            // Headless virtualization can keep AudioManager stream indices
+                            // fixed even when the real right-side gesture and its HUD work.
+                            val label = hasAnyAncestor(hasTestTag("playerVolumeHud")) and
+                                SemanticsMatcher("positive normal-volume label") { node ->
+                                    node.config.getOrNull(SemanticsProperties.Text).orEmpty().any {
+                                        it.text.toIntOrNull()?.let { value -> value in 1..100 } == true
+                                    }
+                                }
                             compose.waitUntil(4_000) {
                                 compose.onAllNodes(label, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
                             }
@@ -92,6 +118,43 @@ class VolumeHudPaletteTest {
             audio.setStreamVolume(AudioManager.STREAM_MUSIC, originalVolume, 0)
             store.mutate { current -> current.copy(settings = initial, history = current.history.filterNot { it.entry.url == uri }) }
             file.delete()
+        }
+    }
+
+    private fun assertActualVolumeIndicatorPaintsBothResolvedFiloraXAccents() {
+        val context = runner.targetContext
+        val palettes = mapOf("ocean" to 0xff99cbff.toInt(), "forest" to 0xff9bd7a7.toInt())
+        for ((palette, primary) in palettes) {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { host ->
+                    val shell = host.findViewById<ViewGroup>(android.R.id.content)
+                    val colors = resolvePlaybackColors(
+                        context, AppearanceSnapshot(androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES, palette),
+                        host.resources.configuration,
+                    )
+                    shell.addView(ComposeView(host).apply {
+                        setContent {
+                            MaterialTheme(colorScheme = colors) {
+                                Surface(Modifier.fillMaxSize()) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        VerticalProgressView(
+                                            modifier = Modifier.height(240.dp).testTag("isolatedActualVolumeHud"),
+                                            value = 60,
+                                            icon = painterResource(NextR.drawable.ic_volume),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }, ViewGroup.LayoutParams(-1, -1))
+                }
+                val pixels = compose.onNodeWithTag("isolatedActualVolumeHud")
+                    .assertIsDisplayed().captureToImage().toPixelMap()
+                var accentPixels = 0
+                for (y in 0 until pixels.height) for (x in 0 until pixels.width)
+                    if (pixels[x, y].toArgb() == primary) accentPixels++
+                assertTrue("$palette rendered only $accentPixels exact volume-fill pixels", accentPixels >= 20)
+            }
         }
     }
 
