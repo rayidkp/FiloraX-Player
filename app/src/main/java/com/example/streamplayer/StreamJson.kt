@@ -7,16 +7,16 @@ import java.util.UUID
 object StreamJson {
     fun entry(e: StreamEntry) = JSONObject().apply {
         put("id", e.id); put("url", e.url); put("title", e.title)
-        put("cookie", e.cookie); put("referer", e.referer); put("origin", e.origin)
-        put("license", e.license); put("userAgent", e.userAgent)
-        put("customUserAgent", e.customUserAgent); put("drmScheme", e.drmScheme)
+        put("referer", e.referer); put("origin", e.origin)
+        put("userAgent", e.userAgent)
+        put("customUserAgent", e.customUserAgent)
         put("subtitleUri", e.subtitleUri)
     }
     fun entry(o: JSONObject) = StreamEntry(
         id = id(o), url = o.getString("url"), title = o.optString("title"),
-        cookie = o.optString("cookie"), referer = o.optString("referer"), origin = o.optString("origin"),
-        license = o.optString("license"), userAgent = o.optString("userAgent", "Default"),
-        customUserAgent = o.optString("customUserAgent"), drmScheme = o.optString("drmScheme", "widevine"),
+        referer = o.optString("referer"), origin = o.optString("origin"),
+        userAgent = o.optString("userAgent", "Default"),
+        customUserAgent = o.optString("customUserAgent"),
         subtitleUri = o.optString("subtitleUri"),
     )
     fun playlist(p: StreamPlaylist) = JSONObject().apply {

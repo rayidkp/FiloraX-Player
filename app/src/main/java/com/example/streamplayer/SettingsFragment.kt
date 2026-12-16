@@ -236,7 +236,7 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
                 .setPositiveButton("Reset") { _, _ -> saveSettings("Settings reset") { it.copy(settings = AppSettings()) } }
                 .show()
             SettingsPreference.EXPORT -> MaterialAlertDialogBuilder(requireContext()).setTitle("Export backup?")
-                .setMessage("Backups contain settings and playlists, including any saved stream headers or cookies. Share only with people you trust.")
+                .setMessage("Backups contain settings and playlists, including saved stream URLs and compatibility headers. Share only with people you trust.")
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Export") { _, _ -> exportBackup.launch("FiloraX-Player-backup.json") }
                 .show()

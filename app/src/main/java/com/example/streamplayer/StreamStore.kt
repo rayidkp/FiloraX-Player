@@ -1,6 +1,9 @@
 package com.example.streamplayer
 
 import android.content.Context
+import android.util.AtomicFile
+import java.io.File
+import java.security.KeyStore
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -38,8 +41,23 @@ class StreamStore private constructor(context: Context) {
     }.distinctUntilChanged()
     init {
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            removeRetiredSubtitleCredential()
             val initial = runCatching { app.streamData.data.first()[key] }.getOrNull()
-            stateMutable.value = initial?.let { runCatching { StreamJson.decode(it) }.getOrNull() } ?: migrate()
+            val sanitized = initial?.let { runCatching { RetiredStreamFields.library(it) }.getOrNull() }
+            if (sanitized != null) {
+                // Rewrite the original document structurally so no unknown fields or history disappear.
+                runCatching { app.streamData.edit { if (it[key] == initial) it[key] = sanitized } }
+            }
+            val legacy = app.getSharedPreferences("p", Context.MODE_PRIVATE)
+            if (RetiredStreamFields.legacyPreferenceKeys.any(legacy::contains)) {
+                runCatching {
+                    val edit = legacy.edit()
+                    RetiredStreamFields.legacyPreferenceKeys.forEach(edit::remove)
+                    edit.commit()
+                }
+            }
+            PlaybackLaunches.removeRetiredStreamFields(app)
+            stateMutable.value = initial?.let { runCatching { StreamJson.decode(sanitized ?: it) }.getOrNull() } ?: migrate()
             readyMutable.value = true
             for (change in edits) {
                 var committed = false
@@ -57,6 +75,16 @@ class StreamStore private constructor(context: Context) {
             }
         }
     }
+    /** Delete only the retired integration's local key. Existing attached subtitle files stay usable. */
+    private fun removeRetiredSubtitleCredential() {
+        val file = File(app.noBackupFilesDir, "subtitle-provider-key.v1")
+        runCatching { AtomicFile(file).delete() }
+        runCatching {
+            val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            if (store.containsAlias("filorax-subdl-api-v1")) store.deleteEntry("filorax-subdl-api-v1")
+        }
+    }
+
     fun mutate(transform: (LibraryState) -> LibraryState) { edits.trySend(Edit(transform)) }
 
     suspend fun mutateAndAwait(transform: (LibraryState) -> LibraryState): Boolean {
@@ -106,9 +134,8 @@ class StreamStore private constructor(context: Context) {
         val old = app.getSharedPreferences("p", Context.MODE_PRIVATE)
         if (!old.contains("url")) return LibraryState()
         return LibraryState(home = StreamEntry(url = old.getString("url", "").orEmpty(),
-            cookie = old.getString("cookie", "").orEmpty(), referer = old.getString("referer", "").orEmpty(),
-            origin = old.getString("origin", "").orEmpty(), license = old.getString("license", "").orEmpty(),
-            userAgent = old.getString("ua", "Default").orEmpty(), drmScheme = old.getString("scheme", "widevine").orEmpty()))
+            referer = old.getString("referer", "").orEmpty(), origin = old.getString("origin", "").orEmpty(),
+            userAgent = old.getString("ua", "Default").orEmpty()))
     }
     companion object {
         @Volatile private var instance: StreamStore? = null

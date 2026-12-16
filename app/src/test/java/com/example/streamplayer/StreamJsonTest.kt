@@ -7,9 +7,9 @@ import org.junit.Test
 class StreamJsonTest {
     private val episode = StreamEntry(
         id = "episode-1", url = "https://example.com/movie.mpd", title = "Test stream",
-        cookie = "test=value", referer = "https://example.com/", origin = "https://example.com",
-        license = "https://example.com/license", userAgent = "Custom", customUserAgent = "StreamPlayer-test",
-        drmScheme = "clearkey", subtitleUri = "content://test/subtitle.vtt"
+        referer = "https://example.com/", origin = "https://example.com",
+        userAgent = "Custom", customUserAgent = "StreamPlayer-test",
+        subtitleUri = "content://test/subtitle.vtt"
     )
     private val playlist = StreamPlaylist(id = "playlist-1", name = "Watch later", items = listOf(episode))
     @Test fun fullStatePreservesPlaybackAndLibrary() {

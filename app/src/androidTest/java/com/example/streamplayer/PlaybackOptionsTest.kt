@@ -29,7 +29,6 @@ class PlaybackOptionsTest {
         ActivityScenario.launch(PlayerActivity::class.java).use { scenario ->
             openMore(scenario)
             awaitWindow(scenario, "Playback options")
-            awaitWindow(scenario, "Playback")
             awaitWindow(scenario, "Video & display")
             scenario.onActivity {
                 assertTrue("Video & display should open its category", click(findLabel("Video & display")))

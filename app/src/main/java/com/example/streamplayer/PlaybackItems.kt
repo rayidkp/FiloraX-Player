@@ -11,8 +11,8 @@ import androidx.media3.common.util.UnstableApi
 import java.util.UUID
 
 /**
- * The controller and service share a process. Hand the session an opaque token, not cookies
- * or license URLs in metadata that a notification or another controller could inspect.
+ * The controller and service share a process. Keep stream URLs and header settings out of
+ * metadata that a notification or another controller could inspect.
  */
 private object PlaybackRequests {
     private val entries = object : LinkedHashMap<String, StreamEntry>(32, 0.75f, true) {
@@ -60,17 +60,6 @@ private fun StreamEntry.mediaItem(token: String, resolve: Boolean): MediaItem {
         path.endsWith(".m3u8", true) -> builder.setMimeType(MimeTypes.APPLICATION_M3U8)
         path.endsWith(".mpd", true) -> builder.setMimeType(MimeTypes.APPLICATION_MPD)
     }
-    if (resolve && license.isNotBlank() && Uri.parse(license).scheme in listOf("http", "https")) {
-        val scheme = when (drmScheme.lowercase()) {
-            "playready" -> C.PLAYREADY_UUID
-            "clearkey" -> C.CLEARKEY_UUID
-            else -> C.WIDEVINE_UUID
-        }
-        builder.setDrmConfiguration(MediaItem.DrmConfiguration.Builder(scheme)
-            .setLicenseUri(license)
-            .setMultiSession(true)
-            .build())
-    }
     if (resolve && subtitleUri.isNotBlank()) {
         val uri = Uri.parse(subtitleUri)
         val mime = if (uri.path.orEmpty().endsWith(".srt", true))
@@ -82,7 +71,6 @@ private fun StreamEntry.mediaItem(token: String, resolve: Boolean): MediaItem {
 }
 
 internal fun StreamEntry.requestHeaders(): Map<String, String> = buildMap {
-    if (cookie.isNotBlank()) put("Cookie", cookie)
     if (referer.isNotBlank()) put("Referer", referer)
     if (origin.isNotBlank()) put("Origin", origin)
 }

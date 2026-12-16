@@ -14,7 +14,7 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
-import androidx.media3.exoplayer.drm.DefaultDrmSessionManagerProvider
+import androidx.media3.exoplayer.drm.DrmSessionManager
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
@@ -28,13 +28,12 @@ import java.net.URL
 
 @OptIn(UnstableApi::class)
 internal class StreamMediaSourceFactory(private val context: Context) : MediaSource.Factory {
-    private var drmOverride: DrmSessionManagerProvider? = null
     private var retry: LoadErrorHandlingPolicy = NetworkRetryPolicy()
 
     override fun getSupportedTypes(): IntArray = DefaultMediaSourceFactory(context).supportedTypes
 
-    override fun setDrmSessionManagerProvider(provider: DrmSessionManagerProvider): MediaSource.Factory =
-        apply { drmOverride = provider }
+    // MediaSource.Factory requires this setter; FiloraX does not accept a license provider.
+    override fun setDrmSessionManagerProvider(provider: DrmSessionManagerProvider): MediaSource.Factory = this
 
     override fun setLoadErrorHandlingPolicy(policy: LoadErrorHandlingPolicy): MediaSource.Factory =
         apply { retry = policy }
@@ -44,12 +43,6 @@ internal class StreamMediaSourceFactory(private val context: Context) : MediaSou
         val headers = entry.requestHeaders()
         val userAgent = entry.effectiveUserAgent()
         val network = networkFactory(entry.url, headers, userAgent, 15_000)
-        val drm = drmOverride ?: DefaultDrmSessionManagerProvider().apply {
-            // Only the stream's own origin can receive its credentials; an unrelated license host
-            // still receives the DRM message, but not the stream cookie or referer.
-            setDrmHttpDataSourceFactory(network)
-            setDrmLoadErrorHandlingPolicy(retry)
-        }
         var resolved = mediaItem.withResolvedRequest()
         val resolvedUri = resolved.localConfiguration?.uri
         if (resolvedUri?.scheme == "content" && resolved.localConfiguration?.mimeType == null) {
@@ -64,7 +57,12 @@ internal class StreamMediaSourceFactory(private val context: Context) : MediaSou
         val publicSources = ResolvingDataSource.Factory(DefaultDataSource.Factory(context, network)) { spec ->
             // Applies to the main URI, local playlist members, subtitles and segment requests.
             if (PrivateVault.isVaultUri(context, spec.uri)) throw IOException("Media is unavailable")
-            spec
+            if (spec.uri.scheme.equals("http", true) || spec.uri.scheme.equals("https", true)) {
+                if (spec.uri.userInfo != null || spec.httpBody != null ||
+                    spec.httpMethod !in setOf(DataSpec.HTTP_METHOD_GET, DataSpec.HTTP_METHOD_HEAD)
+                ) throw IOException("Use a direct media URL without sign-in details")
+                spec.withRequestHeaders(noCredentialHeaders(spec.httpRequestHeaders, sameOrigin(Uri.parse(entry.url), spec.uri)))
+            } else spec
         }
         val key = mediaItem.localConfiguration?.customCacheKey
         val offset = EmbeddedSubtitleTiming.offset(key)
@@ -78,7 +76,7 @@ internal class StreamMediaSourceFactory(private val context: Context) : MediaSou
             DefaultMediaSourceFactory(context, TimedSubtitleExtractors(offset * 1000L))
         } else DefaultMediaSourceFactory(context)
         return factory.setDataSourceFactory(publicSources)
-            .setDrmSessionManagerProvider(drm)
+            .setDrmSessionManagerProvider { DrmSessionManager.DRM_UNSUPPORTED }
             .setLoadErrorHandlingPolicy(retry)
             .createMediaSource(resolved)
     }
@@ -114,11 +112,11 @@ private class NetworkRetryPolicy : DefaultLoadErrorHandlingPolicy() {
     }
 }
 
-private class OriginHttpFailure(val code: Int) : IOException("HTTP status $code")
+internal class OriginHttpFailure(val code: Int) : IOException("HTTP status $code")
 
 /**
  * Handles redirects explicitly when stream-specific headers are set. HLS/DASH segment requests,
- * redirects, and license requests leave these headers behind when they leave the stream origin.
+ * playlists, and redirects leave compatibility headers behind when they leave the stream origin.
  */
 @OptIn(UnstableApi::class)
 private class OriginHttpDataSource(
@@ -136,11 +134,10 @@ private class OriginHttpDataSource(
     override fun open(dataSpec: DataSpec): Long {
         transferInitializing(dataSpec)
         var destination = URL(dataSpec.uri.toString())
-        var method = dataSpec.httpMethodString
-        var body = dataSpec.httpBody
+        val method = dataSpec.httpMethodString
         try {
             repeat(11) {
-                if (destination.protocol != "http" && destination.protocol != "https") {
+                if (destination.protocol != "http" && destination.protocol != "https" || destination.userInfo != null) {
                     throw IOException("Unsupported redirect protocol")
                 }
                 val c = destination.openConnection() as HttpURLConnection
@@ -152,9 +149,7 @@ private class OriginHttpDataSource(
                 val requestedUri = Uri.parse(destination.toString())
                 val trusted = sameOrigin(origin, requestedUri)
                 if (trusted) privateHeaders.forEach { (k, v) -> c.setRequestProperty(k, v) }
-                dataSpec.httpRequestHeaders.forEach { (k, v) ->
-                    if (trusted || k.lowercase() !in privateHeaderNames) c.setRequestProperty(k, v)
-                }
+                noCredentialHeaders(dataSpec.httpRequestHeaders, trusted).forEach(c::setRequestProperty)
                 c.setRequestProperty("User-Agent", userAgent)
                 c.setRequestProperty("Accept-Encoding", "identity")
                 if (dataSpec.position != 0L || dataSpec.length != C.LENGTH_UNSET.toLong()) {
@@ -162,24 +157,10 @@ private class OriginHttpDataSource(
                         else (dataSpec.position + dataSpec.length - 1).toString()
                     c.setRequestProperty("Range", "bytes=${dataSpec.position}-$end")
                 }
-                body?.let { bytes ->
-                    c.doOutput = true
-                    c.setFixedLengthStreamingMode(bytes.size)
-                    c.outputStream.use { it.write(bytes) }
-                }
                 val code = c.responseCode
                 if (code in redirects) {
                     val location = c.getHeaderField("Location") ?: throw OriginHttpFailure(code)
                     val next = URL(destination, location)
-                    // A redirect may move media, but must never move a license POST to a new origin.
-                    if (body != null && code in setOf(307, 308) &&
-                        !sameOrigin(requestedUri, Uri.parse(next.toString()))) {
-                        throw IOException("License redirect changes origin")
-                    }
-                    if (code == 303 || (code in setOf(301, 302) && method == "POST")) {
-                        method = "GET"
-                        body = null
-                    }
                     c.disconnect()
                     connection = null
                     destination = next
@@ -248,9 +229,17 @@ private class OriginHttpDataSource(
 
     private companion object {
         val redirects = setOf(300, 301, 302, 303, 307, 308)
-        val privateHeaderNames = setOf("cookie", "referer", "origin", "authorization", "proxy-authorization")
     }
 }
+
+internal fun noCredentialHeaders(headers: Map<String, String>, sameOrigin: Boolean): Map<String, String> =
+    headers.filterKeys { name ->
+        when (name.lowercase(java.util.Locale.ROOT)) {
+            "cookie", "cookie2", "authorization", "proxy-authorization" -> false
+            "referer", "origin" -> sameOrigin
+            else -> true
+        }
+    }
 
 private fun sameOrigin(a: Uri, b: Uri): Boolean {
     fun port(uri: Uri) = uri.port.takeUnless { it == -1 } ?: if (uri.scheme == "https") 443 else 80

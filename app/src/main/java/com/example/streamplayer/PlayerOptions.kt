@@ -66,7 +66,7 @@ internal class PlayerOptions(
                 add(action(label, true) { selectTrack(label, C.TRACK_TYPE_TEXT) })
             }
             if (loaded && subtitleTracks) add(action("Subtitle style", true) { subtitles.styleDialog() })
-            // Import, search, translation and delay are exposed by the subtitle selector itself.
+            // Local subtitle import and delay are available in the subtitle selector.
         }
         val playback = buildList {
             if (loaded) {

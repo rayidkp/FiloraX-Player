@@ -1,9 +1,0 @@
-# Translate subtitle tracks
-
-During playback, open **Subtitle track → Translate subtitles**. Supply the HTTPS address of a [LibreTranslate server](https://github.com/LibreTranslate/LibreTranslate), your desired target language code, and an API key only if your server requires it. Enable the feature for that playback session. The server must list the language pair among its installed models; a target accepted by the app is not necessarily available on that server. The default Malayalam code is `ml`; not every server has a Malayalam model. FiloraX does not provide a shared server or API key.
-
-The player translates the active embedded or imported **text** cue, keeping its timing and placement. It first renders the original text, then swaps in a successful translation only if the same cue is still active. Brief cues may finish before the request completes. Bitmap subtitles (PGS/VobSub), hardcoded subtitles, Locked Folder media, background playback, and PiP are excluded. The server receives only bounded cue text, language identifiers, and its own optional key. Playback URLs, media filenames, video, audio, and cookies are not sent. The settings, key and small translation cache stay in memory for the activity; there is no analytics, bundled language model, or background translation.
-
-## Future offline option
-
-[AI4Bharat IndicTrans2](https://github.com/AI4Bharat/IndicTrans2) publishes MIT-licensed Indic translation code and models, including Malayalam. Its [Hugging Face interface](https://github.com/AI4Bharat/IndicTrans2/tree/main/huggingface_interface) has a distilled English-to-Indic 200M model. A separate optional model download and mobile inference, tokenizer, and script handling would need validation before enabling this on Android. It is not bundled into this integration.

@@ -39,7 +39,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
-import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaController
@@ -79,7 +78,6 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var gestures: PlaybackGestures
     private lateinit var gestureFeedback: GestureFeedback
     private lateinit var subtitles: ExternalSubtitles
-    private lateinit var translation: SubtitleTranslation
     private val uiHandler = Handler(Looper.getMainLooper())
     private val uiExecutor = Executor { command -> uiHandler.post(command) }
     private val store by lazy { StreamStore.get(applicationContext) }
@@ -168,19 +166,22 @@ class PlayerActivity : AppCompatActivity() {
 
     private val playerListener = object : Player.Listener {
         override fun onPlayerError(error: PlaybackException) {
-            showMessage(error.errorCodeName, persistent = true)
-        }
-
-        override fun onCues(cueGroup: CueGroup) {
-            translation.onCues(cueGroup.cues)
-        }
-
-        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
-            translation.invalidate()
+            val status = generateSequence(error.cause) { it.cause }.take(8).mapNotNull {
+                when (it) {
+                    is OriginHttpFailure -> it.code
+                    is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException -> it.responseCode
+                    else -> null
+                }
+            }.firstOrNull()
+            val explanation = when {
+                error.errorCodeName.startsWith("ERROR_CODE_DRM_") -> "This stream requires DRM. Use a direct, unprotected stream."
+                status == 401 || status == 403 -> "The stream denied access. Try a direct URL that doesn’t require sign-in."
+                else -> error.errorCodeName
+            }
+            showMessage(explanation, persistent = true)
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            translation.invalidate()
             clearError()
             droppedFrames = -1
             bitrate = -1
@@ -223,7 +224,6 @@ class PlayerActivity : AppCompatActivity() {
         statusView = findViewById(R.id.player_status)
         statsView = findViewById(R.id.player_stats)
         subtitles = ExternalSubtitles(this, playerView)
-        translation = SubtitleTranslation(this, playerView)
         chrome = PlayerChrome(this, findViewById(R.id.player_chrome))
         setNetworkProfile(intent.hasExtra(EXTRA_LAUNCH) && intent.getBooleanExtra(EXTRA_NETWORK_TAB, false))
         controls = PlayerOptions(this, chrome.menuAnchor, subtitles)
@@ -304,7 +304,6 @@ class PlayerActivity : AppCompatActivity() {
             refreshAutoPip()
             c.playerError?.let { playerListener.onPlayerError(it) }
             subtitles.refreshForItem(c.currentMediaItem?.mediaId)
-            syncTranslationVisibility()
             updateStatsTicker()
         }, uiExecutor)
     }
@@ -428,20 +427,9 @@ class PlayerActivity : AppCompatActivity() {
         super.onResume()
         immersive()
         if (isPrivatePlayback && privateEngine == null && !privateClosed) startPrivatePlayback()
-        if (!isPrivatePlayback) playerView.post { syncTranslationVisibility() }
-    }
-
-    private fun syncTranslationVisibility() {
-        if (isPrivatePlayback || isInPictureInPictureMode ||
-            !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
-        translation.activate()
-        controller?.let { c ->
-            if (c.isCommandAvailable(Player.COMMAND_GET_TEXT)) translation.onCues(c.currentCues.cues)
-        }
     }
 
     override fun onPause() {
-        translation.deactivate()
         gestures.cancel()
         gestureFeedback.hide()
         if (isPrivatePlayback) closePrivatePlayback()
@@ -860,20 +848,8 @@ class PlayerActivity : AppCompatActivity() {
         statsView.text = "$dimensions  ·  $rate\nDropped $dropped  ·  Buffer ${buffer}s"
     }
 
-    internal fun translateSubtitles() = translation.show()
-
     internal fun browseSubtitles() {
         if (!isPrivatePlayback) chooseSubtitles.launch(arrayOf("*/*"))
-    }
-
-    internal fun searchOnlineSubtitles() {
-        if (isPrivatePlayback) return
-        val expectedId = controller?.currentMediaItem?.mediaId ?: return
-        fun active() = !isPrivatePlayback && !isFinishing && !isDestroyed &&
-            controller?.currentMediaItem?.mediaId == expectedId
-        OnlineSubtitleDialog(this, ::active) { uri ->
-            if (active()) subtitles.pick(uri)
-        }.show()
     }
 
     internal fun hasPip(): Boolean =
@@ -923,8 +899,6 @@ class PlayerActivity : AppCompatActivity() {
         applyAspect()
         applyVideoZoom()
         subtitles.setInPip(inPip)
-        if (inPip) translation.deactivate()
-        else syncTranslationVisibility()
         if (inPip) statusView.visibility = View.GONE
         if (!inPip) {
             updateOrientation()

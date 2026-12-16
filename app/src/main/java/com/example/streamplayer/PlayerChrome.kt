@@ -76,8 +76,6 @@ internal class PlayerChrome(
     private lateinit var utilityRow: LinearLayout
     private lateinit var rotateButton: View
     private var hiddenShortcuts = defaultHiddenPlayerShortcuts
-    private var layerWidth = 0
-    private var sideInsets = 0
     private var accent = com.google.android.material.color.MaterialColors.getColor(
         host, androidx.appcompat.R.attr.colorPrimary, 0xFFF6B3A9.toInt(),
     )
@@ -268,19 +266,12 @@ internal class PlayerChrome(
             }
         })
 
-        layer.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
-            if (right - left != oldRight - oldLeft) {
-                layerWidth = right - left
-                applyShortcutVisibility()
-            }
-        }
         ViewCompat.setOnApplyWindowInsetsListener(layer) { _, insets ->
             val cut = insets.getInsets(
                 WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.systemBars(),
             )
             header.setPadding(dp(4) + cut.left, cut.top, dp(5) + cut.right, 0)
             header.minimumHeight = dp(58) + cut.top
-            sideInsets = cut.left + cut.right
             footer.setPadding(dp(13) + cut.left, 0, dp(13) + cut.right, dp(6) + cut.bottom)
             applyShortcutVisibility()
             lockBadge.layoutParams = position(-2, -2, Gravity.TOP or Gravity.END).apply {
@@ -578,11 +569,8 @@ internal class PlayerChrome(
     }
 
     private fun applyShortcutVisibility() {
-        val available = (layerWidth - sideInsets).takeIf { it > 0 } ?: dp(360)
-        val quickCapacity = ((available - dp(168)) / dp(48)).coerceAtLeast(0)
-        // Tracks win on very narrow windows; normal portrait and landscape retain source ordering.
         val visibleQuick = if (networkMode) setOf("tracks") else listOf("audio", "subtitles", "speed", "queue")
-            .filterNot(hiddenShortcuts::contains).take(quickCapacity).toSet()
+            .filterNot(hiddenShortcuts::contains).toSet()
         quickActions.forEach { (id, view) ->
             view.visibility = if (id in visibleQuick) View.VISIBLE else View.GONE
         }

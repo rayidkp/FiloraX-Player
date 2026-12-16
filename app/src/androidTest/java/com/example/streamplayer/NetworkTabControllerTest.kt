@@ -13,10 +13,13 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.google.android.material.textfield.TextInputLayout
 import java.io.Closeable
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.LinkedBlockingQueue
+import org.junit.Assert.assertEquals
 import kotlin.concurrent.thread
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -40,11 +43,22 @@ class NetworkTabControllerTest {
                     ready
                 }
                 scenario.onActivity { host ->
-                    host.findViewById<EditText>(R.id.url).setText(server.url)
+                    val hints = children(host.window.decorView).filterIsInstance<TextInputLayout>()
+                        .mapNotNull { it.hint?.toString() }.toList()
+                    assertTrue(hints.any { it.contains("Stream URL") })
+                    assertFalse(hints.any { it.contains("Cookie", true) || it.contains("DRM", true) })
+                    host.findViewById<EditText>(R.id.url).setText(server.url + "?fixture=1")
+                    host.findViewById<EditText>(R.id.referer).setText(server.origin + "/page")
+                    host.findViewById<EditText>(R.id.origin).setText(server.origin)
                     assertTrue(host.findViewById<View>(R.id.play).performClick())
                 }
                 val tracks = compose.onNode(hasContentDescription("Streaming tracks"))
                 compose.waitUntil(9_000L) { tracks.isDisplayed() && texts().contains("00:12") }
+                val direct = server.requests.first { it.path == "/fixture.m3u8?fixture=1" }
+                assertEquals(server.origin, direct.headers["origin"])
+                assertEquals(server.origin + "/page", direct.headers["referer"])
+                assertFalse(direct.headers.containsKey("cookie"))
+                assertFalse(direct.headers.containsKey("authorization"))
                 assertTrue(compose.onNode(hasContentDescription("Mute")).isDisplayed())
                 listOf("Playback speed", "Queue", "Repeat off", "Enable shuffle").forEach { label ->
                     assertFalse("$label must not be on the stream controller", compose.onNode(hasContentDescription(label)).isDisplayed())
@@ -96,6 +110,26 @@ class NetworkTabControllerTest {
         }
     }
 
+    @Test fun crossOriginRedirectDoesNotForwardCompatibilityHeaders() {
+        FixtureServer().use { destination ->
+            FixtureServer(redirectTo = destination.url).use { origin ->
+                val context = InstrumentationRegistry.getInstrumentation().targetContext
+                val entry = StreamEntry(url = origin.url, referer = origin.origin + "/page",
+                    origin = origin.origin, userAgent = "Custom", customUserAgent = "FiloraX Fixture")
+                ActivityScenario.launch<PlayerActivity>(PlayerActivity.intent(context, listOf(entry), 0, 0L, false, 0)).use {
+                    compose.waitUntil(8_000L) { destination.requests.any { it.path == "/fixture.m3u8" } }
+                    val before = origin.requests.first { it.path == "/fixture.m3u8" }
+                    val after = destination.requests.first { it.path == "/fixture.m3u8" }
+                    assertEquals(origin.origin, before.headers["origin"])
+                    assertEquals("FiloraX Fixture", before.headers["user-agent"])
+                    for (name in listOf("origin", "referer", "cookie", "authorization")) {
+                        assertFalse("No $name forwarded to a different origin", after.headers.containsKey(name))
+                    }
+                }
+            }
+        }
+    }
+
     private fun texts(): Set<String> {
         val run = InstrumentationRegistry.getInstrumentation()
         var result = emptySet<String>()
@@ -132,11 +166,14 @@ class NetworkTabControllerTest {
     }
 
     /** Local-only synthetic dual-variant static HLS, no Internet or private stream credentials. */
-    private class FixtureServer : Closeable {
+    private class FixtureServer(private val redirectTo: String? = null) : Closeable {
+        data class Request(val path: String, val headers: Map<String, String>)
+        val requests = LinkedBlockingQueue<Request>()
         private val listening = AtomicBoolean(true)
         private val server = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
         private val assets = InstrumentationRegistry.getInstrumentation().context.assets
-        val url = "http://127.0.0.1:${server.localPort}/fixture.m3u8"
+        val origin = "http://127.0.0.1:${server.localPort}"
+        val url = "$origin/fixture.m3u8"
         val liveUrl = "http://127.0.0.1:${server.localPort}/live.m3u8"
         private val worker = thread(name = "network-controller-fixture", isDaemon = true) {
             while (listening.get()) {
@@ -145,9 +182,25 @@ class NetworkTabControllerTest {
                     runCatching {
                         socket.soTimeout = 1500
                         val input = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
-                        val name = input.readLine()?.split(' ')?.getOrNull(1)?.substringBefore('?')?.removePrefix("/")
-                        while (!input.readLine().isNullOrBlank()) Unit
-                        if (name == null || !name.matches(Regex("[a-z0-9-]+\\.(m3u8|ts)"))) return@runCatching
+                        val path = input.readLine()?.split(' ')?.getOrNull(1) ?: return@runCatching
+                        val name = path.substringBefore('?').removePrefix("/")
+                        val headersFromClient = linkedMapOf<String, String>()
+                        while (true) {
+                            val line = input.readLine().orEmpty()
+                            if (line.isBlank()) break
+                            val colon = line.indexOf(':')
+                            if (colon >= 0) headersFromClient[line.substring(0, colon).lowercase()] = line.substring(colon + 1).trim()
+                        }
+                        requests.offer(Request(path, headersFromClient))
+                        if (redirectTo != null && name == "fixture.m3u8") {
+                            socket.getOutputStream().apply {
+                                write("HTTP/1.1 302 Found\r\nLocation: $redirectTo\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                                    .toByteArray(Charsets.US_ASCII))
+                                flush()
+                            }
+                            return@runCatching
+                        }
+                        if (!name.matches(Regex("[a-z0-9-]+\\.(m3u8|ts)"))) return@runCatching
                         val bytes = assets.open("network-controller/$name").use { it.readBytes() }
                         val mime = if (name.endsWith(".m3u8")) "application/vnd.apple.mpegurl" else "video/mp2t"
                         val headers = "HTTP/1.1 200 OK\r\nContent-Type: $mime\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"

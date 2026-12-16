@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.semantics.contentDescription
@@ -52,7 +53,12 @@ internal fun ControllerTheme(
     accent: Int, hitRegions: ControllerHitRegions, material3: Boolean,
     content: @Composable () -> Unit,
 ) {
-    MaterialTheme(colorScheme = darkColorScheme(primary = Color(accent))) {
+    val tone = Color(accent)
+    MaterialTheme(colorScheme = darkColorScheme(
+        primary = tone,
+        secondaryContainer = lerp(Color(0xFF202024), tone, .25f),
+        onSecondaryContainer = Color.White,
+    )) {
         CompositionLocalProvider(
             LocalUseMaterialYouControls provides material3,
             LocalControllerHitRegions provides hitRegions,

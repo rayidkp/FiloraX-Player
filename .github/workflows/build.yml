@@ -1,5 +1,8 @@
 name: build
 on: [push, workflow_dispatch]
+concurrency:
+  group: filorax-build-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:

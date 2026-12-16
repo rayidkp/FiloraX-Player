@@ -19,20 +19,17 @@ class HomeFragment : Fragment(R.layout.activity_main) {
     private val host get() = requireActivity() as MainActivity
     private lateinit var inputs: List<EditText>
     private lateinit var ua: MaterialAutoCompleteTextView
-    private lateinit var drm: MaterialAutoCompleteTextView
     private lateinit var customLayout: TextInputLayout
     private var current: StreamEntry? = null
     private var filling = false
     private var touched = false
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        inputs = listOf(R.id.url, R.id.cookie, R.id.referer, R.id.origin, R.id.license, R.id.custom_ua)
+        inputs = listOf(R.id.url, R.id.referer, R.id.origin, R.id.custom_ua)
             .map { view.findViewById(it) }
         ua = view.findViewById(R.id.ua)
-        drm = view.findViewById(R.id.scheme)
         customLayout = view.findViewById(R.id.custom_ua_layout)
         ua.setAdapter(ArrayAdapter(requireContext(), android.R.layout.simple_list_item_1, agentOptions))
-        drm.setAdapter(ArrayAdapter(requireContext(), android.R.layout.simple_list_item_1, arrayOf("widevine", "playready", "clearkey")))
-        (inputs + ua + drm).forEach { text -> text.doAfterTextChanged { changed() } }
+        (inputs + ua).forEach { text -> text.doAfterTextChanged { changed() } }
         view.findViewById<TextInputLayout>(R.id.url_layout).setEndIconOnClickListener {
             val cm = requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             val clip = cm.primaryClip ?: return@setEndIconOnClickListener
@@ -52,10 +49,9 @@ class HomeFragment : Fragment(R.layout.activity_main) {
         current = entry
         if (!::inputs.isInitialized || view == null) return
         filling = true
-        listOf(entry.url, entry.cookie, entry.referer, entry.origin, entry.license, entry.customUserAgent)
+        listOf(entry.url, entry.referer, entry.origin, entry.customUserAgent)
             .forEachIndexed { i, text -> inputs[i].setText(text) }
         ua.setText(entry.userAgent, false)
-        drm.setText(entry.drmScheme, false)
         customLayout.visibility = if (entry.userAgent == "Custom") View.VISIBLE else View.GONE
         filling = false
     }
@@ -70,9 +66,8 @@ class HomeFragment : Fragment(R.layout.activity_main) {
         fun field(i: Int) = inputs[i].text.toString().trim()
         val previous = current
         val base = if (previous != null && previous.url == field(0)) previous else StreamEntry(url = field(0))
-        return base.copy(url = field(0), cookie = field(1), referer = field(2), origin = field(3),
-            license = field(4), customUserAgent = field(5), userAgent = ua.text.toString().ifBlank { "Default" },
-            drmScheme = drm.text.toString().ifBlank { "widevine" })
+        return base.copy(url = field(0), referer = field(1), origin = field(2),
+            customUserAgent = field(3), userAgent = ua.text.toString().ifBlank { "Default" })
     }
     private fun isLockedEntry(entry: StreamEntry): Boolean =
         entry.referencesVault(requireContext())

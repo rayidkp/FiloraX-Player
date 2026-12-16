@@ -25,11 +25,8 @@ class NetworkSettingsMigrationTest {
         val items = state.playlists.single().items
         assertEquals("Custom", items[0].userAgent)
         assertEquals("Saved UA", items[0].customUserAgent)
-        assertEquals("ssid=1", items[0].cookie)
         assertEquals("https://example.test/home", items[0].referer)
         assertEquals("https://example.test", items[0].origin)
-        assertEquals("https://example.test/key", items[0].license)
-        assertEquals("clearkey", items[0].drmScheme)
         assertEquals("Own UA", items[1].customUserAgent)
         assertEquals("VLC", items[2].userAgent)
         assertEquals("Default", items[3].userAgent)
@@ -37,7 +34,11 @@ class NetworkSettingsMigrationTest {
         assertEquals("Saved UA", state.history.single().entry.customUserAgent)
         assertEquals(10L, state.history.single().positionMs)
         assertEquals(state, StreamJson.decode(StreamJson.encode(state)))
-        val migratedSettings = JSONObject(StreamJson.encode(state)).getJSONObject("settings")
+        val rewritten = JSONObject(StreamJson.encode(state))
+        val exported = StreamJson.backup(state).getJSONArray("playlists")
+            .getJSONObject(0).getJSONArray("items").getJSONObject(0)
+        listOf("cookie", "license", "drmScheme").forEach { assertFalse(exported.has(it)) }
+        val migratedSettings = rewritten.getJSONObject("settings")
         listOf("defaultUserAgent", "customUserAgent", "bufferMs", "timeoutMs").forEach {
             assertFalse(migratedSettings.has(it))
         }

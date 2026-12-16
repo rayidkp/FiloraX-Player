@@ -47,7 +47,7 @@ internal object HlsPreviewCatalog {
         if (Build.VERSION.SDK_INT < 27) return
         val item = player.currentMediaItem ?: return
         val entry = item.requestedEntry() ?: return
-        if (entry.license.isNotBlank() || entry.requestHeaders().isNotEmpty() ||
+        if (entry.requestHeaders().isNotEmpty() ||
             entry.customUserAgent.isNotBlank() || (entry.userAgent.isNotBlank() && entry.userAgent != "Default")) return
         val origin = HlsPreviewPlaylist.publicHttps(entry.url) ?: return
         val timeline = player.currentTimeline

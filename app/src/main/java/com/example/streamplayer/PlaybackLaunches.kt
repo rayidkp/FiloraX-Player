@@ -40,6 +40,29 @@ internal object PlaybackLaunches {
     }.getOrNull()
 
     @Synchronized
+    fun removeRetiredStreamFields(context: Context) {
+        val directory = File(context.noBackupFilesDir, DIRECTORY)
+        directory.listFiles().orEmpty()
+            .map { it.name.removeSuffix(".bak").removeSuffix(".new") }.distinct()
+            .filter { it.endsWith(".json") && uuidPattern.matches(it.removeSuffix(".json")) }
+            .forEach { name ->
+                runCatching {
+                    val file = AtomicFile(File(directory, name))
+                    val raw = file.readFully().toString(Charsets.UTF_8)
+                    val sanitized = RetiredStreamFields.queue(raw) ?: return@runCatching
+                    val stream = file.startWrite()
+                    try {
+                        stream.write(sanitized.toByteArray(Charsets.UTF_8))
+                        file.finishWrite(stream)
+                    } catch (e: Exception) {
+                        file.failWrite(stream)
+                        throw e
+                    }
+                }
+            }
+    }
+
+    @Synchronized
     fun load(context: Context, id: String?): List<StreamEntry>? {
         if (id == null || !uuidPattern.matches(id)) return null
         return runCatching {

@@ -8,13 +8,10 @@ data class StreamEntry(
     val id: String = UUID.randomUUID().toString(),
     val url: String,
     val title: String = "",
-    val cookie: String = "",
     val referer: String = "",
     val origin: String = "",
-    val license: String = "",
     val userAgent: String = "Default",
     val customUserAgent: String = "",
-    val drmScheme: String = "widevine",
     val subtitleUri: String = "",
 ) : Serializable {
     fun displayTitle(): String = title.ifBlank {

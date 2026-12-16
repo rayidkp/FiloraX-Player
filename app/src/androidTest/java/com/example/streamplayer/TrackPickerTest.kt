@@ -19,6 +19,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.android.material.radiobutton.MaterialRadioButton
 import com.google.android.material.textfield.TextInputEditText
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -79,6 +80,10 @@ class TrackPickerTest {
                         delay = SubtitleDelayControl(250) { applied = it },
                     )
                     val views = descendants(requireNotNull(panel.window).decorView).toList()
+                    val labels = views.filterIsInstance<TextView>().map { it.text.toString() }
+                    assertFalse("No remote subtitle tools or credentials", labels.any {
+                        it in setOf("Search online subtitles", "Translate subtitles", "API key")
+                    })
                     views.filterIsInstance<TextInputEditText>().single().setText("-1.375")
                     views.filterIsInstance<TextView>().first { it.text == "Apply delay" }.performClick()
                     assertEquals(-1375, applied)
@@ -91,21 +96,30 @@ class TrackPickerTest {
         }
     }
 
-    @Test fun subtitleToolsAreOfferedForAnExistingTrackEvenWithoutFileImport() {
+    @Test fun embeddedTracksStaySelectableWithoutFileImportOrRemoteTools() {
         ActivityScenario.launch(PlayerActivity::class.java).use { scenario ->
             scenario.onActivity { host ->
                 val player = ExoPlayer.Builder(host).build()
                 try {
-                    player.setMediaItem(androidx.media3.common.MediaItem.fromUri("file:///offline-track-test.mkv"))
-                    val dialog = AudioTrackPicker.show(host, player, C.TRACK_TYPE_TEXT)
-                    val labels = descendants(requireNotNull(dialog.window).decorView)
-                        .filterIsInstance<TextView>().map { it.text.toString() }.toSet()
-                    assertTrue("Embedded subtitle translation is independent of importing a file", "Translate subtitles" in labels)
-                    assertTrue("Search is in the subtitle panel", "Search online subtitles" in labels)
-                    assertTrue("Import stays disabled when unavailable", "Open local subtitle" !in labels)
-                    assertTrue("No phantom track rows", descendants(dialog.window!!.decorView)
-                        .filterIsInstance<MaterialRadioButton>().none())
-                    dialog.dismiss()
+                    val group = TrackGroup(
+                        "local-subtitles", Format.Builder().setSampleMimeType("application/x-subrip")
+                            .setId("en").setLanguage("en").build(),
+                    )
+                    val synthetic = object : ForwardingPlayer(player) {
+                        override fun getCurrentTracks(): Tracks = Tracks(listOf(Tracks.Group(
+                            group, false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(false),
+                        )))
+                    }
+                    val dialog = AudioTrackPicker.show(host, synthetic, C.TRACK_TYPE_TEXT)
+                    val views = descendants(requireNotNull(dialog.window).decorView).toList()
+                    val labels = views.filterIsInstance<TextView>().map { it.text.toString() }
+                    assertFalse("No hosted subtitles or file picker when import is unavailable", labels.any {
+                        it in setOf("Translate subtitles", "Search online subtitles", "Open local subtitle", "API key")
+                    })
+                    val track = views.filterIsInstance<MaterialRadioButton>()
+                        .single { it.text == TrackLabels.subtitle(group.getFormat(0), 1) }
+                    assertTrue(track.performClick())
+                    assertTrue(group in player.trackSelectionParameters.overrides)
                 } finally {
                     player.release()
                 }

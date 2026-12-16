@@ -33,7 +33,7 @@ internal object EmbeddedSubtitleTiming {
 
     fun supported(context: Context, entry: StreamEntry): Boolean {
         val uri = Uri.parse(entry.url)
-        if (uri.scheme !in setOf("content", "file") || entry.license.isNotBlank() ||
+        if (uri.scheme !in setOf("content", "file") ||
             entry.subtitleUri.isNotBlank() || entry.referencesVault(context)
         ) return false
         val path = uri.path.orEmpty().lowercase(Locale.ROOT)

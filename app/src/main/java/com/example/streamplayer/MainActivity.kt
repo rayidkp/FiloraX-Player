@@ -26,8 +26,15 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 internal val agentOptions = arrayOf("Default", "Chrome Android", "Chrome Desktop", "VLC", "Custom")
-internal fun validStreamUrl(value: String) = value.substringBefore(':').lowercase(Locale.US) in
-    setOf("https", "http", "content", "file") && value.substringAfter(':', "").isNotBlank()
+internal fun validStreamUrl(value: String): Boolean {
+    val raw = value.substringAfter(':', "")
+    if (raw.isBlank()) return false
+    return when (value.substringBefore(':').lowercase(Locale.US)) {
+        "http", "https" -> Uri.parse(value).let { !it.host.isNullOrBlank() && it.userInfo == null }
+        "content", "file" -> true
+        else -> false
+    }
+}
 
 class MainActivity : AppCompatActivity() {
     internal val store by lazy { StreamStore.get(this) }
