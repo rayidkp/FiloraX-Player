@@ -10,6 +10,12 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -28,11 +34,13 @@ import org.junit.Assert.assertEquals
 import kotlin.concurrent.thread
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class NetworkTabControllerTest {
+    @get:Rule val compose = createEmptyComposeRule()
     private val device get() = InstrumentationRegistry.getInstrumentation().uiAutomation
 
     @Test fun networkTabOpensCompactControlsAndActualAdaptiveTracks() {
@@ -131,35 +139,33 @@ class NetworkTabControllerTest {
                         blankCredentialRequests.all { "cookie" !in it.headers && "authorization" !in it.headers })
 
                     checkpoints += "Before Streaming tracks: ${visibleState()}"
-                    // Freeze the on-screen controls before opening the profile.
-                    // A playing video auto-hides them while the emulator is slow.
-                    clickNow(description = "Play/Pause")
-                    clickNow(description = tracks)
-                    await(8_000L, "Streaming tracks panel") { hasNode(text = tracks) }
-                    checkpoints += "Streaming tracks open: ${visibleState()}"
-                    click(text = "Quality · Auto")
-                    await(8_000L, "adaptive quality options") {
-                        val labels = texts()
-                        labels.contains("Auto") && labels.any { it.startsWith("90p") } && labels.any { it.startsWith("180p") }
-                    }
+                    // The public overlay's Compose semantics are reliable across its
+                    // auto-hide and dialog transitions, unlike a stale platform node.
+                    compose.onNodeWithContentDescription("Play/Pause").performClick()
+                    compose.onNodeWithContentDescription(tracks).performClick()
+                    compose.onNodeWithText(tracks).assertIsDisplayed()
+                    compose.onNodeWithText("Quality · Auto").performClick()
+                    compose.onNodeWithText("Auto").assertIsDisplayed()
+                    compose.onNodeWithText("90p", substring = true).assertIsDisplayed()
+                    compose.onNodeWithText("180p", substring = true).assertIsDisplayed()
                     val panelBack = "Back to streaming tracks"
-                    click(description = panelBack)
-                    click(text = "Select audio track")
-                    await(8_000L, "audio page") { hasNode(description = panelBack) && !hasNode(text = "Quality · Auto") }
-                    click(description = panelBack)
-                    click(text = "Subtitles")
-                    await(8_000L, "subtitle page") { hasNode(description = panelBack) && hasNode(text = "Select subtitle track") }
-                    click(description = panelBack)
-                    click(text = "Subtitles")
-                    await(8_000L, "subtitle page again") { hasNode(text = "Select subtitle track") }
+                    compose.onNodeWithContentDescription(panelBack).performClick()
+                    compose.onNodeWithText("Select audio track").performClick()
+                    compose.onNodeWithContentDescription(panelBack).assertIsDisplayed()
+                    compose.onNodeWithText("Quality · Auto").assertDoesNotExist()
+                    compose.onNodeWithContentDescription(panelBack).performClick()
+                    compose.onNodeWithText("Subtitles").performClick()
+                    compose.onNodeWithText("Select subtitle track").assertIsDisplayed()
+                    compose.onNodeWithContentDescription(panelBack).performClick()
+                    compose.onNodeWithText("Subtitles").performClick()
+                    compose.onNodeWithText("Select subtitle track").assertIsDisplayed()
                     runner.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-                    click(text = "Quality · Auto")
-                    await(8_000L, "90p track") { texts().any { it.startsWith("90p") } }
-                    click(text = texts().first { it.startsWith("90p") })
-                    await(8_000L, "manual quality selected") { texts().any { it.startsWith("Quality · 90p") } }
-                    click(text = texts().first { it.startsWith("Quality · 90p") })
-                    click(text = "Auto")
-                    await(8_000L, "Auto restored") { hasNode(text = "Quality · Auto") }
+                    compose.onNodeWithText("Quality · Auto").performClick()
+                    compose.onNode(hasText("90p", substring = true)).performClick()
+                    compose.onNodeWithText("Quality · 90p", substring = true).assertIsDisplayed()
+                    compose.onNodeWithText("Quality · 90p", substring = true).performClick()
+                    compose.onNodeWithText("Auto").performClick()
+                    compose.onNodeWithText("Quality · Auto").assertIsDisplayed()
                 } catch (cause: Throwable) {
                     val screenshot = captureFailureScreenshot()
                     throw AssertionError(
@@ -287,20 +293,6 @@ class NetworkTabControllerTest {
 
     private fun hasNode(text: String? = null, description: String? = null) =
         nodes().any { it.matches(text, description) }
-
-    private fun clickNow(description: String) {
-        await(8_000L, description) {
-            val label = nodes().firstOrNull { it.matches(null, description) } ?: return@await false
-            val action = generateSequence(label) { it.parent }
-                .firstOrNull { it.isVisibleToUser && it.isEnabled && it.isClickable } ?: return@await false
-            if (!action.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                val bounds = Rect().also(action::getBoundsInScreen)
-                if (bounds.isEmpty) return@await false
-                touchscreenTap(bounds.exactCenterX(), bounds.exactCenterY(), description)
-            }
-            true
-        }
-    }
 
     private fun click(text: String? = null, description: String? = null) {
         val bounds = Rect()
