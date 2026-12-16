@@ -150,7 +150,7 @@ change(ns + "state/MetadataState.kt", "        title = player?.mediaMetadata?.ti
        "        title = displayTitle(player)")
 change(ns + "state/MetadataState.kt", "    suspend fun observe() {", """    private fun displayTitle(current: Player?): String? {
         val item = current?.currentMediaItem ?: return null
-        val uri = item.localConfiguration?.uri
+        val uri = item.localConfiguration?.uri ?: item.mediaId.takeIf { it.isNotBlank() }?.let(android.net.Uri::parse)
         fun clean(name: CharSequence?): String? = name?.toString()
             ?.filterNot { it.isISOControl() || it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' }
             ?.trim()?.take(512)?.takeIf { it.isNotEmpty() && "://" !in it }

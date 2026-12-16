@@ -27,7 +27,7 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: 9.9.0 }
+        with: { gradle-version: 9.9.0, cache-read-only: false }
       - name: Verify and prepare Next Player source
         run: python3 tools/bootstrap-nextplayer.py
       - name: Install Android compilation SDK

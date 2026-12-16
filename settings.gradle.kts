@@ -16,7 +16,10 @@ dependencyResolutionManagement {
             maven("https://maven-central.storage-download.googleapis.com/maven2/")
         }
         mavenCentral()
-        maven("https://jitpack.io")
+        exclusiveContent {
+            forRepository { maven { url = uri("https://jitpack.io") } }
+            filter { includeModule("com.github.thegrizzlylabs", "sardine-android") }
+        }
     }
     versionCatalogs {
         create("libs") { from(files(".nextplayer/gradle/libs.versions.toml")) }

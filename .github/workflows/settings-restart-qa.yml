@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: 9.9.0 }
+        with: { gradle-version: 9.9.0, cache-read-only: false }
       - name: Verify and prepare Next Player source
         run: python3 tools/bootstrap-nextplayer.py
       - name: Install Android compilation SDK
@@ -57,7 +57,7 @@ jobs:
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           adb="$sdk/platform-tools/adb"
           export PATH="$sdk/platform-tools:$PATH"
-          gradle --no-daemon assembleDebug assembleDebugAndroidTest
+          gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
           timeout 180 adb wait-for-device
           timeout 150 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
           adb shell input keyevent 82
