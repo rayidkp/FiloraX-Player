@@ -3,7 +3,17 @@ on: [push, workflow_dispatch]
 permissions:
   contents: read
 jobs:
+  android-ui:
+    if: github.ref_name == 'streamplayer-v1.14-player-test'
+    uses: ./.github/workflows/android-smoke.yml
+  settings-restart:
+    if: github.ref_name == 'streamplayer-v1.14-player-test'
+    uses: ./.github/workflows/settings-restart-qa.yml
   apk:
+    needs: [android-ui, settings-restart]
+    if: >-
+      ${{ !cancelled() && (github.ref_name != 'streamplayer-v1.14-player-test' ||
+          (needs.android-ui.result == 'success' && needs.settings-restart.result == 'success')) }}
     runs-on: ubuntu-latest
     env:
       FILORAX_USE_CENTRAL_MIRROR: "true"
@@ -22,8 +32,13 @@ jobs:
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           manager="$(find "$sdk/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)"
           "$manager" --sdk_root="$sdk" --install 'platforms;android-36.1'
-      - run: gradle --no-daemon testReleaseUnitTest assembleRelease
+      - name: Run release unit tests
+        run: gradle --no-daemon testReleaseUnitTest
+      - name: Assemble production APK
+        if: github.ref_name != 'streamplayer-v1.14-player-test'
+        run: gradle --no-daemon assembleRelease
       - name: Verify APK identity
+        if: github.ref_name != 'streamplayer-v1.14-player-test'
         run: |
           set -eu
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -32,6 +47,7 @@ jobs:
           grep -F "package: name='com.filorax.player'" apk-badging.txt
           grep -F "application-label:'FiloraX Player'" apk-badging.txt
       - uses: actions/upload-artifact@v4
+        if: github.ref_name != 'streamplayer-v1.14-player-test'
         with:
           name: FiloraX-Player-apk
           path: app/build/outputs/apk/release/*.apk
@@ -43,7 +59,7 @@ jobs:
           path: app/build/test-results/testReleaseUnitTest/*.xml
           if-no-files-found: ignore
       - name: Build a side-by-side test APK
-        if: github.ref_name == 'streamplayer-v1.13-stream-test'
+        if: github.ref_name == 'streamplayer-v1.14-player-test'
         shell: bash
         run: |
           set -euo pipefail
@@ -51,13 +67,13 @@ jobs:
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           aapt="$(find "$sdk/build-tools" -type f -name aapt | sort -V | tail -1)"
           "$aapt" dump badging app/build/outputs/apk/release/app-release.apk | tee preview-badging.txt
-          grep -F "package: name='com.filorax.player.v113test'" preview-badging.txt
+          grep -F "package: name='com.filorax.player.v114test'" preview-badging.txt
           grep -F "application-label:'FiloraX Test'" preview-badging.txt
           mkdir -p preview-dist
-          cp app/build/outputs/apk/release/app-release.apk preview-dist/FiloraX-Test-v1.13.apk
+          cp app/build/outputs/apk/release/app-release.apk preview-dist/FiloraX-Test-v1.14.apk
       - uses: actions/upload-artifact@v4
-        if: github.ref_name == 'streamplayer-v1.13-stream-test'
+        if: github.ref_name == 'streamplayer-v1.14-player-test'
         with:
-          name: FiloraX-Test-1.13
-          path: preview-dist/FiloraX-Test-v1.13.apk
+          name: FiloraX-Test-1.14
+          path: preview-dist/FiloraX-Test-v1.14.apk
           if-no-files-found: error

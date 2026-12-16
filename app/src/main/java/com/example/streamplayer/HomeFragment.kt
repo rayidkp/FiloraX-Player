@@ -39,7 +39,7 @@ class HomeFragment : Fragment(R.layout.activity_main) {
             if (clip.itemCount > 0) inputs[0].setText(clip.getItemAt(0).coerceToText(requireContext()).toString().trim())
         }
         view.findViewById<View>(R.id.home_add).setOnClickListener { withValid { host.addToPlaylist(listOf(it)) } }
-        view.findViewById<View>(R.id.play).setOnClickListener { withValid { host.playEntries(listOf(it)) } }
+        view.findViewById<View>(R.id.play).setOnClickListener { withValid { host.playEntries(listOf(it), fromNetworkTab = true) } }
         viewLifecycleOwner.lifecycleScope.launch {
             host.store.ready.first { it }
             if (!touched && current == null) {

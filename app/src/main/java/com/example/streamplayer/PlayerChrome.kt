@@ -56,6 +56,8 @@ internal class PlayerChrome(
     private val durationTime = timeLabel()
     private val percent = 1_000
     private var player: Player? = null
+    private var networkMode = false
+    private var showNetworkSeek = false
     private var scrubbing = false
     private var scrubMediaId: String? = null
     private val framePreview by lazy { SeekBarFramePreview(host, layer) }
@@ -117,7 +119,8 @@ internal class PlayerChrome(
         header.gravity = Gravity.CENTER_VERTICAL
         header.setPadding(dp(4), 0, dp(5), 0)
         header.background = fade(GradientDrawable.Orientation.TOP_BOTTOM, 0x9C000000.toInt())
-        layer.addView(header, position(-1, dp(58), Gravity.TOP))
+        header.minimumHeight = dp(58)
+        layer.addView(header, position(-1, -2, Gravity.TOP))
         val back = icon(R.drawable.next_ic_arrow_left, "Back") {
             host.onBackPressedDispatcher.onBackPressed()
         }
@@ -125,14 +128,16 @@ internal class PlayerChrome(
         quickActions["speed"] = icon(R.drawable.next_ic_speed, "Playback speed", host::showPlaybackSpeed)
         quickActions["audio"] = icon(R.drawable.next_ic_audio_track, "Audio track") { host.showPlaybackTrack(C.TRACK_TYPE_AUDIO) }
         quickActions["subtitles"] = icon(R.drawable.next_ic_subtitle_track, "Subtitle track") { host.showPlaybackTrack(C.TRACK_TYPE_TEXT) }
+        quickActions["tracks"] = icon(R.drawable.player_ic_stream_tracks, "Streaming tracks", host::showStreamingTracks)
         val more = icon(R.drawable.player_ic_more_vertical, "More playback options", host::showPlaybackOptions)
         val topIcons = mapOf("queue" to R.drawable.next_ic_playlist, "speed" to R.drawable.next_ic_speed,
-            "audio" to R.drawable.next_ic_audio_track, "subtitles" to R.drawable.next_ic_subtitle_track)
+            "audio" to R.drawable.next_ic_audio_track, "subtitles" to R.drawable.next_ic_subtitle_track,
+            "tracks" to R.drawable.player_ic_stream_tracks)
         header.addView(ComposeView(host).also { view ->
             view.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             view.setContent {
                 @Suppress("UNUSED_VARIABLE") val revision = composeRevision
-                ControllerTheme(accent, controllerHits) {
+                ControllerTheme(accent, controllerHits, interactions.material3Controls) {
                     ControlsTopView(title.text.toString(), asAction(back, R.drawable.next_ic_arrow_left),
                         quickActions.filterValues { it.visibility == View.VISIBLE }.map { (key, button) ->
                             asAction(button, topIcons.getValue(key))
@@ -149,10 +154,13 @@ internal class PlayerChrome(
             view.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             view.setContent {
                 @Suppress("UNUSED_VARIABLE") val revision = composeRevision
-                ControllerTheme(accent, controllerHits) {
-                    ControlsMiddleView(asAction(replay, R.drawable.player_ic_previous, skip = interactions.seekSeconds to false),
+                ControllerTheme(accent, controllerHits, interactions.material3Controls) {
+                    val showSeekButtons = !networkMode || showNetworkSeek
+                    ControlsMiddleView(
+                        if (showSeekButtons) asAction(replay, R.drawable.player_ic_previous, skip = interactions.seekSeconds to false) else null,
                         asAction(play, if (play.contentDescription == "Pause") R.drawable.next_ic_pause else R.drawable.next_ic_play),
-                        asAction(forward, R.drawable.player_ic_next, skip = interactions.seekSeconds to true))
+                        if (showSeekButtons) asAction(forward, R.drawable.player_ic_next, skip = interactions.seekSeconds to true) else null,
+                    )
                 }
             }
         }, LinearLayout.LayoutParams(-2, -2))
@@ -174,7 +182,7 @@ internal class PlayerChrome(
             view.setContent {
                 @Suppress("UNUSED_VARIABLE") val revision = composeRevision
                 if (rotateButton.visibility == View.VISIBLE) {
-                    ControllerTheme(accent, controllerHits) {
+                    ControllerTheme(accent, controllerHits, interactions.material3Controls) {
                         ActionButton(asAction(rotateButton, R.drawable.next_ic_screen_rotation))
                     }
                 }
@@ -201,10 +209,10 @@ internal class PlayerChrome(
             view.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             view.setContent {
                 @Suppress("UNUSED_VARIABLE") val revision = composeRevision
-                ControllerTheme(accent, controllerHits) {
+                ControllerTheme(accent, controllerHits, interactions.material3Controls) {
                     val p = player
                     val muted = (p?.volume ?: 1f) <= .001f
-                    val filled = host.aspect == 1
+                    val filled = host.fillsScreen
                     val repeating = p?.repeatMode ?: Player.REPEAT_MODE_OFF
                     val shuffled = p?.shuffleModeEnabled == true
                     val actions = utilities.filterValues { it.visibility == View.VISIBLE }.map { (key, button) ->
@@ -271,7 +279,7 @@ internal class PlayerChrome(
                 WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.systemBars(),
             )
             header.setPadding(dp(4) + cut.left, cut.top, dp(5) + cut.right, 0)
-            header.layoutParams = position(-1, dp(58) + cut.top, Gravity.TOP)
+            header.minimumHeight = dp(58) + cut.top
             sideInsets = cut.left + cut.right
             footer.setPadding(dp(13) + cut.left, 0, dp(13) + cut.right, dp(6) + cut.bottom)
             applyShortcutVisibility()
@@ -415,7 +423,11 @@ internal class PlayerChrome(
         shuffle.contentDescription = if (p?.shuffleModeEnabled == true) "Disable shuffle" else "Enable shuffle"
         refreshBackground()
         refreshFit()
-        title.text = p?.currentMediaItem?.mediaMetadata?.title?.takeIf { it.isNotBlank() } ?: host.getString(R.string.app_name)
+        title.text = p?.currentMediaItem?.let { item ->
+            item.requestedEntry()?.title?.trim()?.takeIf(String::isNotEmpty)
+                ?: item.mediaMetadata.title?.toString()?.trim()?.takeIf(String::isNotEmpty)
+                ?: item.localConfiguration?.uri?.lastPathSegment?.substringAfterLast('/')?.takeIf(String::isNotBlank)
+        } ?: host.getString(R.string.app_name)
         composeRevision++
         drawTime()
         scheduleHide()
@@ -435,16 +447,30 @@ internal class PlayerChrome(
         val position = p?.currentPosition?.coerceAtLeast(0) ?: 0
         val buffered = p?.bufferedPosition?.coerceAtLeast(0) ?: 0
         setTimes(position, total)
-        seek.isEnabled = total > 0 && p?.isCurrentMediaItemSeekable == true
+        val canSeek = total > 0 && p?.isCurrentMediaItemSeekable == true
+        seek.isEnabled = canSeek
+        seek.visibility = if (!networkMode || canSeek) View.VISIBLE else View.GONE
+        if (showNetworkSeek != canSeek) {
+            showNetworkSeek = canSeek
+            composeRevision++
+        }
         seek.progress = progress(position, total)
         seek.secondaryProgress = progress(buffered, total)
         scrubDuration = total
     }
 
     private fun setTimes(position: Long, total: Long) {
-        val end = if (total == 0L) "—" else formatPlayerTime(total)
-        time.text = formatPlayerTime(position)
-        durationTime.text = end
+        if (networkMode && player?.isCurrentMediaItemLive == true) {
+            val dvr = total > 0L && player?.isCurrentMediaItemSeekable == true
+            time.text = if (dvr) "LIVE  ·  ${formatPlayerTime(position)}" else "LIVE"
+            durationTime.text = if (dvr) formatPlayerTime(total) else ""
+        } else if (networkMode && (total == 0L || player?.isCurrentMediaItemSeekable != true)) {
+            time.text = ""
+            durationTime.text = ""
+        } else {
+            time.text = formatPlayerTime(position)
+            durationTime.text = if (total > 0L) formatPlayerTime(total) else "—"
+        }
     }
 
     private fun progress(position: Long, total: Long): Int =
@@ -492,7 +518,7 @@ internal class PlayerChrome(
     }
 
     fun refreshFit() {
-        val filled = host.aspect == 1
+        val filled = host.fillsScreen
         fit.setImageResource(if (filled) R.drawable.player_ic_fullscreen_exit else R.drawable.player_ic_fullscreen)
         fit.contentDescription = if (filled) "Fit to screen" else "Fill screen"
         fit.setColorFilter(if (filled) accent else Color.WHITE)
@@ -531,6 +557,20 @@ internal class PlayerChrome(
             button.performClick()
         }
 
+    fun setNetworkMode(enabled: Boolean) {
+        if (networkMode == enabled) return
+        networkMode = enabled
+        applyShortcutVisibility()
+        drawTime()
+    }
+
+    /** Actions actually available on the main overlay, including capability and shortcut settings. */
+    fun visibleOptionShortcuts(): Set<String> = buildSet {
+        quickActions.filterValues { it.visibility == View.VISIBLE }.keys.forEach(::add)
+        utilities.filterValues { it.visibility == View.VISIBLE }.keys.forEach(::add)
+        if (rotateButton.visibility == View.VISIBLE) add("rotate")
+    }
+
     /** Hides optional buttons only. Transport, timeline, back and overflow cannot be disabled. */
     fun setVisibleShortcuts(hidden: Set<String>) {
         hiddenShortcuts = hidden.intersect(SHORTCUT_IDS.keys)
@@ -541,14 +581,17 @@ internal class PlayerChrome(
         val available = (layerWidth - sideInsets).takeIf { it > 0 } ?: dp(360)
         val quickCapacity = ((available - dp(168)) / dp(48)).coerceAtLeast(0)
         // Tracks win on very narrow windows; normal portrait and landscape retain source ordering.
-        val visibleQuick = listOf("audio", "subtitles", "speed", "queue")
+        val visibleQuick = if (networkMode) setOf("tracks") else listOf("audio", "subtitles", "speed", "queue")
             .filterNot(hiddenShortcuts::contains).take(quickCapacity).toSet()
         quickActions.forEach { (id, view) ->
             view.visibility = if (id in visibleQuick) View.VISIBLE else View.GONE
         }
         rotateButton.visibility = if ("rotate" !in hiddenShortcuts) View.VISIBLE else View.GONE
         val visible = utilities.keys.asSequence().filter { id ->
-            id !in hiddenShortcuts && (id != "pip" || host.hasPip()) && (id != "background" || !host.isPrivatePlayback)
+            if (networkMode) id in NETWORK_UTILITIES && (id == "mute" || id !in hiddenShortcuts) &&
+                (id != "pip" || host.hasPip())
+            else id !in hiddenShortcuts && (id != "pip" || host.hasPip()) &&
+                (id != "background" || !host.isPrivatePlayback)
         }.toSet()
         utilities.forEach { (id, view) -> view.visibility = if (id in visible) View.VISIBLE else View.GONE }
         utilityRow.visibility = if (visible.isEmpty()) View.GONE else View.VISIBLE
@@ -598,6 +641,7 @@ internal class PlayerChrome(
     private fun position(w: Int, h: Int, where: Int) = FrameLayout.LayoutParams(w, h, where)
 
     companion object {
+        private val NETWORK_UTILITIES = setOf("lock", "pip", "background", "mute")
         private const val CONTROLLER_TIMEOUT_MS = 4_000L
         val SHORTCUT_IDS = linkedMapOf(
             "queue" to "Queue", "speed" to "Playback speed",

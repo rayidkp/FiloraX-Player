@@ -10,6 +10,7 @@ data class PlayerInteractionSettings(
     val doubleTap: String = "both",
     val seekBarPreview: Boolean = true,
     val seekSeconds: Int = 10,
+    val material3Controls: Boolean = true,
 ) {
     internal fun toJson() = JSONObject().apply {
         put("volumeSwipe", volumeSwipe)
@@ -19,6 +20,7 @@ data class PlayerInteractionSettings(
         put("doubleTap", doubleTap)
         put("seekBarPreview", seekBarPreview)
         put("seekSeconds", seekSeconds)
+        put("material3Controls", material3Controls)
     }
 
     companion object {
@@ -32,6 +34,7 @@ data class PlayerInteractionSettings(
                 doubleTap = v.optString("doubleTap").takeIf { it in setOf("both", "seek", "play", "off") } ?: "both",
                 seekBarPreview = v.optBoolean("seekBarPreview", true),
                 seekSeconds = v.optInt("seekSeconds", 10).coerceIn(1, 60),
+                material3Controls = v.optBoolean("material3Controls", true),
             )
         }
     }

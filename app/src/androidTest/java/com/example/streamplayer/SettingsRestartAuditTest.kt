@@ -2,7 +2,6 @@ package com.example.streamplayer
 
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
-import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
@@ -40,7 +39,7 @@ class SettingsRestartAuditTest {
     private val store get() = StreamStore.get(runner.targetContext)
 
     private val expected = AppSettings(
-        theme = "dark", palette = "ocean", highContrastDark = true,
+        theme = "dark", palette = "ocean",
         localView = "videos", localLayout = "grid", localSort = "size", localDescending = true,
         localFields = setOf("duration", "folderDuration", "path", "size"),
         localExcludedFolders = setOf("primary:movies/filorax audit excluded"), localLastPlayed = false,
@@ -49,13 +48,14 @@ class SettingsRestartAuditTest {
         rememberTracks = true, autoPip = true, backgroundPlay = true, audioLanguage = "ml", subtitleLanguage = "en",
         subtitlePreferences = SubtitlePreferences(sizeSp = 32, background = true), volumeBoostEnabled = true,
         playerInteraction = PlayerInteractionSettings(volumeSwipe = false, brightnessSwipe = false,
-            horizontalSeek = false, pinchZoom = false, doubleTap = "seek", seekSeconds = 15, seekBarPreview = false),
+            horizontalSeek = false, pinchZoom = false, doubleTap = "seek", seekSeconds = 15, seekBarPreview = false, material3Controls = false),
     )
 
     @Test fun writeFixture() {
         requirePhase("write")
         eventually("DataStore loaded") { store.ready.value }
-        val seed = expected.copy(theme = "light", localLayout = "list", networkWatchHistory = true)
+        val seed = expected.copy(theme = "light", localLayout = "list", networkWatchHistory = true,
+            playerInteraction = expected.playerInteraction.copy(material3Controls = true))
         store.mutate { current -> current.copy(settings = seed) }
         eventually("fixture seed committed") { store.state.value.settings == seed }
         ActivityScenario.launch(MainActivity::class.java).use { activity ->
@@ -80,6 +80,16 @@ class SettingsRestartAuditTest {
             }
             eventually("Library history UI disabled network recording") { !store.state.value.settings.networkWatchHistory }
 
+            backInSettings(activity)
+            openCategory(activity, "Player")
+            onMainAfterIdle(activity) {
+                val control = switch("Material 3 player controls")
+                assertTrue(control.isChecked)
+                assertTrue((control.parent as View).performClick())
+                assertFalse(control.isChecked)
+            }
+            eventually("Controller style UI wrote Classic") { !store.state.value.settings.playerInteraction.material3Controls }
+
             // Start a new ActivityScenario to return directly to Local without manipulating the
             // previous Settings back stack after the configuration-triggered Activity recreation.
         }
@@ -101,15 +111,18 @@ class SettingsRestartAuditTest {
         eventually("DataStore reloaded in a new process") { store.ready.value }
         assertEquals(expected, store.state.value.settings)
         ActivityScenario.launch(MainActivity::class.java).use { activity ->
-            eventually("Restored AMOLED applies a true-black surface after cold start") {
-                var black = false
+            eventually("Restored Dark applies the Ocean theme after cold start") {
+                var match = false
                 activity.onActivity { host ->
-                    val shell = host.findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
-                    val surface = (shell.background as? android.graphics.drawable.ColorDrawable)?.color
-                    black = surface == Color.BLACK && host.window.statusBarColor == Color.BLACK &&
-                        host.window.navigationBarColor == Color.BLACK
+                    val nav = host.findViewById<View>(R.id.bottom_nav)
+                    val themePrimary = MaterialColors.getColor(nav, androidx.appcompat.R.attr.colorPrimary)
+                    val oceanPrimary = MaterialColors.getColor(
+                        android.view.ContextThemeWrapper(host, R.style.StreamPalette_Ocean),
+                        androidx.appcompat.R.attr.colorPrimary, 0,
+                    )
+                    match = themePrimary == oceanPrimary
                 }
-                black && hasNightMode(activity, Configuration.UI_MODE_NIGHT_YES)
+                match && hasNightMode(activity, Configuration.UI_MODE_NIGHT_YES)
             }
             eventually("Restored Grid drives actual column count") {
                 var match = false
@@ -124,7 +137,7 @@ class SettingsRestartAuditTest {
             onMainAfterIdle(activity) {
                 findText("Dark")
                 findText("Ocean")
-                assertTrue(switch("AMOLED Black").isChecked)
+                assertFalse(windows().any { it.contentDescription == "AMOLED Black" })
             }
             if (DynamicColors.isDynamicColorAvailable()) {
                 onMainAfterIdle(activity) { assertTrue(findText("Color palette").clickRow()) }
@@ -145,6 +158,7 @@ class SettingsRestartAuditTest {
             openCategory(activity, "Player")
             onMainAfterIdle(activity) {
                 findText("Always")
+                assertFalse(switch("Material 3 player controls").isChecked)
                 findText("1.25×")
                 findText("Portrait")
                 assertFalse(switch("Autoplay next").isChecked)

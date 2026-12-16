@@ -11,6 +11,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -47,12 +49,12 @@ internal data class RowAction(
 
 @Composable
 internal fun ControllerTheme(
-    accent: Int, hitRegions: ControllerHitRegions,
+    accent: Int, hitRegions: ControllerHitRegions, material3: Boolean,
     content: @Composable () -> Unit,
 ) {
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(accent))) {
         CompositionLocalProvider(
-            LocalUseMaterialYouControls provides true,
+            LocalUseMaterialYouControls provides material3,
             LocalControllerHitRegions provides hitRegions,
         ) { content() }
     }
@@ -62,41 +64,52 @@ internal fun ControllerTheme(
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 internal fun ControlsTopView(title: String, back: RowAction, actions: List<RowAction>, more: RowAction) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        ActionButton(back)
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = Color.White,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).controllerTarget("title").combinedClickable(
-                onClick = {},
-                onLongClickLabel = "More playback options",
-                onLongClick = more.action,
-            ).padding(vertical = 10.dp),
-        )
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(0.dp)) {
-            actions.forEach { ActionButton(it) }
-            ActionButton(more)
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+        // Reserve enough room for the filename instead of letting fixed-width icons consume it.
+        val split = maxWidth < (120 + 48 * (actions.size + 2) + 16).dp
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ActionButton(back)
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).controllerTarget("title").combinedClickable(
+                        onClick = {},
+                        onLongClickLabel = "More playback options",
+                        onLongClick = more.action,
+                    ).padding(vertical = 10.dp),
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (!split) actions.forEach { ActionButton(it) }
+                    ActionButton(more)
+                }
+            }
+            if (split && actions.isNotEmpty()) {
+                Row(Modifier.align(Alignment.End).horizontalScroll(rememberScrollState())) {
+                    actions.forEach { ActionButton(it) }
+                }
+            }
         }
     }
 }
 
 // Adapted from ControlsMiddleView inside MediaPlayerScreen.kt and the three upstream transport buttons.
 @Composable
-internal fun ControlsMiddleView(previous: RowAction, play: RowAction, next: RowAction) {
+internal fun ControlsMiddleView(previous: RowAction?, play: RowAction, next: RowAction?) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(32.dp, alignment = Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ActionButton(previous, size = 48, glyph = 28)
+        previous?.let { ActionButton(it, size = 48, glyph = 28) }
         ActionButton(play, size = 64, glyph = 48)
-        ActionButton(next, size = 48, glyph = 28)
+        next?.let { ActionButton(it, size = 48, glyph = 28) }
     }
 }
 

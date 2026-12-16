@@ -62,6 +62,17 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var root: FrameLayout
     private lateinit var playerView: PlayerView
     private lateinit var chrome: PlayerChrome
+    internal var networkTabPlayback: Boolean = false
+        private set
+
+    private fun setNetworkProfile(value: Boolean) {
+        networkTabPlayback = value && !isPrivatePlayback
+        chrome.setNetworkMode(networkTabPlayback)
+    }
+
+    internal fun mainPlaybackShortcuts(): Set<String> = chrome.visibleOptionShortcuts()
+    internal fun showStreamingTracks() = controls.showStreamingTracks()
+
     private lateinit var statusView: TextView
     private lateinit var statsView: TextView
     private lateinit var controls: PlayerOptions
@@ -109,6 +120,7 @@ class PlayerActivity : AppCompatActivity() {
         get() = !isPrivatePlayback && store.backgroundPlaybackEnabled
     internal var aspect = 0
         private set
+    internal val fillsScreen: Boolean get() = VideoScaleMode.entries[aspect].fillsScreen
     private var videoZoom = 1f
     internal val interactionSettings get() = store.state.value.settings.playerInteraction
     internal var locked = false
@@ -178,6 +190,7 @@ class PlayerActivity : AppCompatActivity() {
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
+            applyVideoZoom()
             updateOrientation()
             refreshAutoPip()
         }
@@ -202,7 +215,7 @@ class PlayerActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         if (isPrivatePlayback) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val appearance = store.state.value.settings
-        StreamPalette.apply(this, StreamPalette.effective(appearance.palette), appearance.highContrastDark)
+        StreamPalette.apply(this, StreamPalette.effective(appearance.palette))
         setupFullscreenWindow()
         setContentView(R.layout.activity_player)
         root = findViewById(R.id.player_root)
@@ -212,6 +225,7 @@ class PlayerActivity : AppCompatActivity() {
         subtitles = ExternalSubtitles(this, playerView)
         translation = SubtitleTranslation(this, playerView)
         chrome = PlayerChrome(this, findViewById(R.id.player_chrome))
+        setNetworkProfile(intent.hasExtra(EXTRA_LAUNCH) && intent.getBooleanExtra(EXTRA_NETWORK_TAB, false))
         controls = PlayerOptions(this, chrome.menuAnchor, subtitles)
         gestureFeedback = GestureFeedback(this, root)
         gestures = PlaybackGestures(this)
@@ -229,6 +243,10 @@ class PlayerActivity : AppCompatActivity() {
         root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
             if (r - l != or - ol || b - t != ob - ot) applyAspect()
         }
+        // Media3 sizes the surface asynchronously after a track, aspect or orientation change.
+        playerView.videoSurfaceView?.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
+            if (r - l != or - ol || b - t != ob - ot) applyVideoZoom()
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         immersive()
         recreated = savedInstanceState != null
@@ -238,7 +256,10 @@ class PlayerActivity : AppCompatActivity() {
         restoreShuffle = savedInstanceState?.takeIf { it.containsKey(STATE_SHUFFLE) }?.getBoolean(STATE_SHUFFLE)
         restoreRepeat = savedInstanceState?.takeIf { it.containsKey(STATE_REPEAT) }?.getInt(STATE_REPEAT)
         restoreSpeed = savedInstanceState?.takeIf { it.containsKey(STATE_SPEED) }?.getFloat(STATE_SPEED)
-        setAspect(savedInstanceState?.getInt(STATE_ASPECT, 0) ?: 0)
+        setAspect(VideoScaleMode.saved(
+            savedInstanceState?.getString(STATE_SCALE_MODE),
+            savedInstanceState?.getInt(STATE_ASPECT, 0) ?: 0,
+        ).ordinal)
         videoZoom = savedInstanceState?.getFloat(STATE_ZOOM)?.takeIf { it.isFinite() }
             ?.coerceIn(1f, MAX_VIDEO_ZOOM) ?: 1f
         applyVideoZoom()
@@ -265,6 +286,9 @@ class PlayerActivity : AppCompatActivity() {
                 return@addListener
             }
             controller = c
+            if (c.mediaItemCount > 0) {
+                setNetworkProfile(c.currentMediaItem?.mediaId?.let { it == PlaybackLaunches.activeNetworkMediaId } == true)
+            }
             playerView.player = c
             chrome.bind(c)
             c.addListener(playerListener)
@@ -323,7 +347,7 @@ class PlayerActivity : AppCompatActivity() {
         restoreShuffle?.let { outState.putBoolean(STATE_SHUFFLE, it) }
         restoreRepeat?.let { outState.putInt(STATE_REPEAT, it) }
         restoreSpeed?.let { outState.putFloat(STATE_SPEED, it) }
-        outState.putInt(STATE_ASPECT, aspect)
+        outState.putString(STATE_SCALE_MODE, VideoScaleMode.entries[aspect].name)
         outState.putFloat(STATE_ZOOM, videoZoom)
         outState.putBoolean(STATE_LOCK, locked)
         outState.putBoolean(STATE_STATS, showStats)
@@ -374,12 +398,16 @@ class PlayerActivity : AppCompatActivity() {
         val reuse = restored || (PlaybackLaunches.activeId == id && restorePosition != null)
         val index = (if (reuse) restoreIndex else intent.getIntExtra(EXTRA_INDEX, 0)).coerceIn(entries.indices)
         val time = (if (reuse) restorePosition else null) ?: intent.getLongExtra(EXTRA_POSITION, 0)
+        val fromNetworkTab = intent.getBooleanExtra(EXTRA_NETWORK_TAB, false) && entries.size == 1
+        setNetworkProfile(fromNetworkTab)
+        PlaybackLaunches.activeNetworkMediaId = entries[index].id.takeIf { networkTabPlayback }
         clearError()
         statusView.visibility = View.GONE
         c.setMediaItems(entries.map { subtitles.restoreEntry(it).toMediaItem() }, index, time.coerceAtLeast(0))
         PlaybackLaunches.activeId = id
-        c.shuffleModeEnabled = (if (reuse) restoreShuffle else null) ?: intent.getBooleanExtra(EXTRA_SHUFFLE, false)
-        c.repeatMode = ((if (reuse) restoreRepeat else null)
+        c.shuffleModeEnabled = !networkTabPlayback &&
+            ((if (reuse) restoreShuffle else null) ?: intent.getBooleanExtra(EXTRA_SHUFFLE, false))
+        c.repeatMode = if (networkTabPlayback) Player.REPEAT_MODE_OFF else ((if (reuse) restoreRepeat else null)
             ?: intent.getIntExtra(EXTRA_REPEAT, Player.REPEAT_MODE_OFF)).coerceIn(0, 2)
         if (!reuse) setAspect(0)
         c.setPlaybackSpeed(
@@ -752,7 +780,9 @@ class PlayerActivity : AppCompatActivity() {
         if (::chrome.isInitialized) chrome.refreshFit()
     }
 
-    internal fun cycleScreenFit() = setAspect(if (aspect == 1) 0 else 1)
+    internal fun cycleScreenFit() = setAspect(
+        if (fillsScreen) VideoScaleMode.Fit.ordinal else VideoScaleMode.Fill.ordinal,
+    )
 
     internal fun resetVideoZoom() {
         videoZoom = 1f
@@ -773,39 +803,41 @@ class PlayerActivity : AppCompatActivity() {
 
     internal fun togglePlaybackState() = chrome.togglePlayback()
 
+    private fun activeScaleMode(): VideoScaleMode =
+        if (isInPictureInPictureMode) VideoScaleMode.Fit else VideoScaleMode.entries[aspect]
+
     private fun applyVideoZoom() {
-        // Transform only the output surface. Keeping SurfaceView preserves secure/HDR playback;
-        // PlayerView still lays out captions, overlays and buffering at their normal scale.
-        val scale = if (isInPictureInPictureMode) 1f else videoZoom
+        // Transform only the output surface to preserve Media3 rendering and keep subtitles,
+        // controls and buffering at their normal scale. SurfaceView also preserves secure/HDR playback.
+        val video = controller?.videoSize
+        val pinch = if (isInPictureInPictureMode) 1f else videoZoom
         playerView.videoSurfaceView?.apply {
+            val scale = activeScaleMode().magnification(
+                width, height, video?.width ?: 0, video?.height ?: 0,
+                video?.pixelWidthHeightRatio ?: 1f, pinch,
+            )
             scaleX = scale
             scaleY = scale
         }
     }
 
     private fun applyAspect() {
-        val activeAspect = if (isInPictureInPictureMode) 0 else aspect
-        playerView.resizeMode = when (activeAspect) {
-            1 -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-            2, 3, 4 -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FILL
-            else -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+        val mode = activeScaleMode()
+        playerView.resizeMode = when (mode.framing) {
+            VideoScaleMode.Framing.Cover -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            VideoScaleMode.Framing.Stretch -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FILL
+            VideoScaleMode.Framing.Contain -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
         }
         val params = playerView.layoutParams as FrameLayout.LayoutParams
-        val ratio = when (activeAspect) {
-            3 -> 16f / 9f
-            4 -> 4f / 3f
-            else -> null
-        }
-        val size = if (ratio != null && root.width > 0 && root.height > 0) {
-            val w = minOf(root.width, (root.height * ratio).toInt())
-            w to (w / ratio).toInt()
-        } else FrameLayout.LayoutParams.MATCH_PARENT to FrameLayout.LayoutParams.MATCH_PARENT
+        val size = mode.viewport(root.width, root.height)
+            ?: (FrameLayout.LayoutParams.MATCH_PARENT to FrameLayout.LayoutParams.MATCH_PARENT)
         if (params.width != size.first || params.height != size.second) {
             params.width = size.first
             params.height = size.second
             params.gravity = Gravity.CENTER
             playerView.layoutParams = params
         }
+        applyVideoZoom()
     }
 
     internal fun setStats(value: Boolean) {
@@ -912,8 +944,9 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     companion object {
-        internal val ASPECTS = arrayOf("Fit", "Fill", "Stretch", "16:9", "4:3")
+        internal val ASPECTS = VideoScaleMode.entries.map(VideoScaleMode::label).toTypedArray()
         private const val EXTRA_LAUNCH = "streamLaunch"
+        private const val EXTRA_NETWORK_TAB = "playbackFromNetworkTab"
         private const val EXTRA_PRIVATE_LAUNCH = "privateStreamLaunch"
         private const val EXTRA_INDEX = "streamIndex"
         private const val EXTRA_POSITION = "streamPosition"
@@ -925,7 +958,8 @@ class PlayerActivity : AppCompatActivity() {
         private const val STATE_SHUFFLE = "savedShuffle"
         private const val STATE_REPEAT = "savedRepeat"
         private const val STATE_SPEED = "savedSpeed"
-        private const val STATE_ASPECT = "savedAspect"
+        private const val STATE_ASPECT = "savedAspect" // Legacy activity state.
+        private const val STATE_SCALE_MODE = "savedVideoScaleMode"
         private const val STATE_ZOOM = "savedVideoZoom"
         private const val MAX_VIDEO_ZOOM = 4f
         private const val STATE_LOCK = "savedLock"
@@ -942,11 +976,13 @@ class PlayerActivity : AppCompatActivity() {
             positionMs: Long,
             shuffle: Boolean,
             repeatMode: Int,
+            fromNetworkTab: Boolean = false,
         ) = Intent(context, PlayerActivity::class.java)
             .putExtra(EXTRA_LAUNCH, PlaybackLaunches.save(context, entries.filterNot { it.referencesVault(context) }))
             .putExtra(EXTRA_INDEX, startIndex)
             .putExtra(EXTRA_POSITION, positionMs)
             .putExtra(EXTRA_SHUFFLE, shuffle)
             .putExtra(EXTRA_REPEAT, repeatMode)
+            .putExtra(EXTRA_NETWORK_TAB, fromNetworkTab)
     }
 }

@@ -11,6 +11,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
@@ -56,6 +58,51 @@ class ControllerLayoutTest {
                 store.mutate { it.copy(settings = it.settings.copy(hiddenPlayerShortcuts = defaultHiddenPlayerShortcuts)) }
                 eventually(scenario) { "Rotate video" in visible(scenario) }
             }
+        }
+    }
+
+    @Test fun playerStyleSwitchPreservesFilenameAndTransportInBothOrientations() {
+        val runner = InstrumentationRegistry.getInstrumentation()
+        val ctx = runner.targetContext
+        val store = StreamStore.get(ctx)
+        val name = "A very long FiloraX filename that is ellipsized on narrow screens version sixteen final.mkv"
+        val file = File(ctx.cacheDir, "controller-style-fixture.mkv")
+        runner.context.assets.open("track-timing-fixture.mkv").use { input ->
+            file.outputStream().use { output -> input.copyTo(output) }
+        }
+        val previous = store.state.value.settings
+        val launch = PlayerActivity.intent(ctx, listOf(StreamEntry(url = android.net.Uri.fromFile(file).toString(), title = name)), 0, 0L, false, 0)
+        try {
+            ActivityScenario.launch<PlayerActivity>(launch).use { scenario ->
+                eventually(scenario) { it.controller != null }
+                for ((orientation, request, enabled) in listOf(
+                    Triple(Configuration.ORIENTATION_PORTRAIT, ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, false),
+                    Triple(Configuration.ORIENTATION_LANDSCAPE, ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, true),
+                )) {
+                    store.mutate { it.copy(settings = it.settings.copy(
+                        playerInteraction = it.settings.playerInteraction.copy(material3Controls = enabled),
+                    )) }
+                    scenario.onActivity { host ->
+                        host.controller?.pause()
+                        host.requestedOrientation = request
+                    }
+                    val style = if (enabled) "material3PlayerButton" else "classicPlayerButton"
+                    val paused = compose.onNode(hasContentDescription("Play") and hasTestTag(style), useUnmergedTree = true)
+                    eventually(scenario) { host ->
+                        host.resources.configuration.orientation == orientation && paused.isDisplayed()
+                    }
+                    val title = compose.onNode(hasText(name), useUnmergedTree = true)
+                    assertTrue("The filename must be visible", title.isDisplayed())
+                    assertTrue("The title has usable width", title.fetchSemanticsNode().boundsInWindow.width > 30f)
+                    paused.performClick()
+                    eventually(scenario) { it.controller?.playWhenReady == true }
+                    compose.onNode(hasContentDescription("Pause") and hasTestTag(style), useUnmergedTree = true).performClick()
+                    eventually(scenario) { it.controller?.playWhenReady == false }
+                }
+            }
+        } finally {
+            store.mutate { it.copy(settings = it.settings.copy(playerInteraction = previous.playerInteraction)) }
+            file.delete()
         }
     }
 

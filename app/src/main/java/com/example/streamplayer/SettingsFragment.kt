@@ -144,7 +144,7 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
 
     private fun toggle(preference: SettingsPreference, enabled: Boolean) = update { old ->
         when (preference) {
-            SettingsPreference.HIGH_CONTRAST -> old.copy(highContrastDark = enabled)
+            SettingsPreference.MATERIAL3_CONTROLS -> old.copy(playerInteraction = old.playerInteraction.copy(material3Controls = enabled))
             SettingsPreference.AUTOPLAY -> old.copy(autoplayNext = enabled)
             SettingsPreference.AUTO_PIP -> old.copy(autoPip = enabled)
             SettingsPreference.SEEK_BAR_PREVIEW -> old.copy(playerInteraction = old.playerInteraction.copy(seekBarPreview = enabled))

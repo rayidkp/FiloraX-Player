@@ -1,7 +1,6 @@
 package com.example.streamplayer
 
 import android.content.Intent
-import android.content.res.Configuration
 import android.net.Uri
 import android.view.View
 import android.view.ViewTreeObserver
@@ -38,8 +37,6 @@ class MainActivity : AppCompatActivity() {
     private var launchPendingUntil = 0L
     private var pausedForLaunch = false
     private var appliedPalette = "classic"
-    private var appliedHighContrast = false
-    private var appliedNightConfig = Configuration.UI_MODE_NIGHT_UNDEFINED
     private var paletteRecreationPosted = false
     override fun onCreate(savedInstanceState: Bundle?) {
         // A restored task from an earlier version may still reference the removed Samples screen.
@@ -51,18 +48,10 @@ class MainActivity : AppCompatActivity() {
         if (store.ready.value) delegate.localNightMode = appearanceNightMode(store.state.value.settings)
         super.onCreate(savedInstanceState)
         appliedPalette = StreamPalette.effective(store.state.value.settings.palette)
-        appliedHighContrast = store.state.value.settings.highContrastDark
-        appliedNightConfig = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
-        StreamPalette.apply(this, appliedPalette, appliedHighContrast)
+        StreamPalette.apply(this, appliedPalette)
         setContentView(R.layout.activity_shell)
         nav = findViewById(R.id.bottom_nav)
         StreamPalette.applyChrome(this, nav)
-        if (usesBlackShell()) {
-            val content = findViewById<android.view.ViewGroup>(android.R.id.content)
-            content.getChildAt(0)?.setBackgroundColor(android.graphics.Color.BLACK)
-            window.statusBarColor = android.graphics.Color.BLACK
-            window.navigationBarColor = android.graphics.Color.BLACK
-        }
         val firstFrame = window.decorView.viewTreeObserver
         firstFrame.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
@@ -186,12 +175,8 @@ class MainActivity : AppCompatActivity() {
         else -> AppCompatDelegate.MODE_NIGHT_YES
     }
 
-    private fun usesBlackShell(): Boolean = appliedHighContrast &&
-        appliedNightConfig == Configuration.UI_MODE_NIGHT_YES
-
     private fun needsPaletteUpdate(settings: AppSettings): Boolean =
-        StreamPalette.effective(settings.palette) != appliedPalette || settings.highContrastDark != appliedHighContrast ||
-            (settings.highContrastDark && appliedNightConfig != (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK))
+        StreamPalette.effective(settings.palette) != appliedPalette
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("primary_tab", when (selectedTab) {
@@ -251,8 +236,8 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.library_play).isVisible = home && openFolder == null
         findViewById<View>(R.id.tab_dock_container).apply {
             isVisible = !settings && !locked && openFolder == null
-            val surface = if (usesBlackShell()) android.graphics.Color.BLACK else
-                MaterialColors.getColor(this, if (home) MaterialR.attr.colorSurfaceContainerLowest else MaterialR.attr.colorSurface)
+            val surface = MaterialColors.getColor(this,
+                if (home) MaterialR.attr.colorSurfaceContainerLowest else MaterialR.attr.colorSurface)
             setBackgroundColor(surface)
             window.navigationBarColor = surface
             WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars =
@@ -308,7 +293,7 @@ class MainActivity : AppCompatActivity() {
         playEntries(listOf(entry))
     }
     fun playEntries(entries: List<StreamEntry>, startIndex: Int = 0, shuffle: Boolean = false,
-        repeatMode: Int = 0, offerResume: Boolean = true) {
+        repeatMode: Int = 0, offerResume: Boolean = true, fromNetworkTab: Boolean = false) {
         if (resumePrompt != null || SystemClock.elapsedRealtime() < launchPendingUntil || isFinishing) return
         val item = entries.getOrNull(startIndex) ?: return
         if (entries.any { !isOrdinaryEntry(it) }) {
@@ -321,7 +306,7 @@ class MainActivity : AppCompatActivity() {
             if (SystemClock.elapsedRealtime() < launchPendingUntil || isFinishing) return@launch
             // One video launch during the transition; resume prompts use a separate guard.
             launchPendingUntil = SystemClock.elapsedRealtime() + 1400L
-            startActivity(PlayerActivity.intent(this, entries, startIndex, whenMs, shuffle, repeatMode))
+            startActivity(PlayerActivity.intent(this, entries, startIndex, whenMs, shuffle, repeatMode, fromNetworkTab))
         }
         when {
             !offerResume || pos < 2000L || current.settings.resumeMode == "never" -> launch(0L)

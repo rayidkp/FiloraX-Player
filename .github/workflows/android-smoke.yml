@@ -1,8 +1,9 @@
 name: Android UI smoke
 on:
   workflow_dispatch:
+  workflow_call:
   push:
-    branches: ['streamplayer-v1.*']
+    branches: ['streamplayer-v1.*', '!streamplayer-v1.14-player-test']
 permissions:
   contents: read
 jobs:

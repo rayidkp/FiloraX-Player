@@ -549,7 +549,7 @@ class LocalFragment : Fragment() {
         c.contentResolver.query(base, cols, null, null, null)?.use { cur ->
             while (cur.moveToNext()) {
                 val url = ContentUris.withAppendedId(base, cur.getLong(0)).toString()
-                results.add(Row(StreamEntry(id = url, url = url, title = cur.getString(1).orEmpty().ifBlank { "Media" }),
+                results.add(Row(StreamEntry(id = url, url = url, title = fileName(cur.getString(1), if (Build.VERSION.SDK_INT < 29) cur.getString(5) else null)),
                     cur.getLong(2), cur.getLong(3) * 1000, video,
                     cur.getString(5).orEmpty().let { if (Build.VERSION.SDK_INT >= 29) it.trim('/') + "/" else it.substringBeforeLast('/', "").trim('/') + "/" },
                     cur.getLong(4),
@@ -601,8 +601,20 @@ class LocalFragment : Fragment() {
             }.getOrNull()
             else -> null
         }
-        return Row(entry.copy(title = entry.title.ifBlank { name ?: uri.lastPathSegment ?: "Media" }),
+        return Row(entry.copy(title = fileName(name, entry.title, documentName(uri))),
             meta.first, meta.second, video || resolution.isNotEmpty(), "Picked files/", bytes, resolution, storageFolder = folder)
+    }
+
+    private fun fileName(vararg candidates: String?): String = candidates.firstNotNullOfOrNull { value ->
+        value?.substringAfterLast('/')?.trim()?.takeIf(String::isNotEmpty)
+    } ?: "Video"
+
+    private fun documentName(uri: Uri): String? {
+        val segment = uri.lastPathSegment?.substringAfterLast('/')?.trim().orEmpty()
+        if (uri.scheme == "file") return segment
+        // Document URIs may end in an opaque numeric ID rather than the filename.
+        return segment.takeIf { it.substringAfterLast(':').any { char -> !char.isDigit() } }
+            ?.substringAfterLast(':')
     }
 
     private fun hasVideoAccess(context: Context): Boolean = when {
@@ -649,7 +661,7 @@ class LocalFragment : Fragment() {
             holder.root.setOnClickListener { activateRow(this, row) }
             holder.root.setOnLongClickListener { adapter === this && selectRow(row) }
             holder.root.isFocusable = false
-            holder.title.text = row.item.title
+            holder.title.text = row.item.title.ifBlank { if (row.members == null) "Video" else "Folder" }
             val seconds = row.duration / 1000
             val durationText = if (seconds >= 3600) String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
                 else String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60)
@@ -783,7 +795,7 @@ class LocalFragment : Fragment() {
             card.strokeWidth = dp(1)
             card.setStrokeColor(localStroke(card))
             root.addView(card, FrameLayout.LayoutParams(-1, -2))
-            card.addView(content)
+            card.addView(content, FrameLayout.LayoutParams(-1, -2))
             val ripple = ColorStateList.valueOf(
                 androidx.core.graphics.ColorUtils.setAlphaComponent(
                     MaterialColors.getColor(card, MaterialR.attr.colorOnSurface), 42))
@@ -854,14 +866,19 @@ class LocalFragment : Fragment() {
             content.gravity = if (grid) Gravity.START else Gravity.CENTER_VERTICAL
             content.setPaddingRelative(dp(if (folder || detail) 2 else 14), dp(5), dp(8), dp(5))
             labels.setPaddingRelative(if (grid) 0 else dp(12), if (grid) dp(7) else 0, 0, 0)
-            val previewWidth = ((resources.configuration.screenWidthDp - 60) * .45f).toInt().coerceIn(96, 160)
-            art.layoutParams = if (detail) LinearLayout.LayoutParams(dp(previewWidth), dp((previewWidth * .625f).toInt()))
+            // Budget the preview against the actual row. A fixed minimum based on
+            // screen width can use up a narrow window before the title gets measured.
+            val rowWidth = (grid.width - grid.paddingLeft - grid.paddingRight)
+                .takeIf { it > 0 } ?: dp(resources.configuration.screenWidthDp)
+            val previewWidth = (rowWidth * .42f).toInt().coerceIn(1, dp(160))
+            art.layoutParams = if (detail) LinearLayout.LayoutParams(previewWidth, (previewWidth * .625f).toInt().coerceAtLeast(1))
                 else if (grid) LinearLayout.LayoutParams(-1, dp(88))
                 else if (folder) LinearLayout.LayoutParams(dp(104), dp(78))
                 else LinearLayout.LayoutParams(dp(58), dp(46))
             labels.layoutParams = if (grid) LinearLayout.LayoutParams(-1, -2) else LinearLayout.LayoutParams(0, -2, 1f)
+            title.visibility = View.VISIBLE
             title.maxLines = 2
-            title.ellipsize = if (detail) TextUtils.TruncateAt.END else null
+            title.ellipsize = TextUtils.TruncateAt.END
             title.textSize = if (folder) 17f else 16f
             title.typeface = Typeface.create(if (folder) "sans-serif" else "sans-serif-medium", Typeface.NORMAL)
         }

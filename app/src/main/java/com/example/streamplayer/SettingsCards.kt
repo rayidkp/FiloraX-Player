@@ -25,9 +25,9 @@ internal enum class SettingsSection(
     @DrawableRes val icon: Int,
     val preferences: List<SettingsPreference>,
 ) {
-    APPEARANCE("Appearance", "Theme, color palette", R.drawable.ic_settings_appearance, listOf(SettingsPreference.THEME, SettingsPreference.PALETTE, SettingsPreference.HIGH_CONTRAST)),
+    APPEARANCE("Appearance", "Theme, color palette", R.drawable.ic_settings_appearance, listOf(SettingsPreference.THEME, SettingsPreference.PALETTE)),
     PLAYBACK("Player", "Controls, playback, orientation", R.drawable.ic_settings_playback,
-        listOf(SettingsPreference.SEEK_BAR_PREVIEW, SettingsPreference.GESTURES, SettingsPreference.PLAYER_SHORTCUTS, SettingsPreference.RESUME,
+        listOf(SettingsPreference.MATERIAL3_CONTROLS, SettingsPreference.SEEK_BAR_PREVIEW, SettingsPreference.GESTURES, SettingsPreference.PLAYER_SHORTCUTS, SettingsPreference.RESUME,
             SettingsPreference.DEFAULT_SPEED, SettingsPreference.AUTOPLAY, SettingsPreference.AUTO_PIP,
             SettingsPreference.BACKGROUND, SettingsPreference.REMEMBER_SELECTIONS,
             SettingsPreference.ORIENTATION)),
@@ -47,7 +47,7 @@ internal enum class SettingsSection(
 internal enum class SettingsPreference(val label: String, val toggle: Boolean = false) {
     THEME("Theme"),
     PALETTE("Color palette"),
-    HIGH_CONTRAST("AMOLED Black", true),
+    MATERIAL3_CONTROLS("Material 3 player controls", true),
     PLAYER_SHORTCUTS("Player controls"),
     SEEK_BAR_PREVIEW("Seek-bar preview", true),
     GESTURES("Gestures"),
@@ -77,6 +77,7 @@ internal enum class SettingsPreference(val label: String, val toggle: Boolean = 
     RESET_SETTINGS("Reset settings");
 
     fun summary(value: AppSettings): String = when (this) {
+        MATERIAL3_CONTROLS -> if (value.playerInteraction.material3Controls) "Themed buttons" else "Classic controls"
         THEME -> value.theme.replaceFirstChar { it.uppercase() }
         PALETTE -> playerPaletteLabels[value.palette] ?: "Classic"
         RESUME -> when (value.resumeMode) { "always" -> "Always"; "never" -> "Never"; else -> "Ask" }
@@ -93,7 +94,7 @@ internal enum class SettingsPreference(val label: String, val toggle: Boolean = 
     }
 
     fun isChecked(value: AppSettings): Boolean = when (this) {
-        HIGH_CONTRAST -> value.highContrastDark
+        MATERIAL3_CONTROLS -> value.playerInteraction.material3Controls
         AUTOPLAY -> value.autoplayNext
         AUTO_PIP -> value.autoPip
         SEEK_BAR_PREVIEW -> value.playerInteraction.seekBarPreview

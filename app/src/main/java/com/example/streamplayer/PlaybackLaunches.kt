@@ -13,6 +13,8 @@ internal object PlaybackLaunches {
     private val uuidPattern = Regex("[a-f0-9-]{36}")
 
     @Volatile var activeId: String? = null
+    // In-memory only: notification reconnects keep the active tab's controls; history/playlist don't.
+    @Volatile var activeNetworkMediaId: String? = null
 
     @Synchronized
     fun save(context: Context, entries: List<StreamEntry>): String? = runCatching {

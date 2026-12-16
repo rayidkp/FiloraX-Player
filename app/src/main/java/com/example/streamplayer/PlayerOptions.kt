@@ -28,20 +28,24 @@ internal class PlayerOptions(
         val p = host.controller ?: return
         val isLockedFolder = host.isPrivatePlayback
         val loaded = p.currentMediaItem != null
+        val network = host.networkTabPlayback
+        val onOverlay = host.mainPlaybackShortcuts()
         val stream = p.currentMediaItem?.toStreamEntry()?.url?.let { Uri.parse(it).scheme }
             ?.lowercase() in setOf("https", "http")
         val canSelect = p.isCommandAvailable(Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS)
         val video = buildList {
-            if (loaded && canSelect && VideoVariantSelection.available(p.currentTracks).size > 1) {
+            if (!network && loaded && canSelect && VideoVariantSelection.available(p.currentTracks).size > 1) {
                 val label = if (stream) "Streaming quality" else "Video quality"
                 add(action(label, true) { selectTrack(label, C.TRACK_TYPE_VIDEO) })
             }
             add(action("Aspect ratio", true) {
                 host.dialog("Aspect ratio", PlayerActivity.ASPECTS, host.aspect, host::setAspect)
             })
-            add(action(if (host.aspect == 1) "Fit to screen" else "Fill screen") { host.cycleScreenFit() })
+            if (!network && "aspect" !in onOverlay) {
+                add(action(if (host.fillsScreen) "Fit to screen" else "Fill screen") { host.cycleScreenFit() })
+            }
             if (loaded) add(action("Reset zoom") { host.resetVideoZoom() })
-            add(action("Rotate video") { host.rotatePlayback() })
+            if ("rotate" !in onOverlay) add(action("Rotate video") { host.rotatePlayback() })
             add(action("Follow device rotation") { host.followDeviceRotation() })
             if (loaded && !isLockedFolder) {
                 add(action(if (host.showStats) "Hide stats" else "Show stats") { host.setStats(!host.showStats) })
@@ -49,38 +53,38 @@ internal class PlayerOptions(
         }
         val audio = buildList {
             if (p.currentTracks.hasSupportedType(C.TRACK_TYPE_AUDIO)) {
-                if (canSelect) add(action("Audio track", true) { selectTrack("Audio track", C.TRACK_TYPE_AUDIO) })
+                if (!network && canSelect && "audio" !in onOverlay) {
+                    add(action("Audio track", true) { selectTrack("Audio track", C.TRACK_TYPE_AUDIO) })
+                }
                 add(action("Equalizer", true) { this@PlayerOptions.audio() })
-                add(action(if (p.volume <= 0.001f) "Unmute" else "Mute") { toggleMute() })
+                if ("mute" !in onOverlay) add(action(if (p.volume <= 0.001f) "Unmute" else "Mute") { toggleMute() })
             }
             val subtitleTracks = canSelect && p.currentTracks.hasSupportedType(C.TRACK_TYPE_TEXT)
-            if (loaded && (!isLockedFolder || subtitleTracks)) {
+            val subtitleSelectorAvailable = loaded && (!isLockedFolder || subtitleTracks)
+            if (!network && "subtitles" !in onOverlay && subtitleSelectorAvailable) {
                 val label = if (subtitleTracks) "Subtitle track" else "Subtitle options"
                 add(action(label, true) { selectTrack(label, C.TRACK_TYPE_TEXT) })
-                if (subtitleTracks) add(action("Subtitle style", true) { subtitles.styleDialog() })
             }
-            if (loaded && !isLockedFolder) {
-                add(action("Open subtitle file", true) { host.browseSubtitles() })
-                subtitles.delayControl()?.let { delay ->
-                    add(action("Subtitle delay", true) { AudioTrackPicker.showDelay(host, delay) })
-                }
-            }
+            if (loaded && subtitleTracks) add(action("Subtitle style", true) { subtitles.styleDialog() })
+            // Import, search, translation and delay are exposed by the subtitle selector itself.
         }
         val playback = buildList {
             if (loaded) {
-                add(action("Speed", true) { setSpeed() })
-                add(action("Repeat", true) { selectRepeat() })
+                if (!network && "speed" !in onOverlay) add(action("Speed", true) { setSpeed() })
+                if (!network && "repeat" !in onOverlay) add(action("Repeat", true) { selectRepeat() })
                 add(action("Sleep timer", true) { sleep() })
             }
-            if (p.mediaItemCount > 1 && !isLockedFolder) {
-                add(action("Queue", true) { host.showQueue() })
-                add(action(if (p.shuffleModeEnabled) "Disable shuffle" else "Enable shuffle") { host.toggleShuffle() })
+            if (!network && !isLockedFolder && p.mediaItemCount > 1) {
+                if ("queue" !in onOverlay) add(action("Queue", true) { host.showQueue() })
+                if ("shuffle" !in onOverlay) {
+                    add(action(if (p.shuffleModeEnabled) "Disable shuffle" else "Enable shuffle") { host.toggleShuffle() })
+                }
             }
-            add(action("Lock controls") { host.setScreenLock(true) })
-            if (loaded && host.hasPip() && p.videoSize.width > 0) {
+            if ("lock" !in onOverlay) add(action("Lock controls") { host.setScreenLock(true) })
+            if ("pip" !in onOverlay && loaded && host.hasPip() && p.videoSize.width > 0) {
                 add(action("Picture-in-picture") { host.startPip() })
             }
-            if (!isLockedFolder) {
+            if ("background" !in onOverlay && !isLockedFolder) {
                 add(action(if (host.backgroundPlaybackEnabled) "Turn off background playback" else "Background playback") {
                     host.toggleBackgroundPlayback()
                 })
@@ -98,6 +102,35 @@ internal class PlayerOptions(
                 CurrentPlaybackInfo.show(host, p)
             } else null,
         )
+    }
+
+    fun showStreamingTracks() {
+        val p = host.controller ?: return
+        if (!host.networkTabPlayback || host.isPrivatePlayback) return
+        val itemId = p.currentMediaItem?.mediaId
+        val itemIndex = p.currentMediaItemIndex
+        val choices = buildList<Pair<String, () -> Unit>> {
+            if (itemId != null && p.isCommandAvailable(Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS)) {
+                val variants = VideoVariantSelection.available(p.currentTracks)
+                if (variants.size > 1) {
+                    val quality = variants.getOrNull(VideoVariantSelection.selectedIndex(p, variants) - 1)?.label ?: "Auto"
+                    add("Quality · $quality" to { selectTrack("Streaming quality", C.TRACK_TYPE_VIDEO) })
+                }
+                if (p.currentTracks.hasSupportedType(C.TRACK_TYPE_AUDIO)) {
+                    add("Audio" to { selectTrack("Audio track", C.TRACK_TYPE_AUDIO) })
+                }
+            }
+            if (itemId != null) add("Subtitles" to { selectTrack("Subtitle track", C.TRACK_TYPE_TEXT) })
+        }
+        val dialog = MaterialAlertDialogBuilder(host).setTitle("Streaming tracks")
+            .setNegativeButton(android.R.string.cancel, null)
+        if (choices.isEmpty()) dialog.setMessage("Tracks aren’t available yet.")
+        else dialog.setItems(choices.map { it.first }.toTypedArray()) { _, index ->
+            if (host.controller === p && host.networkTabPlayback && p.currentMediaItem?.mediaId == itemId &&
+                p.currentMediaItemIndex == itemIndex
+            ) choices[index].second()
+        }
+        dialog.show()
     }
 
     private fun action(label: String, opensPanel: Boolean = false, run: () -> Unit) =

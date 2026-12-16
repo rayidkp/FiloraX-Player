@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -72,7 +73,7 @@ fun PlayerButton(
         FilledTonalIconButton(
             onClick = { if (!isLongPressClicked) currentClick(); isLongPressClicked = false },
             enabled = isEnabled,
-            modifier = modifier.size(40.dp),
+            modifier = modifier.size(40.dp).testTag("material3PlayerButton"),
             interactionSource = interactionSource,
             content = content
         )
@@ -92,7 +93,7 @@ fun PlayerButton(
             IconButton(
                 onClick = { if (!isLongPressClicked) currentClick(); isLongPressClicked = false },
                 enabled = isEnabled,
-                modifier = modifier,
+                modifier = modifier.testTag("classicPlayerButton"),
                 interactionSource = interactionSource,
                 colors = IconButtonDefaults.iconButtonColors().copy(containerColor = containerColor),
                 content = content,

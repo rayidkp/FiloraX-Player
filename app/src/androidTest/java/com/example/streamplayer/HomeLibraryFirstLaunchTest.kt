@@ -118,6 +118,15 @@ class HomeLibraryFirstLaunchTest {
                     assertFalse("Folder hides the main navigation dock", host.findViewById<View>(R.id.tab_dock_container).isShown)
                     assertTrue("Folder shows its Play action", descendants(host.window.decorView)
                         .any { it.isShown && it.contentDescription == "Play folder" })
+                    val filename = descendants(host.window.decorView).filterIsInstance<TextView>()
+                        .first { it.isShown && it.text.toString() == videoName }
+                    val bounds = android.graphics.Rect()
+                    assertTrue("The filename must occupy visible space, not just exist in the view tree",
+                        filename.getGlobalVisibleRect(bounds) && bounds.width() > 0 && bounds.height() > 0)
+                    val titleLayout = requireNotNull(filename.layout)
+                    assertTrue("The row must render filename characters alongside its thumbnail",
+                        titleLayout.lineCount > 0 && titleLayout.getLineWidth(0) > 0f &&
+                            titleLayout.getEllipsisCount(0) < titleLayout.getLineEnd(0))
                     val newFileCard = cardForLabel(host, videoName)
                     assertTrue("A video row must not reuse the outgoing folder ripple",
                         newFileCard !== oldFolderCard)
