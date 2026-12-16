@@ -292,7 +292,7 @@ internal class PlayerChrome(
         if (item.mediaId != scrubMediaId) { clearFramePreview(); return }
         val fraction = value.toFloat() / percent
         val uri = item.requestedEntry()?.url?.let(android.net.Uri::parse) ?: item.localConfiguration?.uri
-        framePreview.show(bar, fraction, (scrubDuration * fraction).toLong(), uri)
+        framePreview.show(bar, fraction, (scrubDuration * fraction).toLong(), uri, HlsPreviewCatalog.forItem(item.mediaId))
         previewShown = true
     }
     private fun clearFramePreview() {

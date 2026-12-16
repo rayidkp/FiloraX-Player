@@ -23,6 +23,7 @@ import androidx.media3.effect.Presentation
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.inspector.frame.FrameExtractor
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
-/** Uses only already-authorized ordinary local media; never fetches or writes thumbnails to disk. */
+/** Local frames or explicitly advertised public HLS images, never persisted to disk. */
 @OptIn(UnstableApi::class)
 internal class SeekBarFramePreview(private val host: PlayerActivity, private val controls: FrameLayout) {
     private data class FrameKey(val uri: Uri, val positionMs: Long)
@@ -46,6 +47,9 @@ internal class SeekBarFramePreview(private val host: PlayerActivity, private val
     private var preferMedia3 = false
     private var extractionSource: Uri? = null
     private var extraction: FrameExtractor? = null
+    private val hls by lazy { HlsPreviewReader() }
+    private var hlsRequest: Job? = null
+    private var hlsKey: Pair<HlsPreviewTarget, Long>? = null
     private val relative = IntArray(2)
     private val origin = IntArray(2)
     private val caption = TextView(host).apply {
@@ -100,7 +104,9 @@ internal class SeekBarFramePreview(private val host: PlayerActivity, private val
         }
     }
 
-    fun show(anchor: SeekBar, seekFraction: Float, timeMs: Long, playbackUri: Uri?) {
+    fun show(
+        anchor: SeekBar, seekFraction: Float, timeMs: Long, playbackUri: Uri?, network: HlsPreviewTarget? = null,
+    ) {
         if (!active) { active = true; visibleSession++ }
         bubble.visibility = View.VISIBLE
         caption.text = formatPlayerTime(timeMs)
@@ -118,6 +124,7 @@ internal class SeekBarFramePreview(private val host: PlayerActivity, private val
                 requests.trySend(Request(visibleSession, key))
             }
         }
+        showNetwork(network.takeIf { key == null }, timeMs)
         anchor.getLocationOnScreen(relative)
         controls.getLocationOnScreen(origin)
         val thumbCenter = if (anchor.layoutDirection == View.LAYOUT_DIRECTION_RTL) 1f - seekFraction else seekFraction
@@ -125,6 +132,27 @@ internal class SeekBarFramePreview(private val host: PlayerActivity, private val
             (anchor.width - anchor.paddingLeft - anchor.paddingRight) * thumbCenter
         bubble.translationX = (x - dp(73)).coerceIn(dp(8).toFloat(), (controls.width - dp(154)).coerceAtLeast(dp(8)).toFloat())
         updateY(anchor)
+    }
+
+    private fun showNetwork(target: HlsPreviewTarget?, time: Long) {
+        val next = target?.let { it to time.coerceAtLeast(0) / 400L }
+        if (next == hlsKey) return
+        val previous = hlsKey
+        hlsKey = next
+        hlsRequest?.cancel()
+        hlsRequest = null
+        if (next == null) {
+            if (current == null && previous != null) display(null)
+            return
+        }
+        if (previous == null || abs(previous.second - next.second) > 4 || previous.first.playlist != next.first.playlist) {
+            display(null)
+        }
+        hlsRequest = host.lifecycleScope.launch {
+            delay(120)
+            val ready = hls.image(next.first, time)
+            if (active && hlsKey == next) display(ready)
+        }
     }
 
     private var anchored: SeekBar? = null
@@ -146,6 +174,10 @@ internal class SeekBarFramePreview(private val host: PlayerActivity, private val
         active = false
         visibleSession++
         current = null
+        hlsRequest?.cancel()
+        hlsRequest = null
+        if (hlsKey != null) hls.clear()
+        hlsKey = null
         anchored = null
         closeExtractor()
         bubble.visibility = View.GONE

@@ -140,6 +140,7 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         serviceScope.cancel()
+        HlsPreviewCatalog.clear()
         if (::engine.isInitialized) {
             writeBookmark(force = true)
             effects.release()
@@ -202,6 +203,9 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onEvents(player: Player, events: Player.Events) {
+            if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                HlsPreviewCatalog.refresh(player)
+            }
             if (!trackSelectionPending ||
                 !events.containsAny(Player.EVENT_TRACKS_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION) ||
                 player.currentTracks.groups.isEmpty()
