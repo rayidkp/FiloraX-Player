@@ -8,10 +8,10 @@ import android.os.Build
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Base64
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewConfiguration
 import android.view.inspector.WindowInspector
 import android.widget.TextView
 import com.google.android.material.card.MaterialCardView
@@ -258,25 +258,33 @@ class HomeLibraryFirstLaunchTest {
 
     private fun longPressLabel(scenario: ActivityScenario<MainActivity>, label: String) {
         val coordinates = FloatArray(2)
-        val downTime = SystemClock.uptimeMillis()
-        fun dispatch(host: MainActivity, action: Int) {
-            val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, coordinates[0], coordinates[1], 0)
-            try { host.dispatchTouchEvent(event) } finally { event.recycle() }
-        }
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
         scenario.onActivity { host ->
             val target = descendants(host.window.decorView).filterIsInstance<TextView>()
                 .first { it.isShown && it.text.toString() == label }
-            val xy = IntArray(2).also(target::getLocationInWindow)
+            val bounds = android.graphics.Rect()
+            assertTrue("Long-press target must be visible", target.getGlobalVisibleRect(bounds))
+            val xy = IntArray(2).also(target::getLocationOnScreen)
             coordinates[0] = xy[0] + target.width / 2f
             coordinates[1] = xy[1] + target.height / 2f
-            dispatch(host, MotionEvent.ACTION_DOWN)
         }
-        SystemClock.sleep(ViewConfiguration.getLongPressTimeout().toLong() + 150L)
-        scenario.onActivity { dispatch(it, MotionEvent.ACTION_UP) }
-        waitUntil {
-            var active = false
-            scenario.onActivity { active = "1/1 Selected" in text(it.window.decorView) }
-            active
+        val downTime = SystemClock.uptimeMillis()
+        fun inject(action: Int) {
+            val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action,
+                coordinates[0], coordinates[1], 0).apply { source = InputDevice.SOURCE_TOUCHSCREEN }
+            try {
+                assertTrue("Touch event $action must be accepted", instrumentation.uiAutomation.injectInputEvent(event, true))
+            } finally { event.recycle() }
+        }
+        inject(MotionEvent.ACTION_DOWN)
+        try {
+            waitUntil {
+                var active = false
+                scenario.onActivity { active = "1/1 Selected" in text(it.window.decorView) }
+                active
+            }
+        } finally {
+            inject(MotionEvent.ACTION_UP)
         }
     }
 

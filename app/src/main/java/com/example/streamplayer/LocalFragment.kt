@@ -20,6 +20,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
@@ -194,16 +195,27 @@ class LocalFragment : Fragment() {
             private var pressedCard: MaterialCardView? = null
             private var downX = 0f
             private var downY = 0f
+            private var pendingHold: Runnable? = null
+            private var consumedHold = false
 
             private fun endFeedback() {
+                pendingHold?.let { removeCallbacks(it) }
+                pendingHold = null
                 pressedCard?.isPressed = false
                 pressedCard = null
+            }
+
+            private fun cancelChildPress(downTime: Long, inputSource: Int) {
+                val cancel = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(),
+                    MotionEvent.ACTION_CANCEL, downX, downY, 0).apply { source = inputSource }
+                try { super.dispatchTouchEvent(cancel) } finally { cancel.recycle() }
             }
 
             override fun dispatchTouchEvent(event: MotionEvent): Boolean {
                 val action = event.actionMasked
                 if (action == MotionEvent.ACTION_DOWN) {
                     endFeedback()
+                    consumedHold = false
                     touchSequence++
                     libraryTouchActive = true
                     downX = event.x
@@ -211,7 +223,7 @@ class LocalFragment : Fragment() {
                     val index = pointToPosition(downX.toInt(), downY.toInt()) - firstVisiblePosition
                     val row = if (index in 0 until childCount) getChildAt(index) else null
                     val card = (row?.tag as? Holder)?.card
-                    if (card != null) {
+                    if (row != null && card != null) {
                         card.getDrawingRect(bounds)
                         offsetDescendantRectToMyCoords(card, bounds)
                         pressedCard = card
@@ -220,6 +232,23 @@ class LocalFragment : Fragment() {
                             (downY - bounds.top).coerceIn(0f, card.height.toFloat()),
                         )
                         card.isPressed = true
+                        if (row.isLongClickable) {
+                            val start = event.downTime
+                            val source = event.source
+                            val sequence = touchSequence
+                            val hold = Runnable {
+                                if (touchSequence != sequence || pressedCard !== card || row.parent !== this ||
+                                    this@LocalFragment.adapter !== rows) return@Runnable
+                                // The grid owns row press feedback and stationary holds. Cancel the underlying
+                                // child gesture so lifting after selection cannot replay its ordinary click.
+                                cancelChildPress(start, source)
+                                consumedHold = true
+                                pendingHold = null
+                                row.performLongClick()
+                            }
+                            pendingHold = hold
+                            postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
+                        }
                     }
                 } else if (action == MotionEvent.ACTION_MOVE) {
                     val dx = event.x - downX
@@ -229,12 +258,12 @@ class LocalFragment : Fragment() {
                     action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                     endFeedback()
                 }
-                val handled = super.dispatchTouchEvent(event)
+                val handled = if (consumedHold) true else super.dispatchTouchEvent(event)
                 if (!handled && action == MotionEvent.ACTION_DOWN) endFeedback()
                 if ((!handled && action == MotionEvent.ACTION_DOWN) ||
                     action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                     val sequence = touchSequence
-                    // Navigation stays with AbsListView. Its delayed click must finish before a refresh.
+                    // Let any framework click finish before a deferred refresh can replace the row.
                     postDelayed({
                         if (sequence == touchSequence && this@LocalFragment.adapter === rows) {
                             libraryTouchActive = false

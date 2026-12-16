@@ -72,9 +72,19 @@ class NetworkTabControllerTest {
                     val tracks = "Streaming tracks"
                     // Wait for the actual a11y target; if the real controls timed out, a
                     // tap away from the transport buttons reveals them without pausing.
-                    if (!hasNode(description = tracks)) {
+                    var nextReveal = SystemClock.elapsedRealtime() + 350L
+                    await(12_000L, tracks) {
+                        if (hasNode(description = tracks)) return@await true
+                        if (waitForEmulatorSystemUi()) {
+                            nextReveal = SystemClock.elapsedRealtime() + 350L
+                            return@await false
+                        }
+                        val elapsed = SystemClock.elapsedRealtime()
+                        if (elapsed < nextReveal) return@await false
+                        nextReveal = elapsed + 1_200L
                         runner.runOnMainSync {
                             val content = requireNotNull(upstream).window.decorView
+                            if (!content.hasWindowFocus()) return@runOnMainSync
                             val now = SystemClock.uptimeMillis()
                             for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
                                 val tap = android.view.MotionEvent.obtain(
@@ -83,8 +93,8 @@ class NetworkTabControllerTest {
                                 try { content.dispatchTouchEvent(tap) } finally { tap.recycle() }
                             }
                         }
+                        false
                     }
-                    await(8_000L, tracks) { hasNode(description = tracks) }
                     assertTrue("Network title should show the filename without query credentials",
                         hasNode(text = "fixture.m3u8"))
                     assertFalse(texts().any { it.contains("fixture=1") })
@@ -183,13 +193,27 @@ class NetworkTabControllerTest {
         throw AssertionError("Timed out waiting for $target")
     }
 
-    private fun nodes(): List<AccessibilityNodeInfo> = buildList {
+    // The stock Android app-ANR dialog may be hosted by the framework ("android"),
+    // not by the unresponsive process. Require both its system window and exact title.
+    private fun waitForEmulatorSystemUi(): Boolean {
+        val root = device.rootInActiveWindow ?: return false
+        if (root.packageName?.toString() !in setOf("android", "com.android.systemui")) return false
+        val dialog = nodes(root)
+        if (dialog.none {
+                it.text?.toString()?.replace('’', '\'') == "System UI isn't responding"
+            }
+        ) return false
+        return dialog.firstOrNull { it.text?.toString() == "Wait" && it.isClickable }
+            ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+    }
+
+    private fun nodes(root: AccessibilityNodeInfo? = device.rootInActiveWindow): List<AccessibilityNodeInfo> = buildList {
         fun visit(node: AccessibilityNodeInfo?) {
             if (node == null) return
             if (node.isVisibleToUser) add(node)
             for (i in 0 until node.childCount) visit(node.getChild(i))
         }
-        visit(device.rootInActiveWindow)
+        visit(root)
     }
 
     private fun AccessibilityNodeInfo.matches(text: String?, description: String?) =

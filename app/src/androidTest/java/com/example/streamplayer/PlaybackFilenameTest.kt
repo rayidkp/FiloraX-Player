@@ -7,6 +7,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.graphics.Rect
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.provider.MediaStore
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
@@ -26,7 +29,7 @@ class PlaybackFilenameTest {
         assumeTrue(Build.VERSION.SDK_INT >= 29)
         val runner = InstrumentationRegistry.getInstrumentation()
         val context = runner.targetContext
-        val title = "FiloraX external filename ${System.nanoTime()}.mkv"
+        val title = "Shared-${System.nanoTime().toString().takeLast(8)}.mkv"
         val resolver = context.contentResolver
         val uri = requireNotNull(resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
             ContentValues().apply {
@@ -37,7 +40,9 @@ class PlaybackFilenameTest {
             },
         ))
         try {
-            runner.context.assets.open("external-title-fixture.mkv").use { fixture ->
+            val assetName = if (runner.context.assets.list("").orEmpty().contains("external-title-fixture.mkv"))
+                "external-title-fixture.mkv" else "track-timing-fixture.mkv"
+            runner.context.assets.open(assetName).use { fixture ->
                 requireNotNull(resolver.openOutputStream(uri)).use { fixture.copyTo(it) }
             }
             resolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
@@ -58,26 +63,45 @@ class PlaybackFilenameTest {
                         }
                         player != null
                     })
-                    val bounds = Rect()
-                    fun hasFilename(): Boolean = runner.uiAutomation.rootInActiveWindow
-                        ?.findAccessibilityNodeInfosByText(expected).orEmpty().any {
+                    var seenLabels = emptyList<String>()
+                    fun readNodes(root: AccessibilityNodeInfo?): List<AccessibilityNodeInfo> {
+                        if (root == null) return emptyList()
+                        return listOf(root) + (0 until root.childCount).flatMap { readNodes(root.getChild(it)) }
+                    }
+                    fun hasFilename(): Boolean {
+                        val nodes = readNodes(runner.uiAutomation.rootInActiveWindow)
+                        seenLabels = nodes.mapNotNull { (it.text ?: it.contentDescription)?.toString() }.take(30)
+                        val bounds = Rect()
+                        return nodes.any {
                             it.getBoundsInScreen(bounds)
                             it.isVisibleToUser && it.text?.toString() == expected && bounds.width() > 25
                         }
-                    if (!waitFor(2_000L, ::hasFilename)) {
-                        runner.runOnMainSync {
-                            val decor = requireNotNull(player).window.decorView
-                            val now = SystemClock.uptimeMillis()
-                            for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
-                                val tap = android.view.MotionEvent.obtain(
-                                    now, now, action, decor.width / 2f, decor.height / 3f, 0,
-                                )
-                                try { decor.dispatchTouchEvent(tap) } finally { tap.recycle() }
+                    }
+                    var shown = waitFor(1_500L, ::hasFilename)
+                    for (attempt in 0..2) {
+                        if (shown) break
+                        if ("Back" !in seenLabels) {
+                            // Inject a real touchscreen tap after the player gets focus. A direct
+                            // dispatch can miss Compose while the window is still transitioning.
+                            val position = IntArray(2)
+                            runner.runOnMainSync {
+                                val view = requireNotNull(player).window.decorView
+                                view.getLocationOnScreen(position)
+                                position[0] += view.width / 2
+                                position[1] += view.height / 3
+                            }
+                            val down = SystemClock.uptimeMillis()
+                            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                                val tap = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                                    position[0].toFloat(), position[1].toFloat(), 0).apply {
+                                    source = InputDevice.SOURCE_TOUCHSCREEN
+                                }
+                                try { runner.uiAutomation.injectInputEvent(tap, true) } finally { tap.recycle() }
                             }
                         }
+                        shown = waitFor(2_500L, ::hasFilename)
                     }
-                    assertTrue("Playback controls must display the provider filename in a visible title",
-                        waitFor(10_000L, ::hasFilename))
+                    assertTrue("Playback controls must display '$expected'; visible UI: $seenLabels", shown)
                 } finally {
                     runner.runOnMainSync { player?.finish() }
                     runner.waitForIdleSync()

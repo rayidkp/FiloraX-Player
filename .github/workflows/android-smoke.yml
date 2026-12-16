@@ -39,14 +39,14 @@ jobs:
           fi
           test -x "$tools/sdkmanager"
           export PATH="$sdk/emulator:$sdk/platform-tools:$PATH"
-          image='system-images;android-34;google_apis;x86_64'
+          image='system-images;android-34;default;x86_64'
           "$tools/sdkmanager" --sdk_root="$sdk" --install 'emulator' 'platform-tools' "$image"
           export ANDROID_AVD_HOME="$RUNNER_TEMP/streamplayer-avd"
           mkdir -p "$ANDROID_AVD_HOME"
           "$tools/avdmanager" create avd --force --name streamplayer_test --package "$image" --device pixel_6 </dev/null
           test -f "$ANDROID_AVD_HOME/streamplayer_test.ini"
           emulator -list-avds | grep -Fx streamplayer_test
-          nohup emulator -avd streamplayer_test -no-window -no-audio -no-snapshot -gpu swiftshader > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          nohup emulator -avd streamplayer_test -no-window -no-audio -no-snapshot -no-boot-anim -cores 4 -memory 4096 -gpu swiftshader > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator_pid=$!
           sleep 5
           kill -0 "$emulator_pid" || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
@@ -95,6 +95,8 @@ jobs:
           mkdir -p app/build/outputs/androidTest-results
           "$adb" logcat -G 16M || true
           "$adb" logcat -c || true
+          # Give the launcher a moment to settle before exercising fullscreen playback.
+          sleep 5
           "$adb" shell am instrument -w -r -e class com.example.streamplayer.NetworkTabControllerTest#networkTabOpensCompactControlsAndActualAdaptiveTracks com.filorax.player.test/androidx.test.runner.AndroidJUnitRunner \
             | tee app/build/outputs/androidTest-results/streaming-instrumentation.txt
           "$adb" logcat -d -t 6000 > app/build/outputs/androidTest-results/streaming-logcat.txt || true
