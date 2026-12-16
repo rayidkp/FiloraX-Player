@@ -14,6 +14,9 @@ import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
+import dev.anilbeesetti.nextplayer.feature.player.PlayerActivity as UpstreamActivity
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.textfield.TextInputLayout
 import java.io.Closeable
@@ -54,10 +57,34 @@ class NetworkTabControllerTest {
                     host.findViewById<EditText>(R.id.origin).setText(server.origin)
                     assertTrue(host.findViewById<View>(R.id.play).performClick())
                 }
-                val tracks = compose.onNode(hasContentDescription("Streaming tracks"))
+                val runner = InstrumentationRegistry.getInstrumentation()
+                // Await the actual Android launch before asserting on a Compose tree. The Network
+                // entry screen is a View hierarchy and can still be visible during the handoff.
+                var upstream: UpstreamActivity? = null
                 compose.waitUntil(12_000L) {
-                    tracks.isDisplayed() && server.requests.any { it.path.substringBefore('?').endsWith(".ts") }
+                    runner.runOnMainSync {
+                        upstream = ActivityLifecycleMonitorRegistry.getInstance()
+                            .getActivitiesInStage(Stage.RESUMED).filterIsInstance<UpstreamActivity>().firstOrNull()
+                    }
+                    upstream != null
                 }
+                compose.waitUntil(12_000L) {
+                    server.requests.any { it.path.substringBefore('?').endsWith(".ts") }
+                }
+                val tracks = compose.onNode(hasContentDescription("Streaming tracks"))
+                if (!runCatching { tracks.isDisplayed() }.getOrDefault(false)) {
+                    runner.runOnMainSync {
+                        val content = requireNotNull(upstream).window.decorView
+                        val now = android.os.SystemClock.uptimeMillis()
+                        for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+                            val tap = android.view.MotionEvent.obtain(
+                                now, now, action, content.width / 2f, content.height / 3f, 0,
+                            )
+                            try { content.dispatchTouchEvent(tap) } finally { tap.recycle() }
+                        }
+                    }
+                }
+                compose.waitUntil(8_000L) { runCatching { tracks.isDisplayed() }.getOrDefault(false) }
                 assertTrue("Network title should show the filename without query credentials",
                     compose.onNode(hasTestTag("playbackFilename") and hasText("fixture.m3u8"), useUnmergedTree = true).isDisplayed())
                 assertFalse(texts().any { it.contains("fixture=1") })
