@@ -8,6 +8,15 @@ plugins {
 
 val filoraxPreview = providers.gradleProperty("filoraxPreview").orNull == "true"
 val filoraxArm64Preview = filoraxPreview && providers.gradleProperty("filoraxArm64Preview").orNull == "true"
+val supportedFiloraxAbis = setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+val filoraxAbi = providers.gradleProperty("filoraxAbi").orNull
+require(filoraxAbi == null || filoraxAbi in supportedFiloraxAbis) {
+    "Invalid -PfiloraxAbi value. Expected one of: ${supportedFiloraxAbis.joinToString()}"
+}
+require(!filoraxArm64Preview || filoraxAbi == null || filoraxAbi == "arm64-v8a") {
+    "-PfiloraxArm64Preview=true cannot be combined with a non-arm64 -PfiloraxAbi value."
+}
+val selectedFiloraxAbi = filoraxAbi ?: "arm64-v8a".takeIf { filoraxArm64Preview }
 
 android {
     namespace = "com.example.streamplayer"
@@ -18,7 +27,7 @@ android {
     defaultConfig {
         applicationId = if (filoraxPreview) "com.filorax.player.v121test" else "com.filorax.player"
         manifestPlaceholders["filoraxLabel"] = if (filoraxPreview) "FiloraX Test 1.21" else "@string/app_name"
-        if (filoraxArm64Preview) ndk { abiFilters += "arm64-v8a" }
+        selectedFiloraxAbi?.let { abi -> ndk { abiFilters += abi } }
         minSdk = 24
         targetSdk = 34
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

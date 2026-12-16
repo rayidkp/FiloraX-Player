@@ -13,6 +13,7 @@ jobs:
     if: github.ref_name == 'streamplayer-v1.21-player-test' || github.ref_name == 'filorax-beta-v1.22'
     uses: ./.github/workflows/settings-restart-qa.yml
   apk:
+    if: github.ref_name != 'filorax-beta-abi-v1.22'
     # Produce an installable private preview while instrumentation runs independently.
     runs-on: ubuntu-latest
     env:

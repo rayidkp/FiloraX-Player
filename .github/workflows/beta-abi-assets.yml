@@ -1,0 +1,80 @@
+name: Build and verify Beta APK variants
+on:
+  push:
+    branches: [filorax-beta-abi-v1.22]
+permissions:
+  contents: read
+concurrency:
+  group: filorax-beta-abi-assets
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.repository == 'rayidkp/FiloraX-Player'
+    runs-on: ubuntu-latest
+    env:
+      FILORAX_USE_CENTRAL_MIRROR: "true"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: 9.9.0, cache-read-only: false }
+      - name: Verify pinned Next Player source
+        run: python3 tools/bootstrap-nextplayer.py
+      - name: Build and verify each standalone ABI APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          manager="$(find "$sdk/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)"
+          "$manager" --sdk_root="$sdk" --install 'platforms;android-37.0' 'build-tools;37.0.0'
+          bin="$(dirname "$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -1)")"
+          mkdir -p abi-dist
+          certificate=
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            gradle --no-daemon :app:assembleRelease -PfiloraxAbi="$abi"
+            apk="abi-dist/FiloraX-Player-1.22-$abi.apk"
+            cp app/build/outputs/apk/release/app-release.apk "$apk"
+            "$bin/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/abi-certs.txt"
+            digest="$(sed -n 's/^.*certificate SHA-256 digest: //p' "$RUNNER_TEMP/abi-certs.txt")"
+            [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+            if [ -z "$certificate" ]; then certificate="$digest"; fi
+            test "$digest" = "$certificate"
+            "$bin/zipalign" -c -P 16 4 "$apk"
+            "$bin/aapt" dump badging "$apk" > "$RUNNER_TEMP/abi-badging.txt"
+            grep -F "package: name='com.filorax.player' versionCode='26' versionName='1.22'" "$RUNNER_TEMP/abi-badging.txt"
+            grep -F "application-label:'FiloraX Player'" "$RUNNER_TEMP/abi-badging.txt"
+            python3 -c 'import sys,zipfile; f=zipfile.ZipFile(sys.argv[1]); assert {p.split("/")[1] for p in f.namelist() if p.startswith("lib/") and p.endswith(".so")} == {sys.argv[2]}' "$apk" "$abi"
+          done
+          src="$RUNNER_TEMP/FiloraX-Player-1.22-abi"
+          mkdir -p "$src"
+          git archive "$GITHUB_SHA" | tar -xf - -C "$src"
+          cp -a .nextplayer "$src"/
+          tar -czf abi-dist/FiloraX-Player-1.22-abi-source.tar.gz -C "$RUNNER_TEMP" FiloraX-Player-1.22-abi
+          (cd abi-dist && sha256sum *.apk *.tar.gz > ABI-SHA256SUMS.txt)
+          printf '%s\n' "$certificate" > "$RUNNER_TEMP/abi-certificate.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FiloraX-Beta-verified-ABI-files
+          path: abi-dist/
+          if-no-files-found: error
+  upload:
+    if: github.repository == 'rayidkp/FiloraX-Player'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: FiloraX-Beta-verified-ABI-files
+          path: abi-dist
+      - name: Add ABI APKs to the existing Beta without replacing Universal
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/publish-beta-abi-assets.sh
