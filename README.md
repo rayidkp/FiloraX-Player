@@ -1,11 +1,16 @@
 # FiloraX Player
 
-An Android player for local videos and network streams.
+Play local videos and network streams in one Android app.
 
-**[Download the Beta APK](https://github.com/rayidkp/FiloraX-Player/releases/download/v1.22-beta/FiloraX-Player-1.22.apk)** · [Release notes and corresponding source](https://github.com/rayidkp/FiloraX-Player/releases/tag/v1.22-beta)
+**[Download FiloraX Player Beta](https://github.com/rayidkp/FiloraX-Player/releases/tag/v1.23-beta)**
 
-The Beta includes a local video library, playback history, PIN-protected Locked Folder, and network streaming. Requires Android 7.0 or later.
+Choose **Universal (AIO)** if you’re unsure which APK to install. The release also includes smaller builds for ARM64, 32-bit ARM, x86, and x86-64. Requires Android 7.0 or later.
 
-FiloraX incorporates GPL-licensed code from [Next Player](https://github.com/anilbeesetti/nextplayer). See the Beta’s corresponding source archive for build instructions and licensing.
+- Browse local videos, make playlists, and resume from playback history.
+- Stream from a URL and select available quality, audio, and subtitle tracks.
+- Keep private videos in a PIN-protected Locked Folder.
+- Customise playback gestures, controls, and themes.
 
-Follow [@tgfiloraX](https://t.me/tgfiloraX) for updates.
+FiloraX incorporates GPL-licensed code from [Next Player](https://github.com/anilbeesetti/nextplayer). The release includes the corresponding source, license notices, and SHA-256 checksums.
+
+Updates: [@tgfiloraX](https://t.me/tgfiloraX)
