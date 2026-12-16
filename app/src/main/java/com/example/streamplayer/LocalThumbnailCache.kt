@@ -5,7 +5,10 @@ import android.util.LruCache
 
 /** Visible local-library thumbnails only. This cache doesn't touch SAF files or the locked folder. */
 internal object LocalThumbnailCache {
-    private val bitmaps = LruCache<String, Bitmap>(32)
+    private const val MAX_BYTES = 8 * 1024 * 1024
+    private val bitmaps = object : LruCache<String, Bitmap>(MAX_BYTES) {
+        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+    }
     private var revision = 0L
 
     @Synchronized

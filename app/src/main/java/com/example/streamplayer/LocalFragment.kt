@@ -29,6 +29,7 @@ import android.widget.*
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.view.doOnLayout
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
@@ -655,7 +656,9 @@ class LocalFragment : Fragment() {
             } else if (folder || detail) android.graphics.Color.TRANSPARENT else localFill(holder.card))
             holder.card.strokeWidth = if (folder || detail) 0 else dp(1)
             val url = row.item.url
-            holder.thumbnail.tag = url
+            val binding = Any()
+            holder.thumbnail.tag = binding
+            holder.thumbnailJob?.cancel()
             val thumbnail = detail || row.members != null || "thumbnail" in fields
             holder.thumbnail.visibility = if (thumbnail) View.VISIBLE else View.GONE
             holder.thumbnail.setImageResource(if (row.members != null) R.drawable.ic_local_folder_tile else if (row.video) fallbackVideo else fallbackAudio)
@@ -663,20 +666,26 @@ class LocalFragment : Fragment() {
             holder.thumbnail.background.alpha = if (folder) 0 else 255
             holder.thumbnail.setColorFilter(MaterialColors.getColor(holder.thumbnail,
                 if (folder) MaterialR.attr.colorSurfaceContainerHigh else MaterialR.attr.colorOnSurfaceVariant))
-            val thumbnailKey = "$url:${row.date}:${settings.localThumbnailMode}:${settings.localThumbnailPositionPercent}"
-            val generation = LocalThumbnailCache.generation()
-            holder.thumbnail.tag = thumbnailKey
-            val bitmap = if (settings.localGenerateThumbnails) LocalThumbnailCache.get(thumbnailKey, generation) else null
-            if (bitmap != null) holder.displayBitmap(bitmap)
-            else if (row.video && thumbnail && settings.localGenerateThumbnails) viewLifecycleOwner.lifecycleScope.launch {
-                val result = withContext(Dispatchers.IO) {
-                    LocalThumbnailDecoder.load(context, Uri.parse(url), row.duration,
-                        settings.localThumbnailMode, settings.localThumbnailPositionPercent)
-                }
-                if (result != null) {
-                    if (LocalThumbnailCache.put(thumbnailKey, result, generation)) {
-                        if (holder.thumbnail.tag == thumbnailKey) holder.displayBitmap(result)
-                    } else result.recycle()
+            if (row.video && !folder && thumbnail && settings.localGenerateThumbnails) {
+                holder.whenThumbnailLaidOut { width, height ->
+                    if (holder.thumbnail.tag !== binding || width < 1 || height < 1) return@whenThumbnailLaidOut
+                    val target = ThumbnailSizing.target(width, height)
+                    val key = "$url:${row.date}:${settings.localThumbnailMode}:${settings.localThumbnailPositionPercent}:${target.width}x${target.height}"
+                    val generation = LocalThumbnailCache.generation()
+                    val cached = LocalThumbnailCache.get(key, generation)
+                    if (cached != null) {
+                        holder.displayBitmap(cached)
+                    } else {
+                        val scope = viewLifecycleOwnerLiveData.value?.lifecycleScope ?: return@whenThumbnailLaidOut
+                        holder.thumbnailJob = scope.launch {
+                            val result = LocalThumbnailDecoder.load(context.applicationContext, Uri.parse(url),
+                                row.duration, settings.localThumbnailMode, settings.localThumbnailPositionPercent, target)
+                                ?: return@launch
+                            if (LocalThumbnailCache.put(key, result, generation)) {
+                                if (holder.thumbnail.tag === binding) holder.displayBitmap(result)
+                            } else result.recycle()
+                        }
+                    }
                 }
             }
             return holder.root
@@ -706,6 +715,7 @@ class LocalFragment : Fragment() {
             }
         }
         val thumbnail = ImageView(context)
+        var thumbnailJob: Job? = null
         private val art = FrameLayout(context)
         val folderDuration = TextView(context).apply {
             visibility = View.GONE
@@ -814,6 +824,10 @@ class LocalFragment : Fragment() {
             title.ellipsize = if (detail) TextUtils.TruncateAt.END else null
             title.textSize = if (folder) 17f else 16f
             title.typeface = Typeface.create(if (folder) "sans-serif" else "sans-serif-medium", Typeface.NORMAL)
+        }
+
+        fun whenThumbnailLaidOut(block: (Int, Int) -> Unit) {
+            art.doOnLayout { block(thumbnail.width, thumbnail.height) }
         }
 
         fun displayBitmap(bitmap: Bitmap) {

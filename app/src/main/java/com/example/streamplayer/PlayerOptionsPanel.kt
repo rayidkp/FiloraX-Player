@@ -24,7 +24,7 @@ internal class PlayerOptionsPanel(private val context: Context) {
     data class Group(val name: String, @DrawableRes val icon: Int, val actions: List<Action>)
     data class Action(val name: String, val opensPanel: Boolean, val run: () -> Unit)
 
-    fun show(groups: List<Group>) {
+    fun show(groups: List<Group>, info: Action? = null) {
         val builder = MaterialAlertDialogBuilder(context)
         val themed = builder.context
         val surface = MaterialColors.getColor(themed, MaterialR.attr.colorSurface, 0xFF18181B.toInt())
@@ -106,6 +106,12 @@ internal class PlayerOptionsPanel(private val context: Context) {
                 list.removeAllViews()
                 if (group == null) {
                     groups.forEach { list.addView(row(it.name, it.icon, true) { render(it) }) }
+                    info?.let { action ->
+                        list.addView(row(action.name, R.drawable.ic_settings, true) {
+                            dialog.dismiss()
+                            action.run()
+                        })
+                    }
                 } else {
                     group.actions.forEach { entry ->
                         list.addView(row(entry.name, 0, entry.opensPanel) {

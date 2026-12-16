@@ -27,53 +27,71 @@ internal class PlayerOptions(
 
     fun show() {
         val p = host.controller ?: return
-        val video = listOf(
-            action("Video quality", true) { selectTrack("Video quality", C.TRACK_TYPE_VIDEO) },
-            action("Aspect ratio", true) { host.dialog("Aspect ratio", PlayerActivity.ASPECTS, host.aspect, host::setAspect) },
-            action(if (host.aspect == 1) "Fit to screen" else "Fill screen") { host.cycleScreenFit() },
-            action("Reset zoom") { host.resetVideoZoom() },
-            action("Rotate video") { host.rotatePlayback() },
-            action("Follow device rotation") { host.followDeviceRotation() },
-        )
-        val audio = listOf(
-            action("Audio track", true) { selectTrack("Audio track", C.TRACK_TYPE_AUDIO) },
-            action("Equalizer", true) { this.audio() },
-            action(if (p.volume <= 0.001f) "Unmute" else "Mute") { toggleMute() },
-        )
-        val captions = buildList {
-            add(action("Subtitle track", true) { selectTrack("Subtitle track", C.TRACK_TYPE_TEXT) })
-            if (!host.isPrivatePlayback) add(action("Open subtitle file", true) { host.browseSubtitles() })
-            add(action("Subtitle style", true) { subtitles.styleDialog() })
-            if (!host.isPrivatePlayback) add(action("Subtitle delay", true) { subtitles.delayDialog() })
+        val isLockedFolder = host.isPrivatePlayback
+        val loaded = p.currentMediaItem != null
+        val video = buildList {
+            if (loaded && p.currentTracks.containsType(C.TRACK_TYPE_VIDEO)) {
+                add(action("Video quality", true) { selectTrack("Video quality", C.TRACK_TYPE_VIDEO) })
+            }
+            add(action("Aspect ratio", true) {
+                host.dialog("Aspect ratio", PlayerActivity.ASPECTS, host.aspect, host::setAspect)
+            })
+            add(action(if (host.aspect == 1) "Fit to screen" else "Fill screen") { host.cycleScreenFit() })
+            if (loaded) add(action("Reset zoom") { host.resetVideoZoom() })
+            add(action("Rotate video") { host.rotatePlayback() })
+            add(action("Follow device rotation") { host.followDeviceRotation() })
+            if (loaded && !isLockedFolder) {
+                add(action(if (host.showStats) "Hide stats" else "Show stats") { host.setStats(!host.showStats) })
+            }
+        }
+        val audio = buildList {
+            if (p.currentTracks.containsType(C.TRACK_TYPE_AUDIO)) {
+                add(action("Audio track", true) { selectTrack("Audio track", C.TRACK_TYPE_AUDIO) })
+                add(action("Equalizer", true) { this@PlayerOptions.audio() })
+                add(action(if (p.volume <= 0.001f) "Unmute" else "Mute") { toggleMute() })
+            }
+            if (loaded && (!isLockedFolder || p.currentTracks.containsType(C.TRACK_TYPE_TEXT))) {
+                add(action("Subtitle track", true) { selectTrack("Subtitle track", C.TRACK_TYPE_TEXT) })
+                add(action("Subtitle style", true) { subtitles.styleDialog() })
+            }
+            if (loaded && !isLockedFolder) {
+                add(action("Open subtitle file", true) { host.browseSubtitles() })
+                subtitles.delayControl()?.let { delay ->
+                    add(action("Subtitle delay", true) { AudioTrackPicker.showDelay(host, delay) })
+                }
+            }
         }
         val playback = buildList {
-            add(action("Speed", true) { setSpeed() })
-            add(action("Repeat", true) { selectRepeat() })
-            if (p.mediaItemCount > 1) {
+            if (loaded) {
+                add(action("Speed", true) { setSpeed() })
+                add(action("Repeat", true) { selectRepeat() })
+                add(action("Sleep timer", true) { sleep() })
+            }
+            if (p.mediaItemCount > 1 && !isLockedFolder) {
                 add(action("Queue", true) { host.showQueue() })
                 add(action(if (p.shuffleModeEnabled) "Disable shuffle" else "Enable shuffle") { host.toggleShuffle() })
             }
-            add(action("Sleep timer", true) { sleep() })
-        }
-        val extras = buildList {
             add(action("Lock controls") { host.setScreenLock(true) })
-            if (host.hasPip()) add(action("Picture-in-picture") { host.startPip() })
-            if (!host.isPrivatePlayback) {
+            if (loaded && host.hasPip() && p.videoSize.width > 0) {
+                add(action("Picture-in-picture") { host.startPip() })
+            }
+            if (!isLockedFolder) {
                 add(action(if (host.backgroundPlaybackEnabled) "Turn off background playback" else "Background playback") {
                     host.toggleBackgroundPlayback()
                 })
             }
-            add(action(if (host.showStats) "Hide stats" else "Show stats") { host.setStats(!host.showStats) })
             if (p.playerError != null) add(action("Retry") { p.prepare(); p.play() })
         }
+        val groups = listOf(
+            PlayerOptionsPanel.Group("Playback", R.drawable.player_ic_play, playback),
+            PlayerOptionsPanel.Group("Audio & subtitles", R.drawable.player_ic_headphones, audio),
+            PlayerOptionsPanel.Group("Video & display", R.drawable.player_ic_aspect, video),
+        ).filter { it.actions.isNotEmpty() }
         PlayerOptionsPanel(anchor.context).show(
-            listOf(
-                PlayerOptionsPanel.Group("Video", R.drawable.player_ic_aspect, video),
-                PlayerOptionsPanel.Group("Audio", R.drawable.player_ic_headphones, audio),
-                PlayerOptionsPanel.Group("Subtitles", R.drawable.player_ic_captions, captions),
-                PlayerOptionsPanel.Group("Playback", R.drawable.player_ic_play, playback),
-                PlayerOptionsPanel.Group("Extras", R.drawable.ic_settings, extras),
-            ),
+            groups,
+            info = if (loaded && !isLockedFolder) action("Current playback info", true) {
+                CurrentPlaybackInfo.show(host, p)
+            } else null,
         )
     }
 

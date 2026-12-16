@@ -16,6 +16,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.DecoderCounters
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.session.MediaSession
@@ -52,6 +54,26 @@ class PlaybackService : MediaSessionService() {
         val audioLanguage: String, val subtitleLanguage: String,
     )
     private var currentEntry: StreamEntry? = null
+    private var videoDecoder: String? = null
+    private var audioDecoder: String? = null
+    private val decoderListener = object : AnalyticsListener {
+        override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String,
+            initializedTimestampMs: Long, initializationDurationMs: Long) { videoDecoder = decoderName }
+        override fun onAudioDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String,
+            initializedTimestampMs: Long, initializationDurationMs: Long) { audioDecoder = decoderName }
+        override fun onVideoDisabled(eventTime: AnalyticsListener.EventTime, decoderCounters: DecoderCounters) {
+            videoDecoder = null
+        }
+        override fun onAudioDisabled(eventTime: AnalyticsListener.EventTime, decoderCounters: DecoderCounters) {
+            audioDecoder = null
+        }
+        override fun onVideoDecoderReleased(eventTime: AnalyticsListener.EventTime, decoderName: String) {
+            if (videoDecoder == decoderName) videoDecoder = null
+        }
+        override fun onAudioDecoderReleased(eventTime: AnalyticsListener.EventTime, decoderName: String) {
+            if (audioDecoder == decoderName) audioDecoder = null
+        }
+    }
     private var currentBookmark = 0L
     private var playedEntry = false
     private var lastBookmarkWrite = 0L
@@ -89,6 +111,7 @@ class PlaybackService : MediaSessionService() {
             .build()
         engine.setWakeMode(C.WAKE_MODE_LOCAL)
         engine.addListener(PlaybackListener())
+        engine.addAnalyticsListener(decoderListener)
         engine.setPlaybackSpeed(settings.defaultPlaybackSpeed.safePlaybackSpeed())
         serviceScope.launch {
             store.state.map { it.settings.audioPolicy() }.distinctUntilChanged().collect(::applyAudioPolicy)
@@ -302,6 +325,23 @@ class PlaybackService : MediaSessionService() {
                     counters?.ensureUpdated()
                     putInt("droppedFrames", counters?.droppedBufferCount ?: 0)
                     putInt("bitrate", engine.videoFormat?.bitrate ?: -1)
+                    putString("mediaId", engine.currentMediaItem?.mediaId)
+                    engine.videoFormat?.let {
+                        putString("videoMime", it.sampleMimeType)
+                        putString("videoCodec", it.codecs)
+                        putInt("videoWidth", it.width)
+                        putInt("videoHeight", it.height)
+                        putFloat("fps", it.frameRate)
+                        putString("videoDecoder", videoDecoder)
+                    }
+                    engine.audioFormat?.let {
+                        putString("audioMime", it.sampleMimeType)
+                        putString("audioCodec", it.codecs)
+                        putInt("audioChannels", it.channelCount)
+                        putInt("audioSampleRate", it.sampleRate)
+                        putInt("audioBitrate", it.bitrate)
+                        putString("audioDecoder", audioDecoder)
+                    }
                 })
                 else -> SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED)
             }

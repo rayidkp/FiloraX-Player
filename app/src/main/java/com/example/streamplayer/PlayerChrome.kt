@@ -125,6 +125,7 @@ internal class PlayerChrome(
         quickActions["speed"] = icon(R.drawable.next_ic_speed, "Playback speed", host::showPlaybackSpeed)
         quickActions["audio"] = icon(R.drawable.next_ic_audio_track, "Audio track") { host.showPlaybackTrack(C.TRACK_TYPE_AUDIO) }
         quickActions["subtitles"] = icon(R.drawable.next_ic_subtitle_track, "Subtitle track") { host.showPlaybackTrack(C.TRACK_TYPE_TEXT) }
+        val more = icon(R.drawable.player_ic_more_vertical, "More playback options", host::showPlaybackOptions)
         val topIcons = mapOf("queue" to R.drawable.next_ic_playlist, "speed" to R.drawable.next_ic_speed,
             "audio" to R.drawable.next_ic_audio_track, "subtitles" to R.drawable.next_ic_subtitle_track)
         header.addView(ComposeView(host).also { view ->
@@ -136,7 +137,7 @@ internal class PlayerChrome(
                     ControlsTopView(title.text.toString(), asAction(back, R.drawable.next_ic_arrow_left),
                         quickActions.filterValues { it.visibility == View.VISIBLE }.map { (key, button) ->
                             asAction(button, topIcons.getValue(key))
-                        }, host::showPlaybackOptions)
+                        }, asAction(more, R.drawable.player_ic_more_vertical))
                 }
             }
         }, LinearLayout.LayoutParams(-1, -2))
@@ -553,7 +554,7 @@ internal class PlayerChrome(
 
     private fun applyShortcutVisibility() {
         val available = (layerWidth - sideInsets).takeIf { it > 0 } ?: dp(360)
-        val quickCapacity = ((available - dp(120)) / dp(48)).coerceAtLeast(0)
+        val quickCapacity = ((available - dp(168)) / dp(48)).coerceAtLeast(0)
         // Tracks win on very narrow windows; normal portrait and landscape retain source ordering.
         val visibleQuick = listOf("audio", "subtitles", "speed", "queue")
             .filterNot(hiddenShortcuts::contains).take(quickCapacity).toSet()

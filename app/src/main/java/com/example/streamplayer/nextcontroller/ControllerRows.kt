@@ -55,7 +55,7 @@ internal fun ControllerTheme(accent: Int, materialControls: Boolean, content: @C
 // Adapted from upstream ControlsTopView.kt; the containing Android View supplies safe insets.
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-internal fun ControlsTopView(title: String, back: RowAction, actions: List<RowAction>, more: () -> Unit) {
+internal fun ControlsTopView(title: String, back: RowAction, actions: List<RowAction>, more: RowAction) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -71,11 +71,12 @@ internal fun ControlsTopView(title: String, back: RowAction, actions: List<RowAc
             modifier = Modifier.weight(1f).combinedClickable(
                 onClick = {},
                 onLongClickLabel = "More playback options",
-                onLongClick = more,
+                onLongClick = more.action,
             ).padding(vertical = 10.dp),
         )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(0.dp)) {
             actions.forEach { ActionButton(it) }
+            ActionButton(more)
         }
     }
 }
