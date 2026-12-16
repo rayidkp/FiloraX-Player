@@ -99,10 +99,26 @@ class LocalRowRenderingTest {
                     runner.context.assets.open("track-timing-fixture.mkv").use { it.copyTo(output) }
                 }
                 assertTrue(compose.onAllNodesWithText(newName, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+                fun assertLocal(host: MainActivity): LocalFragment = host.supportFragmentManager
+                    .findFragmentById(R.id.tab_content) as? LocalFragment ?: error("Local library was not open")
+                lateinit var beforePull: LocalFragment
+                var completed = 0
+                scenario.onActivity { host ->
+                    beforePull = assertLocal(host)
+                    completed = beforePull.completedPullRefreshes
+                }
                 compose.onNodeWithTag("localLibraryList").performTouchInput { swipeDown(durationMillis = 500) }
                 assertEquals(1, resolver.update(pending, ContentValues().apply {
                     put(MediaStore.Video.Media.IS_PENDING, 0)
                 }, null, null))
+                waitFor {
+                    var finished = false
+                    scenario.onActivity { host ->
+                        val library = assertLocal(host)
+                        finished = library === beforePull && library.completedPullRefreshes > completed
+                    }
+                    finished
+                }
                 waitForText(newName)
                 assertFolderHeader(scenario, folder)
                 assertFilenamePixels(label)
@@ -141,6 +157,12 @@ class LocalRowRenderingTest {
             resolver.delete(media, null, null)
             store.mutate { state -> state.copy(settings = state.settings.copy(
                 theme = old.theme, localView = old.localView, localLayout = old.localLayout, localFields = old.localFields)) }
+            waitFor {
+                store.state.value.settings.let {
+                    it.theme == old.theme && it.localView == old.localView &&
+                        it.localLayout == old.localLayout && it.localFields == old.localFields
+                }
+            }
             if (originalScale.matches(Regex("[0-9]+(\\.[0-9]+)?"))) {
                 shell("settings put system font_scale $originalScale")
             } else shell("settings delete system font_scale")

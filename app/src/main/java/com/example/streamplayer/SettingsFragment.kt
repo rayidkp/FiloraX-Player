@@ -17,6 +17,8 @@ import androidx.core.widget.NestedScrollView
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import coil3.SingletonImageLoader
+import dev.anilbeesetti.nextplayer.core.media.extensions.clearAllCache
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CoroutineScope
@@ -226,8 +228,13 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
                 .setTitle("Clear thumbnail cache?")
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Clear") { _, _ ->
-                    LocalThumbnailCache.clear()
-                    Toast.makeText(requireContext(), "Thumbnail cache cleared", Toast.LENGTH_SHORT).show()
+                    val appContext = requireContext().applicationContext
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        LocalThumbnailCache.clear()
+                        val cleared = runCatching { SingletonImageLoader.get(appContext).clearAllCache() }.isSuccess
+                        Toast.makeText(appContext, if (cleared) "Thumbnail cache cleared" else "Could not clear thumbnail cache",
+                            Toast.LENGTH_SHORT).show()
+                    }
                 }.show()
             SettingsPreference.RESET_SETTINGS -> MaterialAlertDialogBuilder(requireContext())
                 .setTitle("Reset settings?")
