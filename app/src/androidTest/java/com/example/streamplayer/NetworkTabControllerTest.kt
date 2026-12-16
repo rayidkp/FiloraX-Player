@@ -103,16 +103,19 @@ class NetworkTabControllerTest {
                         val elapsed = SystemClock.elapsedRealtime()
                         if (elapsed < nextReveal) return@await false
                         nextReveal = elapsed + 1_200L
+                        val position = IntArray(2)
+                        var focused = false
                         runner.runOnMainSync {
-                            val content = requireNotNull(upstream).window.decorView
-                            if (!content.hasWindowFocus()) return@runOnMainSync
-                            val now = SystemClock.uptimeMillis()
-                            for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
-                                val tap = android.view.MotionEvent.obtain(
-                                    now, now, action, content.width / 2f, content.height / 3f, 0,
-                                )
-                                try { content.dispatchTouchEvent(tap) } finally { tap.recycle() }
-                            }
+                            val content = upstream?.window?.decorView ?: return@runOnMainSync
+                            focused = content.hasWindowFocus() && content.width > content.height
+                            if (!focused) return@runOnMainSync
+                            content.getLocationOnScreen(position)
+                            position[0] += content.width / 3
+                            position[1] += content.height / 3
+                        }
+                        if (focused) {
+                            touchscreenTap(position[0].toFloat(), position[1].toFloat(), "reveal video controls")
+                            checkpoints += "Reveal tap at ${position.contentToString()}: ${visibleState()}"
                         }
                         false
                     }
@@ -270,13 +273,16 @@ class NetworkTabControllerTest {
             if (stable && candidate != null) bounds.set(candidate)
             stable
         }
-        val now = SystemClock.uptimeMillis()
+        touchscreenTap(bounds.exactCenterX(), bounds.exactCenterY(), text ?: description ?: "control")
+    }
+
+    private fun touchscreenTap(x: Float, y: Float, target: String) {
+        val down = SystemClock.uptimeMillis()
         for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-            val event = MotionEvent.obtain(now, SystemClock.uptimeMillis(), action,
-                bounds.exactCenterX(), bounds.exactCenterY(), 0)
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
             event.source = InputDevice.SOURCE_TOUCHSCREEN
             try {
-                assertTrue("Could not inject touchscreen tap for ${text ?: description} at $bounds",
+                assertTrue("Could not inject touchscreen tap for $target at ($x, $y)",
                     device.injectInputEvent(event, true))
             } finally {
                 event.recycle()

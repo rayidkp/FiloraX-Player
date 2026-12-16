@@ -15,19 +15,60 @@ jobs:
   build:
     if: github.repository == 'rayidkp/FiloraX-Player'
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
     env:
       FILORAX_USE_CENTRAL_MIRROR: "true"
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - name: Check if the tested app bytes are unchanged
+        id: inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=d3d02fd6284e0600bb6050cfdcd5b7457c23be97
+          result=false
+          if git merge-base --is-ancestor "$base" "$GITHUB_SHA"; then
+            unexpected="$(git diff --name-only "$base" "$GITHUB_SHA" | grep -Ev '^(app/src/androidTest/java/com/example/streamplayer/(NetworkTabControllerTest|VolumeHudPaletteTest)\.kt|\.github/workflows/beta-abi-assets\.yml)$' || true)"
+            if [ -z "$unexpected" ]; then result=true; fi
+          fi
+          printf 'reuse=%s\n' "$result" >> "$GITHUB_OUTPUT"
+      - name: Reuse the verified same-source APK binaries and refresh their source archive
+        if: steps.inputs.outputs.reuse == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ROOT="repos/$GITHUB_REPOSITORY/actions/artifacts/17012710289"
+          gh api "$ROOT" --jq '.workflow_run.head_sha' | grep -Fx d3d02fd6284e0600bb6050cfdcd5b7457c23be97
+          gh api "$ROOT/zip" > "$RUNNER_TEMP/verified-abi.zip"
+          printf '%s  %s\n' 432f4e535ed99d3cfafad3c208839c0d0a544330c8890cfae11a5f6d0e92a140 "$RUNNER_TEMP/verified-abi.zip" | sha256sum -c
+          mkdir -p abi-dist
+          unzip -q "$RUNNER_TEMP/verified-abi.zip" -d abi-dist
+          (cd abi-dist && sha256sum -c SHA256SUMS.txt)
+          src="$RUNNER_TEMP/FiloraX-Player-1.23"
+          mkdir -p "$src"
+          git archive "$GITHUB_SHA" | tar -xf - -C "$src"
+          tar -xzf abi-dist/FiloraX-Player-1.23-source.tar.gz --strip-components=1 -C "$src" FiloraX-Player-1.23/.nextplayer
+          test -d "$src/.nextplayer/core"
+          tar -czf abi-dist/FiloraX-Player-1.23-source.tar.gz -C "$RUNNER_TEMP" FiloraX-Player-1.23
+          (cd abi-dist && sha256sum *.apk *.tar.gz > SHA256SUMS.txt)
       - uses: actions/setup-java@v4
+        if: steps.inputs.outputs.reuse != 'true'
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
+        if: steps.inputs.outputs.reuse != 'true'
         with: { gradle-version: 9.9.0, cache-read-only: false }
       - name: Verify pinned Next Player source
+        if: steps.inputs.outputs.reuse != 'true'
         run: python3 tools/bootstrap-nextplayer.py
       - name: Build and verify each standalone ABI APK
+        if: steps.inputs.outputs.reuse != 'true'
         shell: bash
         run: |
           set -euo pipefail
