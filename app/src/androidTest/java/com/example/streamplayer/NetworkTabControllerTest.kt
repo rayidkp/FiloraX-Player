@@ -1,6 +1,10 @@
 package com.example.streamplayer
 
+import android.graphics.Bitmap
+import android.graphics.Rect
 import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.KeyEvent
 import android.view.View
@@ -15,6 +19,7 @@ import dev.anilbeesetti.nextplayer.feature.player.PlayerActivity as UpstreamActi
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.textfield.TextInputLayout
 import java.io.Closeable
+import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.atomic.AtomicBoolean
@@ -65,6 +70,7 @@ class NetworkTabControllerTest {
                     }
                     upstream != null
                 }
+                val checkpoints = mutableListOf<String>()
                 try {
                     await(12_000L, "HLS segment request") {
                         server.requests.any { it.path.substringBefore('?').endsWith(".ts") }
@@ -106,7 +112,10 @@ class NetworkTabControllerTest {
                     assertTrue("Blank credential fields must not emit Cookie or Authorization on any HLS request",
                         blankCredentialRequests.all { "cookie" !in it.headers && "authorization" !in it.headers })
 
+                    checkpoints += "Before Streaming tracks: ${visibleState()}"
                     click(description = tracks)
+                    await(8_000L, "Streaming tracks panel") { hasNode(text = tracks) }
+                    checkpoints += "Streaming tracks open: ${visibleState()}"
                     click(text = "Quality · Auto")
                     await(8_000L, "adaptive quality options") {
                         val labels = texts()
@@ -131,7 +140,12 @@ class NetworkTabControllerTest {
                     click(text = "Auto")
                     await(8_000L, "Auto restored") { hasNode(text = "Quality · Auto") }
                 } catch (cause: Throwable) {
-                    throw AssertionError("Stream UI: ${texts()}; fixture requests: ${server.requests.map { it.path }}", cause)
+                    val screenshot = captureFailureScreenshot()
+                    throw AssertionError(
+                        "Stream UI: ${visibleState()}; history: $checkpoints; screenshot: $screenshot; " +
+                            "fixture requests: ${server.requests.map { it.path }}",
+                        cause,
+                    )
                 } finally {
                     runner.runOnMainSync { upstream?.finish() }
                     runner.waitForIdleSync()
@@ -225,13 +239,58 @@ class NetworkTabControllerTest {
         nodes().any { it.matches(text, description) }
 
     private fun click(text: String? = null, description: String? = null) {
-        await(8_000L, text ?: description ?: "clickable item") {
-            nodes().filter { it.matches(text, description) }.any { start ->
-                generateSequence(start) { it.parent }
-                    .any { it.isClickable && it.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
+        val bounds = Rect()
+        var previous: Rect? = null
+        await(8_000L, text ?: description ?: "touch target") {
+            val candidates = nodes().filter { it.matches(text, description) }
+                .mapNotNull { start ->
+                    generateSequence(start) { it.parent }
+                        .firstOrNull { it.isVisibleToUser && it.isClickable && it.isEnabled }
+                        ?.let { node -> Rect().also(node::getBoundsInScreen) }
+                        ?.takeUnless(Rect::isEmpty)
+                }.distinct()
+            val candidate = candidates.singleOrNull()
+            val stable = candidate != null && candidate == previous
+            previous = candidate
+            if (stable && candidate != null) bounds.set(candidate)
+            stable
+        }
+        val now = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(now, SystemClock.uptimeMillis(), action,
+                bounds.exactCenterX(), bounds.exactCenterY(), 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            try {
+                assertTrue("Could not inject touchscreen tap for ${text ?: description} at $bounds",
+                    device.injectInputEvent(event, true))
+            } finally {
+                event.recycle()
             }
         }
     }
+
+    private fun visibleState(): String = runCatching {
+        val root = device.rootInActiveWindow ?: return@runCatching "no active window"
+        val labels = nodes(root).mapNotNull {
+            val text = it.text ?: it.contentDescription ?: return@mapNotNull null
+            val bounds = Rect().also(it::getBoundsInScreen)
+            "$text@${bounds.toShortString()}"
+        }.take(40)
+        "window=${root.packageName}/${root.className} labels=$labels"
+    }.getOrElse { "accessibility snapshot unavailable: ${it.message}" }
+
+    private fun captureFailureScreenshot(): String = runCatching {
+        val directory = InstrumentationRegistry.getInstrumentation().targetContext.getExternalFilesDir(null)
+            ?: return@runCatching "no output directory"
+        val screenshot = device.takeScreenshot() ?: return@runCatching "unavailable"
+        val file = File(directory, "streaming-network-failure.png")
+        try {
+            file.outputStream().use { screenshot.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        } finally {
+            screenshot.recycle()
+        }
+        file.absolutePath
+    }.getOrElse { "unavailable: ${it.message}" }
 
     private fun children(view: View): Sequence<View> = sequence {
         yield(view)

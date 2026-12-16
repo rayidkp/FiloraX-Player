@@ -100,6 +100,7 @@ jobs:
           "$adb" shell am instrument -w -r -e class com.example.streamplayer.NetworkTabControllerTest#networkTabOpensCompactControlsAndActualAdaptiveTracks com.filorax.player.test/androidx.test.runner.AndroidJUnitRunner \
             | tee app/build/outputs/androidTest-results/streaming-instrumentation.txt
           "$adb" logcat -d -t 6000 > app/build/outputs/androidTest-results/streaming-logcat.txt || true
+          "$adb" pull "/sdcard/Android/data/com.filorax.player/files/streaming-network-failure.png" app/build/outputs/androidTest-results/ || true
           "$adb" shell am force-stop com.filorax.player
           "$adb" shell am instrument -w -r -e class com.example.streamplayer.UpstreamPlaybackTest,com.example.streamplayer.HomeLibraryFirstLaunchTest#freshHomePromptsAndShowsActualFolderWithoutScanStrip,com.example.streamplayer.AppearanceRegressionTest,com.example.streamplayer.LibraryNavigationTest,com.example.streamplayer.LockedFolderTest,com.example.streamplayer.PlaybackFilenameTest com.filorax.player.test/androidx.test.runner.AndroidJUnitRunner \
             | tee app/build/outputs/androidTest-results/instrumentation.txt
