@@ -1,6 +1,8 @@
 package com.example.streamplayer
 
 import android.net.Uri
+import android.content.ContentValues
+import android.provider.MediaStore
 import android.os.Build
 import android.os.SystemClock
 import android.util.Base64
@@ -71,6 +73,55 @@ class SeekBarPreviewTest {
             }
         } finally {
             clip.delete()
+        }
+    }
+
+    @Test fun localMatroskaShowsTheFrameAboveTheTimestamp() {
+        assumeTrue(Build.VERSION.SDK_INT >= 29)
+        val runner = InstrumentationRegistry.getInstrumentation()
+        val context = runner.targetContext
+        val resolver = context.contentResolver
+        val uri = checkNotNull(resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, "filorax-mkv-preview.mkv")
+            put(MediaStore.Video.Media.MIME_TYPE, "video/x-matroska")
+            put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/FiloraX Preview Tests")
+            put(MediaStore.Video.Media.IS_PENDING, 1)
+        }))
+        try {
+            checkNotNull(resolver.openOutputStream(uri)).use { target ->
+                runner.context.assets.open("track-timing-fixture.mkv").use { it.copyTo(target) }
+            }
+            resolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
+            val entry = StreamEntry(url = uri.toString(), title = "Local Matroska preview")
+            ActivityScenario.launch<PlayerActivity>(PlayerActivity.intent(context, listOf(entry), 0, 0L, false, 0)).use { scenario ->
+                waitFor(scenario, "MKV ready") { it.controller?.playbackState == Player.STATE_READY }
+                scenario.onActivity { host ->
+                    requireNotNull(host.controller).pause()
+                    if (!seekBar(host).isShown) host.toggleController()
+                }
+                waitFor(scenario, "Timeline visible") { seekBar(it).isShown && seekBar(it).width > 0 }
+                var x = 0f
+                var y = 0f
+                var down = 0L
+                scenario.onActivity { host ->
+                    val seek = seekBar(host)
+                    val loc = IntArray(2).also(seek::getLocationOnScreen)
+                    x = loc[0] + seek.width * .63f
+                    y = loc[1] + seek.height * .5f
+                    down = SystemClock.uptimeMillis()
+                    event(host, down, MotionEvent.ACTION_DOWN, x - 8f, y)
+                    event(host, down, MotionEvent.ACTION_MOVE, x, y)
+                }
+                waitFor(scenario, "Local MKV must show an actual image with its timestamp") { host ->
+                    val frame = host.findViewById<ImageView>(R.id.seek_frame_thumbnail)
+                    val label = host.findViewById<TextView>(R.id.seek_frame_time)
+                    frame?.isShown == true && frame.drawable != null && label?.isShown == true &&
+                        label.text.toString().startsWith("00:02")
+                }
+                scenario.onActivity { host -> event(host, down, MotionEvent.ACTION_UP, x, y) }
+            }
+        } finally {
+            resolver.delete(uri, null, null)
         }
     }
 

@@ -16,6 +16,15 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.util.LruCache
 import androidx.lifecycle.lifecycleScope
+import androidx.annotation.OptIn
+import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.Presentation
+import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.inspector.frame.FrameExtractor
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -23,7 +32,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
-/** Preview reads only already-authorized ordinary local media. No fetches, disk cache or simultaneous decoders. */
+/** Uses only already-authorized ordinary local media; never fetches or writes thumbnails to disk. */
+@OptIn(UnstableApi::class)
 internal class SeekBarFramePreview(private val host: PlayerActivity, private val controls: FrameLayout) {
     private data class FrameKey(val uri: Uri, val positionMs: Long)
     private data class Request(val epoch: Int, val key: FrameKey)
@@ -32,6 +42,10 @@ internal class SeekBarFramePreview(private val host: PlayerActivity, private val
     private var current: FrameKey? = null
     private var visibleSession = 0
     private var active = false
+    private var backendUri: Uri? = null
+    private var preferMedia3 = false
+    private var extractionSource: Uri? = null
+    private var extraction: FrameExtractor? = null
     private val relative = IntArray(2)
     private val origin = IntArray(2)
     private val caption = TextView(host).apply {
@@ -68,17 +82,20 @@ internal class SeekBarFramePreview(private val host: PlayerActivity, private val
     init {
         controls.addView(bubble, FrameLayout.LayoutParams(dp(146), -2, Gravity.TOP or Gravity.LEFT))
         host.lifecycleScope.launch {
-            for (request in requests) {
-                if (!active || request.epoch != visibleSession || request.key != current) continue
-                val frame = withContext(Dispatchers.IO) { read(request.key) }
-                if (active && request.epoch == visibleSession) {
-                    frame?.let { images.put(request.key, it) }
-                    val next = current
-                    if (next != null && next.uri == request.key.uri &&
-                        abs(next.positionMs - request.key.positionMs) <= 2250L && frame != null) display(frame)
+            try {
+                for (request in requests) {
+                    if (!active || request.epoch != visibleSession || request.key != current) continue
+                    val frame = read(request)
+                    if (active && request.epoch == visibleSession && frame != null) {
+                        images.put(request.key, frame)
+                        val next = current
+                        if (next != null && next.uri == request.key.uri &&
+                            abs(next.positionMs - request.key.positionMs) <= 2250L) display(frame)
+                    }
+                    delay(80)
                 }
-                // Bound native frame extractions even when scrubbing quickly.
-                delay(105)
+            } finally {
+                closeExtractor()
             }
         }
     }
@@ -130,12 +147,72 @@ internal class SeekBarFramePreview(private val host: PlayerActivity, private val
         visibleSession++
         current = null
         anchored = null
+        closeExtractor()
         bubble.visibility = View.GONE
         thumbnail.visibility = View.GONE
         thumbnail.setImageDrawable(null)
     }
 
-    private fun read(key: FrameKey): Bitmap? {
+    private suspend fun read(request: Request): Bitmap? {
+        val key = request.key
+        if (backendUri != key.uri) {
+            preferMedia3 = withContext(Dispatchers.IO) {
+                val mime = runCatching { host.contentResolver.getType(key.uri) }.getOrNull()
+                mime?.contains("matroska", ignoreCase = true) == true ||
+                    mime?.contains("webm", ignoreCase = true) == true ||
+                    key.uri.lastPathSegment.orEmpty().let {
+                        it.endsWith(".mkv", ignoreCase = true) || it.endsWith(".webm", ignoreCase = true)
+                    }
+            }
+            backendUri = key.uri
+        }
+        if (!active || request.epoch != visibleSession) return null
+        if (preferMedia3) {
+            readWithMedia3(key)?.let { return it }
+            if (!active || request.epoch != visibleSession) return null
+        }
+        val native = withContext(Dispatchers.IO) { readNative(key) }
+        if (native != null || preferMedia3 || !active || request.epoch != visibleSession) return native
+        // Content URIs can hide both the container name and its MIME type.
+        preferMedia3 = true
+        return readWithMedia3(key)
+    }
+
+    private suspend fun readWithMedia3(key: FrameKey): Bitmap? {
+        try {
+            if (extractionSource != key.uri) {
+                closeExtractor()
+                extraction = FrameExtractor.Builder(host.applicationContext, MediaItem.fromUri(key.uri))
+                    .setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                    .setEffects(listOf(Presentation.createForHeight(170)))
+                    .build()
+                extractionSource = key.uri
+            }
+            return withTimeoutOrNull(1_800L) {
+                suspendCancellableCoroutine { continuation ->
+                    val future = requireNotNull(extraction).getFrame(key.positionMs)
+                    continuation.invokeOnCancellation { future.cancel(false) }
+                    future.addListener({
+                        continuation.resumeWith(runCatching { future.get().bitmap })
+                    }, java.util.concurrent.Executor { it.run() })
+                }
+            }.also { if (it == null) closeExtractor() }
+        } catch (e: CancellationException) {
+            closeExtractor()
+            throw e
+        } catch (_: Exception) {
+            closeExtractor()
+            return null
+        }
+    }
+
+    private fun closeExtractor() {
+        extraction?.let { runCatching { it.close() } }
+        extraction = null
+        extractionSource = null
+    }
+
+    private fun readNative(key: FrameKey): Bitmap? {
         if (Build.VERSION.SDK_INT < 27) return null
         val retriever = MediaMetadataRetriever()
         return try {
