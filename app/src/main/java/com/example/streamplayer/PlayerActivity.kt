@@ -249,7 +249,6 @@ class PlayerActivity : AppCompatActivity() {
             if (r - l != or - ol || b - t != ob - ot) applyVideoZoom()
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        immersive()
         recreated = savedInstanceState != null
         restoreIndex = savedInstanceState?.getInt(STATE_INDEX, 0) ?: 0
         restorePosition = savedInstanceState?.takeIf { it.containsKey(STATE_POSITION) }?.getLong(STATE_POSITION)
@@ -266,6 +265,7 @@ class PlayerActivity : AppCompatActivity() {
         applyVideoZoom()
         playerView.post { applyVideoZoom() }
         setScreenLock(savedInstanceState?.getBoolean(STATE_LOCK, false) ?: false)
+        if (locked) immersive()
         showStats = savedInstanceState?.getBoolean(STATE_STATS, false) ?: false
         subtitles.restore(savedInstanceState.takeUnless { isPrivatePlayback })
         controls.restore(savedInstanceState.takeUnless { isPrivatePlayback })
@@ -574,13 +574,23 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
+    private var playbackChromeVisible = false
+
+    internal fun onPlaybackChromeVisibilityChanged(visible: Boolean) {
+        if (playbackChromeVisible == visible) return
+        playbackChromeVisible = visible
+        immersive()
+    }
+
     private fun immersive() {
         if (isInPictureInPictureMode) return
         WindowInsetsControllerCompat(window, window.decorView).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false
-            hide(WindowInsetsCompat.Type.systemBars())
+            hide(WindowInsetsCompat.Type.navigationBars())
+            if (playbackChromeVisible && !locked) show(WindowInsetsCompat.Type.statusBars())
+            else hide(WindowInsetsCompat.Type.statusBars())
         }
     }
 
@@ -757,7 +767,6 @@ class PlayerActivity : AppCompatActivity() {
         if (value) {
             gestures.cancel()
             gestureFeedback.hide()
-            immersive()
         }
         refreshAutoPip()
     }

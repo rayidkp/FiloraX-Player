@@ -19,6 +19,8 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -143,20 +145,37 @@ class MainActivity : AppCompatActivity() {
         setIntent(intent)
         handleIncoming(intent)
     }
+    private var incomingVersion = 0L
+
     private fun handleIncoming(intent: Intent?) {
-        val uri = when (intent?.action) {
+        if (intent == null) return
+        val uri = when (intent.action) {
             Intent.ACTION_VIEW -> intent.data
-            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()?.let(android.net.Uri::parse)
+            Intent.ACTION_SEND -> androidx.core.content.IntentCompat
+                .getParcelableExtra(intent, Intent.EXTRA_STREAM, android.net.Uri::class.java)
+                ?.takeIf { it.scheme == "content" || it.scheme == "file" }
+                ?: intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()?.let(android.net.Uri::parse)
             else -> null
         } ?: return
         val url = uri.toString()
         if (!validStreamUrl(url) || PrivateVault.isVaultUri(this, uri)) return
-        if (uri.scheme == "content" && intent!!.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0) {
+        val grant = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+        if (uri.scheme == "content" && intent.flags and grant == grant) {
             runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         }
+        val version = ++incomingVersion
         lifecycleScope.launch {
             store.ready.first { it }
-            showEntry(StreamEntry(url = url))
+            val filename = when (uri.scheme) {
+                "content" -> withContext(Dispatchers.IO) {
+                    PlaybackFilename.queryContentName(applicationContext, uri)
+                }
+                "file" -> PlaybackFilename.fallback(uri)
+                else -> null // Don't store a URL fallback as an explicit stream title.
+            }
+            if (version == incomingVersion && !isFinishing && !isDestroyed) {
+                showEntry(StreamEntry(url = url, title = filename.orEmpty()))
+            }
         }
     }
     override fun onSaveInstanceState(outState: Bundle) {

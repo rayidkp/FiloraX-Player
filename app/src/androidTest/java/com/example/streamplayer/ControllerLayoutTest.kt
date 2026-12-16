@@ -66,7 +66,7 @@ class ControllerLayoutTest {
         val ctx = runner.targetContext
         val store = StreamStore.get(ctx)
         val name = "A very long FiloraX filename that is ellipsized on narrow screens version sixteen final.mkv"
-        val file = File(ctx.cacheDir, "controller-style-fixture.mkv")
+        val file = File(ctx.cacheDir, name)
         runner.context.assets.open("track-timing-fixture.mkv").use { input ->
             file.outputStream().use { output -> input.copyTo(output) }
         }

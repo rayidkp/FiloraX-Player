@@ -48,14 +48,14 @@ class SettingsRestartAuditTest {
         rememberTracks = true, autoPip = true, backgroundPlay = true, audioLanguage = "ml", subtitleLanguage = "en",
         subtitlePreferences = SubtitlePreferences(sizeSp = 32, background = true), volumeBoostEnabled = true,
         playerInteraction = PlayerInteractionSettings(volumeSwipe = false, brightnessSwipe = false,
-            horizontalSeek = false, pinchZoom = false, doubleTap = "seek", seekSeconds = 15, seekBarPreview = false, material3Controls = false),
+            horizontalSeek = false, pinchZoom = false, doubleTap = "seek", seekSeconds = 15, seekBarPreview = false, material3Controls = true),
     )
 
     @Test fun writeFixture() {
         requirePhase("write")
         eventually("DataStore loaded") { store.ready.value }
         val seed = expected.copy(theme = "light", localLayout = "list", networkWatchHistory = true,
-            playerInteraction = expected.playerInteraction.copy(material3Controls = true))
+            playerInteraction = expected.playerInteraction.copy(material3Controls = false))
         store.mutate { current -> current.copy(settings = seed) }
         eventually("fixture seed committed") { store.state.value.settings == seed }
         ActivityScenario.launch(MainActivity::class.java).use { activity ->
@@ -84,11 +84,11 @@ class SettingsRestartAuditTest {
             openCategory(activity, "Player")
             onMainAfterIdle(activity) {
                 val control = switch("Material 3 player controls")
-                assertTrue(control.isChecked)
-                assertTrue((control.parent as View).performClick())
                 assertFalse(control.isChecked)
+                assertTrue((control.parent as View).performClick())
+                assertTrue(control.isChecked)
             }
-            eventually("Controller style UI wrote Classic") { !store.state.value.settings.playerInteraction.material3Controls }
+            eventually("Controller style UI enabled Material 3") { store.state.value.settings.playerInteraction.material3Controls }
 
             // Start a new ActivityScenario to return directly to Local without manipulating the
             // previous Settings back stack after the configuration-triggered Activity recreation.
@@ -158,7 +158,7 @@ class SettingsRestartAuditTest {
             openCategory(activity, "Player")
             onMainAfterIdle(activity) {
                 findText("Always")
-                assertFalse(switch("Material 3 player controls").isChecked)
+                assertTrue(switch("Material 3 player controls").isChecked)
                 findText("1.25×")
                 findText("Portrait")
                 assertFalse(switch("Autoplay next").isChecked)

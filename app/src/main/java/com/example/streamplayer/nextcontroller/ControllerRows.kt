@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,6 +28,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
@@ -73,6 +75,9 @@ internal fun ControlsTopView(title: String, back: RowAction, actions: List<RowAc
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
         // Reserve enough room for the filename instead of letting fixed-width icons consume it.
         val split = maxWidth < (120 + 48 * (actions.size + 2) + 16).dp
+        val separateName = maxWidth < 230.dp
+        val filenameAction = Modifier.testTag("playbackFilename").controllerTarget("title")
+            .combinedClickable(onClick = {}, onLongClickLabel = "More playback options", onLongClick = more.action)
         Column(Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -80,23 +85,27 @@ internal fun ControlsTopView(title: String, back: RowAction, actions: List<RowAc
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 ActionButton(back)
-                Text(
+                if (!separateName) Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
                     color = Color.White,
-                    maxLines = 1,
+                    maxLines = if (split) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).controllerTarget("title").combinedClickable(
-                        onClick = {},
-                        onLongClickLabel = "More playback options",
-                        onLongClick = more.action,
-                    ).padding(vertical = 10.dp),
-                )
+                    modifier = Modifier.weight(1f).then(filenameAction).padding(vertical = 10.dp),
+                ) else Spacer(Modifier.weight(1f))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (!split) actions.forEach { ActionButton(it) }
                     ActionButton(more)
                 }
             }
+            if (separateName) Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().then(filenameAction).padding(horizontal = 8.dp, vertical = 6.dp),
+            )
             if (split && actions.isNotEmpty()) {
                 Row(Modifier.align(Alignment.End).horizontalScroll(rememberScrollState())) {
                     actions.forEach { ActionButton(it) }

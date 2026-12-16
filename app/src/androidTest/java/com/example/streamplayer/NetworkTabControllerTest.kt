@@ -6,6 +6,8 @@ import android.view.inspector.WindowInspector
 import android.widget.EditText
 import android.widget.TextView
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
@@ -54,6 +56,9 @@ class NetworkTabControllerTest {
                 }
                 val tracks = compose.onNode(hasContentDescription("Streaming tracks"))
                 compose.waitUntil(9_000L) { tracks.isDisplayed() && texts().contains("00:12") }
+                assertTrue("Network title should show the filename without query credentials",
+                    compose.onNode(hasTestTag("playbackFilename") and hasText("fixture.m3u8"), useUnmergedTree = true).isDisplayed())
+                assertFalse(texts().any { it.contains("fixture=1") })
                 val direct = server.requests.first { it.path == "/fixture.m3u8?fixture=1" }
                 assertEquals(server.origin, direct.headers["origin"])
                 assertEquals(server.origin + "/page", direct.headers["referer"])

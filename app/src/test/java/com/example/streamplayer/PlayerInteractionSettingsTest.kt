@@ -2,11 +2,20 @@ package com.example.streamplayer
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class PlayerInteractionSettingsTest {
+    @Test fun classicIsDefaultButExplicitControllerChoicesSurvive() {
+        assertFalse(AppSettings().playerInteraction.material3Controls)
+        assertFalse(PlayerInteractionSettings.fromJson(null).material3Controls)
+        assertFalse(PlayerInteractionSettings.fromJson(JSONObject()).material3Controls)
+        for (enabled in listOf(true, false)) {
+            val preferences = PlayerInteractionSettings(material3Controls = enabled, seekSeconds = 15)
+            assertEquals(preferences, PlayerInteractionSettings.fromJson(preferences.toJson()))
+        }
+    }
+
     @Test fun backupPreservesRequiredPlayerAndGestureChoices() {
         val prefs = PlayerInteractionSettings(
             volumeSwipe = false, brightnessSwipe = false, horizontalSeek = false,
@@ -32,7 +41,7 @@ class PlayerInteractionSettingsTest {
         val read = StreamJson.restoreBackup(original, LibraryState()).settings
         assertEquals("never", read.resumeMode)
         assertFalse(read.autoplayNext)
-        assertTrue(read.playerInteraction.material3Controls)
+        assertFalse(read.playerInteraction.material3Controls)
         assertEquals(60, read.playerInteraction.seekSeconds)
         assertEquals("both", read.playerInteraction.doubleTap)
         assertFalse(read.playerInteraction.seekBarPreview)

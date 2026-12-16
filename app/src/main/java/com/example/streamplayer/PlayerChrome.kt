@@ -20,6 +20,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
@@ -31,6 +32,9 @@ import com.example.streamplayer.nextcontroller.ControlsMiddleView
 import com.example.streamplayer.nextcontroller.ControlsTopView
 import com.example.streamplayer.nextcontroller.RowAction
 import androidx.annotation.DrawableRes
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.annotation.OptIn
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -51,7 +55,10 @@ internal class PlayerChrome(
     private val targets = mutableListOf<View>()
     private val controllerHits = ControllerHitRegions()
     private var composeRevision by mutableIntStateOf(0)
-    private val title = text(15f)
+    private var filename by mutableStateOf(host.getString(R.string.app_name))
+    private data class FilenameKey(val id: String, val index: Int, val uri: android.net.Uri?, val supplied: String?)
+    private var filenameKey: FilenameKey? = null
+    private var filenameJob: kotlinx.coroutines.Job? = null
     private val time = timeLabel()
     private val durationTime = timeLabel()
     private val percent = 1_000
@@ -91,7 +98,7 @@ internal class PlayerChrome(
         override fun onEvents(player: Player, events: Player.Events) = refresh()
     }
 
-    val menuAnchor: View = title
+    val menuAnchor: View = header
     private val play: ImageButton
     private val replay: ImageButton
     private val forward: ImageButton
@@ -136,7 +143,7 @@ internal class PlayerChrome(
             view.setContent {
                 @Suppress("UNUSED_VARIABLE") val revision = composeRevision
                 ControllerTheme(accent, controllerHits, interactions.material3Controls) {
-                    ControlsTopView(title.text.toString(), asAction(back, R.drawable.next_ic_arrow_left),
+                    ControlsTopView(filename, asAction(back, R.drawable.next_ic_arrow_left),
                         quickActions.filterValues { it.visibility == View.VISIBLE }.map { (key, button) ->
                             asAction(button, topIcons.getValue(key))
                         }, asAction(more, R.drawable.player_ic_more_vertical))
@@ -268,10 +275,15 @@ internal class PlayerChrome(
 
         ViewCompat.setOnApplyWindowInsetsListener(layer) { _, insets ->
             val cut = insets.getInsets(
-                WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.systemBars(),
+                WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.navigationBars(),
             )
-            header.setPadding(dp(4) + cut.left, cut.top, dp(5) + cut.right, 0)
-            header.minimumHeight = dp(58) + cut.top
+            // The real status bar fades separately from the controls. Stable insets avoid
+            // repositioning the header mid-transition, without changing the video surface.
+            val stableStatus = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars())
+            val headTop = maxOf(cut.top, stableStatus.top)
+            header.setPadding(dp(4) + maxOf(cut.left, stableStatus.left), headTop,
+                dp(5) + maxOf(cut.right, stableStatus.right), 0)
+            header.minimumHeight = dp(58) + headTop
             footer.setPadding(dp(13) + cut.left, 0, dp(13) + cut.right, dp(6) + cut.bottom)
             applyShortcutVisibility()
             lockBadge.layoutParams = position(-2, -2, Gravity.TOP or Gravity.END).apply {
@@ -357,6 +369,7 @@ internal class PlayerChrome(
         hidden = !value
         val normal = value && !locked && !suppressed
         val lock = value && locked && !suppressed
+        host.onPlaybackChromeVisibilityChanged(normal)
         listOf(header, footer, transport).forEach { fadeVisibility(it, normal, immediate = immediate || locked || suppressed) }
         fadeVisibility(lockBadge, lock, immediate = !locked || suppressed)
         handler.removeCallbacks(hide)
@@ -414,14 +427,40 @@ internal class PlayerChrome(
         shuffle.contentDescription = if (p?.shuffleModeEnabled == true) "Disable shuffle" else "Enable shuffle"
         refreshBackground()
         refreshFit()
-        title.text = p?.currentMediaItem?.let { item ->
-            item.requestedEntry()?.title?.trim()?.takeIf(String::isNotEmpty)
-                ?: item.mediaMetadata.title?.toString()?.trim()?.takeIf(String::isNotEmpty)
-                ?: item.localConfiguration?.uri?.lastPathSegment?.substringAfterLast('/')?.takeIf(String::isNotBlank)
-        } ?: host.getString(R.string.app_name)
+        updateFilename(p)
         composeRevision++
         drawTime()
         scheduleHide()
+    }
+
+    private fun updateFilename(current: Player?) {
+        val item = current?.currentMediaItem
+        val entry = item?.requestedEntry()
+        val uri = if (host.isPrivatePlayback) null
+            else entry?.url?.let(android.net.Uri::parse) ?: item?.localConfiguration?.uri
+        val supplied = PlaybackFilename.clean(entry?.title)
+            ?: if (uri?.scheme == "http" || uri?.scheme == "https") {
+                PlaybackFilename.clean(current?.mediaMetadata?.title)
+                    ?: PlaybackFilename.clean(item?.mediaMetadata?.title)
+            } else PlaybackFilename.clean(item?.mediaMetadata?.title)
+        val key = item?.let { FilenameKey(it.mediaId, current?.currentMediaItemIndex ?: 0, uri, supplied) }
+        if (key == filenameKey) return
+        filenameKey = key
+        filenameJob?.cancel()
+        filenameJob = null
+        filename = when {
+            host.isPrivatePlayback -> "Private media"
+            item == null -> host.getString(R.string.app_name)
+            else -> PlaybackFilename.fallback(uri, supplied) ?: "Video"
+        }
+        if (uri?.scheme == "content" && !host.isPrivatePlayback) {
+            filenameJob = host.lifecycleScope.launch {
+                val displayName = withContext(filenameIo) {
+                    PlaybackFilename.queryContentName(host.applicationContext, uri)
+                }
+                if (filenameKey == key && displayName != null) filename = displayName
+            }
+        }
     }
 
     fun refreshBackground() {
@@ -629,6 +668,7 @@ internal class PlayerChrome(
     private fun position(w: Int, h: Int, where: Int) = FrameLayout.LayoutParams(w, h, where)
 
     companion object {
+        private val filenameIo = kotlinx.coroutines.Dispatchers.IO.limitedParallelism(1)
         private val NETWORK_UTILITIES = setOf("lock", "pip", "background", "mute")
         private const val CONTROLLER_TIMEOUT_MS = 4_000L
         val SHORTCUT_IDS = linkedMapOf(

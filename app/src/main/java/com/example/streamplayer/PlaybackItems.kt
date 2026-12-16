@@ -52,7 +52,7 @@ private fun StreamEntry.mediaItem(token: String, resolve: Boolean): MediaItem {
     val uri = Uri.parse(url)
     val builder = MediaItem.Builder().setMediaId(id).setUri(uri)
         .setMediaMetadata(MediaMetadata.Builder()
-            .setTitle(title.ifBlank { uri.lastPathSegment.orEmpty().ifBlank { uri.host ?: "Stream" } })
+            .setTitle(PlaybackFilename.fallback(uri, title) ?: if (uri.scheme == "content") "Video" else "Stream")
             .setExtras(Bundle().apply { putString(REQUEST_KEY, token) })
             .build())
     val path = uri.path.orEmpty()
