@@ -11,6 +11,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.printToString
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -106,6 +108,9 @@ class NetworkTabControllerTest {
                 compose.onNodeWithText(texts().first { it.startsWith("Quality · 90p") }).performClick()
                 compose.onNodeWithText("Auto").performClick()
                 compose.waitUntil(6_000L) { texts().contains("Quality · Auto") }
+                } catch (cause: Throwable) {
+                    val tree = runCatching { compose.onRoot(useUnmergedTree = true).printToString() }.getOrNull()
+                    throw AssertionError("Stream UI: $tree; fixture requests: ${server.requests.map { it.path }}", cause)
                 } finally {
                     runner.runOnMainSync { upstream?.finish() }
                     runner.waitForIdleSync()

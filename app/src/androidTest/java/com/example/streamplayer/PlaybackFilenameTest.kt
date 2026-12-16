@@ -11,6 +11,9 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.printToString
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
+import dev.anilbeesetti.nextplayer.feature.player.PlayerActivity as UpstreamActivity
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -43,7 +46,7 @@ class PlaybackFilenameTest {
             },
         ))
         try {
-            runner.context.assets.open("track-timing-fixture.mkv").use { fixture ->
+            runner.context.assets.open("external-title-fixture.mkv").use { fixture ->
                 requireNotNull(resolver.openOutputStream(uri)).use { fixture.copyTo(it) }
             }
             resolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
@@ -56,6 +59,28 @@ class PlaybackFilenameTest {
             ActivityScenario.launch<MainActivity>(share).use {
                 val name = compose.onNode(hasTestTag("playbackFilename") and hasText(expected), useUnmergedTree = true)
                 try {
+                    compose.waitUntil(15_000L) {
+                        var resumed = false
+                        runner.runOnMainSync {
+                            resumed = ActivityLifecycleMonitorRegistry.getInstance()
+                                .getActivitiesInStage(Stage.RESUMED).any { it is UpstreamActivity }
+                        }
+                        resumed
+                    }
+                    if (!runCatching { name.isDisplayed() }.getOrDefault(false)) {
+                        runner.runOnMainSync {
+                            val decor = ActivityLifecycleMonitorRegistry.getInstance()
+                                .getActivitiesInStage(Stage.RESUMED).filterIsInstance<UpstreamActivity>()
+                                .firstOrNull()?.window?.decorView ?: return@runOnMainSync
+                            val now = android.os.SystemClock.uptimeMillis()
+                            for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+                                val tap = android.view.MotionEvent.obtain(
+                                    now, now, action, decor.width / 2f, decor.height / 3f, 0,
+                                )
+                                try { decor.dispatchTouchEvent(tap) } finally { tap.recycle() }
+                            }
+                        }
+                    }
                     compose.waitUntil(15_000L) { runCatching { name.isDisplayed() }.getOrDefault(false) }
                 } catch (error: Exception) {
                     val nodes = runCatching { compose.onRoot(useUnmergedTree = true).printToString() }.getOrNull()

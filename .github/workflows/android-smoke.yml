@@ -59,6 +59,24 @@ jobs:
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           adb="$sdk/platform-tools/adb"
           export PATH="$sdk/platform-tools:$PATH"
+          # UI instrumentation may run slower than the checked-in short decoder fixtures.
+          # Build longer synthetic media without changing the production app or its end-of-playback behavior.
+          assets=app/src/androidTest/assets
+          ffmpeg -loglevel error -y -stream_loop 24 -i "$assets/track-timing-fixture.mkv" \
+            -map 0:v:0 -map '0:a:0?' -c copy "$assets/external-title-fixture.mkv"
+          for quality in low high; do
+            dimensions=160x90
+            bandwidth=250000
+            if [ "$quality" = high ]; then dimensions=320x180; bandwidth=550000; fi
+            ffmpeg -loglevel error -y -f lavfi -i "color=c=navy:s=$dimensions:r=24" \
+              -f lavfi -i "sine=frequency=440:sample_rate=48000" -t 96 \
+              -c:v libx264 -profile:v baseline -level:v 3.0 -pix_fmt yuv420p -preset ultrafast \
+              -b:v "$bandwidth" -g 96 -keyint_min 96 -sc_threshold 0 -c:a aac -b:a 48k \
+              -hls_time 4 -hls_list_size 0 -hls_segment_filename "$assets/network-controller/$quality-%d.ts" \
+              "$assets/network-controller/$quality.m3u8"
+          done
+          # Signal the profile and level actually encoded in both variants.
+          sed -i -E 's/avc1\.42c00[cd]/avc1.42c01e/g' "$assets/network-controller/fixture.m3u8"
           gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
           timeout 180 adb wait-for-device
           timeout 150 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
