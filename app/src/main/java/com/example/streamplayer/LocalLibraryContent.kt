@@ -18,6 +18,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import dev.anilbeesetti.nextplayer.core.common.extensions.isTelevision
 import dev.anilbeesetti.nextplayer.core.model.ApplicationPreferences
 import dev.anilbeesetti.nextplayer.core.model.Folder
 import dev.anilbeesetti.nextplayer.core.model.Video
@@ -57,13 +58,7 @@ internal fun LocalLibraryContent(
     val haptic = LocalHapticFeedback.current
     MaterialTheme(colorScheme = filoraXColorScheme(host)) {
         key(state.route, state.columns) {
-            PullToRefreshBox(
-                isRefreshing = state.refreshing,
-                onRefresh = onRefresh,
-                modifier = Modifier.fillMaxSize().then(
-                    if (state.refreshing) Modifier.testTag("localLibraryRefresh") else Modifier,
-                ),
-            ) {
+            val successContent: @Composable () -> Unit = {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(state.columns),
                     modifier = Modifier.fillMaxSize().testTag(
@@ -97,6 +92,18 @@ internal fun LocalLibraryContent(
                         }
                     }
                 }
+            }
+            // This is the handheld/TV split in upstream MediaPickerScreen.
+            if (host.context.isTelevision) {
+                successContent()
+            } else {
+                PullToRefreshBox(
+                    isRefreshing = state.refreshing,
+                    onRefresh = onRefresh,
+                    modifier = Modifier.fillMaxSize().then(
+                        if (state.refreshing) Modifier.testTag("localLibraryRefresh") else Modifier,
+                    ),
+                ) { successContent() }
             }
         }
     }

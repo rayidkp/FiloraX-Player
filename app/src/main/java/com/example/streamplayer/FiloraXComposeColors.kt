@@ -36,7 +36,6 @@ internal fun filoraXColorScheme(host: View): ColorScheme {
         onTertiary = color(MaterialR.attr.colorOnTertiary, defaults.onTertiary),
         tertiaryContainer = color(MaterialR.attr.colorTertiaryContainer, defaults.tertiaryContainer),
         onTertiaryContainer = color(MaterialR.attr.colorOnTertiaryContainer, defaults.onTertiaryContainer),
-        error = color(MaterialR.attr.colorError, defaults.error),
         onError = color(MaterialR.attr.colorOnError, defaults.onError),
         errorContainer = color(MaterialR.attr.colorErrorContainer, defaults.errorContainer),
         onErrorContainer = color(MaterialR.attr.colorOnErrorContainer, defaults.onErrorContainer),

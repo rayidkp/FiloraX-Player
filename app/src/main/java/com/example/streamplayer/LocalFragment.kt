@@ -177,6 +177,7 @@ class LocalFragment : Fragment() {
             selectAll = ::toggleAll,
             play = { selectedVideos().map { it.item }.takeIf { it.isNotEmpty() }?.let { host.playEntries(it) } },
             add = { selectedVideos().map { it.item }.takeIf { it.isNotEmpty() }?.let { host.addToPlaylist(it) } },
+            addToVault = ::addPickedToVault,
             rename = ::showRename,
             share = ::sharePicked,
             details = ::showDetails)
@@ -410,6 +411,13 @@ class LocalFragment : Fragment() {
         }
     }
 
+    private fun addPickedToVault() {
+        val rows = selectedVideos()
+        val uris = rows.mapNotNull { ordinaryUri(it.item.url)?.takeIf { uri -> uri.scheme == "content" } }
+        if (uris.isEmpty() || uris.size != rows.size) return
+        if (NextVaultActivity.openForImport(requireContext(), uris)) clearSelection()
+    }
+
     private fun sharePicked() {
         val rows = selectedVideos()
         val uris = rows.mapNotNull { ordinaryUri(it.item.url)?.takeIf { uri -> uri.scheme == "content" } }
@@ -534,9 +542,10 @@ class LocalFragment : Fragment() {
         libraryBack?.isEnabled = selecting || query.isNotEmpty() || directory.isNotEmpty()
         val visible = if (selecting) selectableVideos() else emptyList()
         val chosen = visible.filter { it.item.url in picked }
+        val hasOnlyContentVideos = chosen.isNotEmpty() && chosen.all { ordinaryUri(it.item.url)?.scheme == "content" }
         selectionChrome.update(selecting, chosen.size, visible.size,
             canRename = chosen.singleOrNull()?.let { renameSupported(it.item.url) } == true,
-            canShare = chosen.isNotEmpty() && chosen.all { ordinaryUri(it.item.url)?.scheme == "content" })
+            canShare = hasOnlyContentVideos, canAddToVault = hasOnlyContentVideos)
         host.updateLibraryFolder(openFolderTitle)
         folderPlay.visibility = if (!selecting && directory.isNotEmpty() &&
             visibleRows.any { it.members == null }) View.VISIBLE else View.GONE
@@ -547,16 +556,17 @@ class LocalFragment : Fragment() {
         if (!libraryReady || pullRefreshing) return
         pullRefreshing = true
         updatePresentation(folderPlay.visibility == View.VISIBLE)
-        refresh()
+        refresh(manual = true)
     }
 
-    private fun refresh() {
+    private fun refresh(manual: Boolean = false) {
         val c = context?.applicationContext ?: return
-        if (!libraryReady) return
-        val state = store.state.value
+        if (!libraryReady || (!manual && pullRefreshing)) return
         reload?.cancel()
         reload = viewLifecycleOwner.lifecycleScope.launch {
             val rows = withContext(Dispatchers.IO) {
+                if (manual && hasVideoAccess(c)) refreshExternalMediaIndex(c)
+                val state = StreamStore.get(c).state.value
                 val seen = linkedMapOf<String, Row>()
                 for (entry in state.local) {
                     if (entry.referencesVault(c)) continue

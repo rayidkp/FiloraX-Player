@@ -17,6 +17,7 @@ internal class LocalSelectionChrome(
     selectAll: () -> Unit,
     play: () -> Unit,
     add: () -> Unit,
+    addToVault: () -> Unit,
     rename: () -> Unit,
     share: () -> Unit,
     details: () -> Unit,
@@ -47,6 +48,7 @@ internal class LocalSelectionChrome(
     private val allButton = button("Select all", R.drawable.ic_audio_track_checked, selectAll)
     private val playButton = button("Play", R.drawable.ic_play, play)
     private val addButton = button("Add to playlist", R.drawable.ic_playlist_add, add)
+    private val vaultButton = button("Add to Locked Folder", R.drawable.ic_locked_folder, addToVault)
     private val renameButton = button("Rename", android.R.drawable.ic_menu_edit, rename)
     private val shareButton = button("Share", android.R.drawable.ic_menu_share, share)
     private val detailsButton = button("Details", android.R.drawable.ic_menu_info_details, details)
@@ -68,13 +70,13 @@ internal class LocalSelectionChrome(
         setBackgroundColor(MaterialColors.getColor(this, MaterialR.attr.colorSurfaceContainer))
         addView(LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
-            listOf(playButton, addButton, renameButton, shareButton, detailsButton).forEach { button ->
+            listOf(playButton, addButton, vaultButton, renameButton, shareButton, detailsButton).forEach { button ->
                 addView(button, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(7) })
             }
         })
     }
 
-    fun update(active: Boolean, selected: Int, total: Int, canRename: Boolean, canShare: Boolean) {
+    fun update(active: Boolean, selected: Int, total: Int, canRename: Boolean, canShare: Boolean, canAddToVault: Boolean) {
         top.visibility = if (active) View.VISIBLE else View.GONE
         bottom.visibility = top.visibility
         closeButton.text = "$selected/$total Selected"
@@ -83,6 +85,7 @@ internal class LocalSelectionChrome(
         allButton.isEnabled = total > 0
         playButton.isEnabled = selected > 0
         addButton.isEnabled = selected > 0
+        vaultButton.visibility = if (canAddToVault) View.VISIBLE else View.GONE
         renameButton.visibility = if (canRename) View.VISIBLE else View.GONE
         shareButton.isEnabled = canShare
         detailsButton.visibility = if (selected == 1) View.VISIBLE else View.GONE
