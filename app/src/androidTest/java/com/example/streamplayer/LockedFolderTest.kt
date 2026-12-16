@@ -149,6 +149,48 @@ class LockedFolderTest {
         }
     }
 
+    @Test fun vaultMatchesMainAppearanceForCustomPalettes() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = StreamStore.get(context)
+        val saved = store.state.value.settings
+        var previous: androidx.compose.material3.ColorScheme? = null
+        try {
+            for ((theme, palette) in listOf("light" to "ocean", "dark" to "forest")) {
+                runBlocking {
+                    assertTrue(store.mutateAndAwait { it.copy(settings = it.settings.copy(theme = theme, palette = palette)) })
+                }
+                var expected: androidx.compose.material3.ColorScheme? = null
+                ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                    scenario.onActivity { host -> expected = filoraXColorScheme(host.window.decorView) }
+                }
+                val main = requireNotNull(expected)
+                previous?.let {
+                    assertTrue(main.primary != it.primary)
+                    assertTrue(main.surfaceContainer != it.surfaceContainer)
+                }
+                ActivityScenario.launch(NextVaultActivity::class.java).use { scenario ->
+                    scenario.onActivity { host ->
+                        val actual = filoraXColorScheme(host.window.decorView)
+                        assertEquals("$theme $palette action colour", main.primary, actual.primary)
+                        assertEquals("$theme $palette background", main.background, actual.background)
+                        assertEquals("$theme $palette header", main.surfaceContainer, actual.surfaceContainer)
+                        assertEquals("$theme $palette control tint", main.secondaryContainer, actual.secondaryContainer)
+                        assertEquals("$theme $palette text", main.onSurface, actual.onSurface)
+                        assertTrue(host.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+                    }
+                    compose.waitUntil(8_000L) {
+                        compose.onAllNodes(hasText("Set vault PIN", substring = true) or
+                            hasText("Enter PIN", substring = true), useUnmergedTree = true)
+                            .fetchSemanticsNodes().any { it.boundsInWindow.width > 0 }
+                    }
+                }
+                previous = main
+            }
+        } finally {
+            runBlocking { store.mutateAndAwait { it.copy(settings = saved) } }
+        }
+    }
+
     private fun waitFor(predicate: () -> Boolean): Boolean {
         val deadline = SystemClock.elapsedRealtime() + 8_000L
         do {

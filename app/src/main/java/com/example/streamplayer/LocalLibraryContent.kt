@@ -10,19 +10,14 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.google.android.material.R as MaterialR
-import com.google.android.material.color.MaterialColors
 import dev.anilbeesetti.nextplayer.core.model.ApplicationPreferences
 import dev.anilbeesetti.nextplayer.core.model.Folder
 import dev.anilbeesetti.nextplayer.core.model.Video
@@ -60,25 +55,7 @@ internal fun LocalLibraryContent(
     onSelect: (String) -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
-    val nativeSurface = MaterialColors.getColor(host, MaterialR.attr.colorSurface)
-    val defaults = if (MaterialColors.isColorLight(nativeSurface)) lightColorScheme() else darkColorScheme()
-    fun color(attr: Int, fallback: Color): Color =
-        Color(MaterialColors.getColor(host, attr, android.graphics.Color.TRANSPARENT))
-            .takeUnless { it == Color.Transparent } ?: fallback
-    val colors = defaults.copy(
-        primary = color(androidx.appcompat.R.attr.colorPrimary, defaults.primary),
-        onPrimary = color(MaterialR.attr.colorOnPrimary, defaults.onPrimary),
-        background = Color(nativeSurface),
-        surface = Color(nativeSurface),
-        onSurface = color(MaterialR.attr.colorOnSurface, defaults.onSurface),
-        onSurfaceVariant = color(MaterialR.attr.colorOnSurfaceVariant, defaults.onSurfaceVariant),
-        surfaceContainer = color(MaterialR.attr.colorSurfaceContainer, defaults.surfaceContainer),
-        surfaceContainerLowest = color(MaterialR.attr.colorSurfaceContainerLowest, defaults.surfaceContainerLowest),
-        surfaceContainerLow = color(MaterialR.attr.colorSurfaceContainerLow, defaults.surfaceContainerLow),
-        surfaceContainerHigh = color(MaterialR.attr.colorSurfaceContainerHigh, defaults.surfaceContainerHigh),
-        surfaceContainerHighest = color(MaterialR.attr.colorSurfaceContainerHighest, defaults.surfaceContainerHighest),
-    )
-    MaterialTheme(colorScheme = colors) {
+    MaterialTheme(colorScheme = filoraXColorScheme(host)) {
         key(state.route, state.columns) {
             PullToRefreshBox(
                 isRefreshing = state.refreshing,

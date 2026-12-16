@@ -15,15 +15,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.runtime.getValue
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.view.WindowCompat
+import com.google.android.material.color.MaterialColors
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import dev.anilbeesetti.nextplayer.core.model.ThemeConfig
 import dev.anilbeesetti.nextplayer.core.ui.theme.NextPlayerTheme
 import dev.anilbeesetti.nextplayer.feature.videopicker.screens.vault.VaultScreen
 import dev.anilbeesetti.nextplayer.feature.videopicker.screens.vault.VaultStage
@@ -82,8 +82,17 @@ class NextVaultActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        val appearance = AppearanceSnapshot.from(StreamStore.get(this).state.value.settings)
+        delegate.localNightMode = appearance.nightMode
         super.onCreate(savedInstanceState)
+        StreamPalette.apply(this, appearance.palette)
         enableEdgeToEdge()
+        val palette = filoraXColorScheme(window.decorView)
+        val lightBars = MaterialColors.isColorLight(palette.surfaceContainer.toArgb())
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = lightBars
+            isAppearanceLightNavigationBars = lightBars
+        }
 
         pickerSession = ViewModelProvider(this, viewModelFactory {
             initializer { PickerSession() }
@@ -109,18 +118,12 @@ class NextVaultActivity : AppCompatActivity() {
         })[VaultViewModel::class.java]
         vault.updateFiloraxOutput(output)
 
-        val preferences = (application as FiloraXApplication).playerPreferences.applicationPreferences
         setContent {
-            val appearance by preferences.collectAsStateWithLifecycle()
-            NextPlayerTheme(
-                darkTheme = when (appearance.themeConfig) {
-                    ThemeConfig.ON -> true
-                    ThemeConfig.OFF -> false
-                    else -> isSystemInDarkTheme()
-                },
-                dynamicColor = appearance.useDynamicColors,
-            ) {
-                VaultScreen(viewModel = vault, onAddVideos = ::addVideos)
+            // Retain Next Player's typography and motion, but use FiloraX's actual palette.
+            NextPlayerTheme(darkTheme = !lightBars, dynamicColor = false) {
+                MaterialTheme(colorScheme = palette) {
+                    VaultScreen(viewModel = vault, onAddVideos = ::addVideos)
+                }
             }
         }
     }
