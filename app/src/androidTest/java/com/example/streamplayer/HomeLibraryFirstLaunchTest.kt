@@ -98,7 +98,7 @@ class HomeLibraryFirstLaunchTest {
                     assertTrue("Cancelling a press must not open the folder",
                         host.findViewById<TextView>(R.id.screen_title).text == host.getString(R.string.library_title))
                 }
-                tapVisibleLabel(scenario, folder)
+                val oldFolderCard = tapVisibleLabel(scenario, folder)
                 waitUntil {
                     var opened = false
                     scenario.onActivity { host -> opened = videoName in text(host.window.decorView) }
@@ -112,6 +112,10 @@ class HomeLibraryFirstLaunchTest {
                     assertFalse("Folder hides the main navigation dock", host.findViewById<View>(R.id.tab_dock_container).isShown)
                     assertTrue("Folder shows its Play action", descendants(host.window.decorView)
                         .any { it.isShown && it.contentDescription == "Play folder" })
+                    val newFileCard = cardForLabel(host, videoName)
+                    assertTrue("A video row must not reuse the outgoing folder ripple",
+                        newFileCard !== oldFolderCard)
+                    assertFalse("Opening a folder must not press a video row", newFileCard.isPressed)
                     capture(host, "library-folder-detail.png")
                     assertTrue(back.performClick())
                     assertTrue("Returning restores the navigation dock", host.findViewById<View>(R.id.tab_dock_container).isShown)
@@ -179,12 +183,20 @@ class HomeLibraryFirstLaunchTest {
         }
     }
 
-    private fun tapVisibleLabel(scenario: ActivityScenario<MainActivity>, label: String, cancelled: Boolean = false) {
+    private fun cardForLabel(host: MainActivity, label: String): MaterialCardView =
+        generateSequence(descendants(host.window.decorView).filterIsInstance<TextView>()
+            .first { it.isShown && it.text.toString() == label } as View) { it.parent as? View }
+            .filterIsInstance<MaterialCardView>().first()
+
+    private fun tapVisibleLabel(scenario: ActivityScenario<MainActivity>, label: String,
+        cancelled: Boolean = false): MaterialCardView {
+        lateinit var pressedCard: MaterialCardView
         scenario.onActivity { host ->
             val target = descendants(host.window.decorView).filterIsInstance<TextView>()
                 .first { it.isShown && it.text.toString() == label }
             val card = generateSequence(target as View) { it.parent as? View }
                 .filterIsInstance<MaterialCardView>().first()
+            pressedCard = card
             val coordinates = IntArray(2).also(target::getLocationInWindow)
             val x = coordinates[0] + target.width / 2f
             val y = coordinates[1] + target.height / 2f
@@ -203,6 +215,7 @@ class HomeLibraryFirstLaunchTest {
                 }
             }
         }
+        return pressedCard
     }
 
     private fun swipeUp(host: PlayerActivity) {

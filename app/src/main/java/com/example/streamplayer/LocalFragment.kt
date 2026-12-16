@@ -478,6 +478,11 @@ class LocalFragment : Fragment() {
             settings.localView == "videos" -> visibleFiles.filter { it.video }
             else -> localRows(visibleFiles, settings.localView == "tree", order)
         }
+        if (a.renderedDirectory != directory) {
+            // A folder click swaps the list while the old ripple is still fading.
+            // Finish that screen's ripples before Android can reuse any of its children.
+            for (i in 0 until grid.childCount) (grid.getChildAt(i).tag as? Holder)?.clearFeedback()
+        }
         val updateRows = a.items != items || a.renderedSettings != settings ||
             a.renderedHistory != state.history || a.renderedDirectory != directory
         a.items = items
@@ -594,10 +599,13 @@ class LocalFragment : Fragment() {
         override fun getCount() = items.size
         override fun getItem(position: Int) = items[position]
         override fun getItemId(position: Int) = position.toLong()
+        override fun getViewTypeCount() = 2
+        override fun getItemViewType(position: Int) = if (getItem(position).members != null) 0 else 1
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val holder = (convertView?.tag as? Holder) ?: Holder(context)
             val row = getItem(position)
+            holder.bindFeedback(row.item.id)
             holder.title.text = row.item.title
             val seconds = row.duration / 1000
             val durationText = if (seconds >= 3600) String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
@@ -766,6 +774,20 @@ class LocalFragment : Fragment() {
             check.isClickable = false
             check.isFocusable = false
             content.addView(check)
+        }
+
+        private var feedbackId: String? = null
+
+        fun bindFeedback(id: String) {
+            if (feedbackId != id) {
+                clearFeedback()
+                feedbackId = id
+            }
+        }
+
+        fun clearFeedback() {
+            card.isPressed = false
+            card.foreground?.jumpToCurrentState()
         }
 
         fun folderStats(values: List<String>) {
