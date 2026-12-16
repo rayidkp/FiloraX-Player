@@ -1,0 +1,27 @@
+name: Check hosted ARM64 emulator availability
+on:
+  push:
+    branches: ['qa/ns-arm64-emulator-probe-v124']
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - name: Check native ARM virtualization and Android tooling
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          if [[ ! -c /dev/kvm ]]; then
+            echo 'No KVM device exists on this hosted ARM64 runner.'
+            exit 1
+          fi
+          ls -l /dev/kvm
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [[ ! -x "$sdk/emulator/emulator" ]]; then
+            echo 'No native Android Emulator is installed on this runner.'
+            exit 1
+          fi
+          "$sdk/emulator/emulator" -accel-check
