@@ -43,7 +43,7 @@ jobs:
           path: app/build/test-results/testReleaseUnitTest/*.xml
           if-no-files-found: ignore
       - name: Build a side-by-side test APK
-        if: github.ref_name == 'streamplayer-v1.9-gpl-test'
+        if: github.ref_name == 'streamplayer-v1.10-subtitle-test'
         shell: bash
         run: |
           set -euo pipefail
@@ -51,13 +51,13 @@ jobs:
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           aapt="$(find "$sdk/build-tools" -type f -name aapt | sort -V | tail -1)"
           "$aapt" dump badging app/build/outputs/apk/release/app-release.apk | tee preview-badging.txt
-          grep -F "package: name='com.filorax.player.v19test'" preview-badging.txt
+          grep -F "package: name='com.filorax.player.v110test'" preview-badging.txt
           grep -F "application-label:'FiloraX Test'" preview-badging.txt
           mkdir -p preview-dist
-          cp app/build/outputs/apk/release/app-release.apk preview-dist/FiloraX-Test-v1.9.apk
+          cp app/build/outputs/apk/release/app-release.apk preview-dist/FiloraX-Test-v1.10.apk
       - uses: actions/upload-artifact@v4
-        if: github.ref_name == 'streamplayer-v1.9-gpl-test'
+        if: github.ref_name == 'streamplayer-v1.10-subtitle-test'
         with:
-          name: FiloraX-Test-1.9
-          path: preview-dist/FiloraX-Test-v1.9.apk
+          name: FiloraX-Test-1.10
+          path: preview-dist/FiloraX-Test-v1.10.apk
           if-no-files-found: error

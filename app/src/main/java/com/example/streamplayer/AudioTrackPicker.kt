@@ -87,7 +87,17 @@ internal object AudioTrackPicker {
                 card.dismiss()
                 openLocal()
             }
+            card.addPill("Translate subtitles") {
+                card.dismiss()
+                host.translateSubtitles()
+            }
             card.addDelay(delay)
+        }
+        if (text && !host.isPrivatePlayback && player.currentMediaItem != null) {
+            card.addPill("Search online subtitles") {
+                card.dismiss()
+                host.searchOnlineSubtitles()
+            }
         }
         val dialog = card.show()
         val item = player.currentMediaItem
