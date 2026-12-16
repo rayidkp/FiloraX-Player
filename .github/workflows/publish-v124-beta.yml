@@ -1,0 +1,24 @@
+name: Publish FiloraX Player Beta 1.24
+on:
+  push:
+    branches: [release/filorax-v124-beta]
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: filorax-release-v1.24-beta
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'rayidkp/FiloraX-Player'
+    runs-on: ubuntu-latest
+    timeout-minutes: 38
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Obtain and verify the two independently built APK sets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/publish-filorax-v124-beta.sh
