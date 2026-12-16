@@ -13,10 +13,7 @@ jobs:
     if: github.ref_name == 'streamplayer-v1.17-player-test'
     uses: ./.github/workflows/settings-restart-qa.yml
   apk:
-    needs: [android-ui, settings-restart]
-    if: >-
-      ${{ !cancelled() && (github.ref_name != 'streamplayer-v1.17-player-test' ||
-          (needs.android-ui.result == 'success' && needs.settings-restart.result == 'success')) }}
+    # Produce an installable private preview while instrumentation runs independently.
     runs-on: ubuntu-latest
     env:
       FILORAX_USE_CENTRAL_MIRROR: "true"
