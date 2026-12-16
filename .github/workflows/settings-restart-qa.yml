@@ -1,0 +1,80 @@
+name: Settings process restart QA
+on:
+  workflow_dispatch:
+  push:
+    branches: ['streamplayer-v1.12-settings-test']
+permissions:
+  contents: read
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: 8.13 }
+      - name: Install Android compilation SDK
+        shell: bash
+        run: |
+          set -eu
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          manager="$(find "$sdk/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)"
+          "$manager" --sdk_root="$sdk" --install 'platforms;android-36.1'
+      - name: Boot a stock Android 34 emulator
+        run: |
+          set -eu
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          tools="$sdk/cmdline-tools/latest/bin"
+          if [ ! -x "$tools/sdkmanager" ]; then
+            tools="$(find "$sdk/cmdline-tools" -type f -name sdkmanager -printf '%h\n' | sort -V | tail -1)"
+          fi
+          test -x "$tools/sdkmanager"
+          export PATH="$sdk/emulator:$sdk/platform-tools:$PATH"
+          image='system-images;android-34;google_apis;x86_64'
+          "$tools/sdkmanager" --sdk_root="$sdk" --install 'emulator' 'platform-tools' "$image"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/streamplayer-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          "$tools/avdmanager" create avd --force --name streamplayer_test --package "$image" --device pixel_6 </dev/null
+          test -f "$ANDROID_AVD_HOME/streamplayer_test.ini"
+          emulator -list-avds | grep -Fx streamplayer_test
+          nohup emulator -avd streamplayer_test -no-window -no-audio -no-snapshot -gpu swiftshader > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator_pid=$!
+          sleep 5
+          kill -0 "$emulator_pid" || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
+      - name: Build and run the on-device test
+        env:
+          FILORAX_USE_CENTRAL_MIRROR: "true"
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          adb="$sdk/platform-tools/adb"
+          export PATH="$sdk/platform-tools:$PATH"
+          gradle --no-daemon assembleDebug assembleDebugAndroidTest
+          timeout 180 adb wait-for-device
+          timeout 150 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
+          adb shell input keyevent 82
+          adb shell settings put secure immersive_mode_confirmations confirmed
+          adb shell settings put global hide_error_dialogs 1
+          for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
+            adb shell settings put global "$scale" 0
+          done
+          "$adb" install -t app/build/outputs/apk/debug/app-debug.apk
+          "$adb" install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          mkdir -p app/build/outputs/androidTest-results
+          export ANDROID_SERIAL="$(adb devices | awk '/^emulator-.*[[:space:]]+device$/ {print $1; exit}')"
+          bash .github/scripts/run-settings-restart-audit.sh app/build/outputs/androidTest-results/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: settings-restart-results
+          path: |
+            app/build/outputs/androidTest-results/
+            ${{ runner.temp }}/emulator.log
+          if-no-files-found: ignore

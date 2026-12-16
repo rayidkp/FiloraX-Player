@@ -1,0 +1,270 @@
+package com.example.streamplayer
+
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewGroup
+import android.view.inspector.WindowInspector
+import android.widget.GridView
+import android.widget.TextView
+import androidx.annotation.OptIn
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.util.UnstableApi
+import androidx.test.core.app.ActivityScenario
+import com.google.android.material.R as MaterialR
+import com.google.android.material.color.DynamicColors
+import com.google.android.material.color.MaterialColors
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.materialswitch.MaterialSwitch
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/** Opt-in. Run on a disposable emulator, using two instrumentation sessions with a force-stop. */
+@RunWith(AndroidJUnit4::class)
+class SettingsRestartAuditTest {
+    private val runner get() = InstrumentationRegistry.getInstrumentation()
+    private val store get() = StreamStore.get(runner.targetContext)
+
+    private val expected = AppSettings(
+        theme = "dark", palette = "ocean", highContrastDark = true,
+        localView = "videos", localLayout = "grid", localSort = "size", localDescending = true,
+        localFields = setOf("duration", "folderDuration", "path", "size"),
+        localExcludedFolders = setOf("primary:movies/filorax audit excluded"), localLastPlayed = false,
+        localWatchHistory = true, networkWatchHistory = false, localGenerateThumbnails = false,
+        resumeMode = "always", autoplayNext = false, defaultPlaybackSpeed = 1.25f, playerOrientation = "portrait",
+        rememberTracks = true, autoPip = true, backgroundPlay = true, audioLanguage = "ml", subtitleLanguage = "en",
+        subtitlePreferences = SubtitlePreferences(sizeSp = 32, background = true), volumeBoostEnabled = true,
+        playerInteraction = PlayerInteractionSettings(volumeSwipe = false, brightnessSwipe = false,
+            horizontalSeek = false, pinchZoom = false, doubleTap = "seek", seekSeconds = 15, seekBarPreview = false),
+    )
+
+    @Test fun writeFixture() {
+        requirePhase("write")
+        eventually("DataStore loaded") { store.ready.value }
+        val seed = expected.copy(theme = "light", localLayout = "list", networkWatchHistory = true)
+        store.mutate { current -> current.copy(settings = seed) }
+        eventually("fixture seed committed") { store.state.value.settings == seed }
+        ActivityScenario.launch(MainActivity::class.java).use { activity ->
+            eventually("Seed Light applied") { hasNightMode(activity, Configuration.UI_MODE_NIGHT_NO) }
+            openSettings(activity)
+            openCategory(activity, "Appearance")
+            onMainAfterIdle(activity) {
+                assertTrue(findText("Theme").clickRow())
+            }
+            onMainAfterIdle(activity) { assertTrue(findText("Dark").clickRow()) }
+            eventually("Theme UI wrote Dark") { store.state.value.settings.theme == "dark" }
+            eventually("AppCompat applies Dark") { hasNightMode(activity, Configuration.UI_MODE_NIGHT_YES) }
+            backInSettings(activity)
+            openCategory(activity, "Media library")
+            onMainAfterIdle(activity) {
+                val control = switch("Include network media")
+                assertTrue(control.isChecked)
+                assertTrue(control.performClick())
+            }
+            eventually("Library history UI disabled network recording") { !store.state.value.settings.networkWatchHistory }
+
+            // Start a new ActivityScenario to return directly to Local without manipulating the
+            // previous Settings back stack after the configuration-triggered Activity recreation.
+        }
+        ActivityScenario.launch(MainActivity::class.java).use { activity ->
+            onMainAfterIdle(activity) { assertTrue(it.findViewById<View>(R.id.toolbar_quick_settings).performClick()) }
+            onMainAfterIdle(activity) {
+                assertTrue((findText("Grid") as MaterialButton).performClick())
+                assertTrue(findText("Done").performClick())
+            }
+            eventually("Quick Settings UI committed Grid and all fixture settings") { store.state.value.settings == expected }
+        }
+    }
+
+    @Test fun verifyAfterRestart() {
+        requirePhase("verify")
+        eventually("DataStore reloaded in a new process") { store.ready.value }
+        assertEquals(expected, store.state.value.settings)
+        ActivityScenario.launch(MainActivity::class.java).use { activity ->
+            eventually("Restored AMOLED applies a true-black surface after cold start") {
+                var black = false
+                activity.onActivity { host ->
+                    black = MaterialColors.getColor(host.window.decorView, MaterialR.attr.colorSurface) == Color.BLACK &&
+                        host.window.statusBarColor == Color.BLACK && host.window.navigationBarColor == Color.BLACK
+                }
+                black && hasNightMode(activity, Configuration.UI_MODE_NIGHT_YES)
+            }
+            eventually("Restored Grid drives actual column count") {
+                var match = false
+                activity.onActivity { host ->
+                    val grid = walk(host.window.decorView).filterIsInstance<GridView>().firstOrNull { it.isShown }
+                    match = grid?.numColumns == if (host.resources.configuration.screenWidthDp >= 600) 3 else 2
+                }
+                match
+            }
+            openSettings(activity)
+            openCategory(activity, "Appearance")
+            onMainAfterIdle(activity) {
+                findText("Dark")
+                findText("Ocean")
+                assertTrue(switch("AMOLED Black").isChecked)
+            }
+            if (DynamicColors.isDynamicColorAvailable()) {
+                onMainAfterIdle(activity) { assertTrue(findText("Color palette").clickRow()) }
+                onMainAfterIdle(activity) {
+                    findText("Dynamic Color")
+                    assertTrue(findText("Cancel").performClick())
+                }
+            }
+            backInSettings(activity)
+            openCategory(activity, "Media library")
+            onMainAfterIdle(activity) {
+                assertFalse(switch("Show last-played marker").isChecked)
+                assertFalse(switch("Include network media").isChecked)
+                assertFalse(switch("Generate thumbnails").isChecked)
+                assertFalse(windows().filterIsInstance<TextView>().any { it.isShown && it.text == "Mark newly added media" })
+            }
+            backInSettings(activity)
+            openCategory(activity, "Player")
+            onMainAfterIdle(activity) {
+                findText("Always")
+                findText("1.25×")
+                findText("Portrait")
+                assertFalse(switch("Autoplay next").isChecked)
+                assertTrue(switch("Automatic picture-in-picture").isChecked)
+                assertTrue(switch("Background play").isChecked)
+            }
+            backInSettings(activity)
+            openCategory(activity, "Audio")
+            onMainAfterIdle(activity) {
+                findText(preferredLanguageLabel("ml"))
+                assertTrue(switch("Enable volume boost").isChecked)
+            }
+            backInSettings(activity)
+            openCategory(activity, "Subtitles")
+            onMainAfterIdle(activity) {
+                findText(preferredLanguageLabel("en"))
+                findText("32 sp")
+                assertTrue(switch("Subtitle background").isChecked)
+            }
+        }
+        verifyPlayerEffects()
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun verifyPlayerEffects() {
+        val context = runner.targetContext
+        val file = File.createTempFile("restart-audit-", ".wav", context.cacheDir)
+        try {
+            val samples = 8_000 * 3
+            file.writeBytes(ByteBuffer.allocate(44 + samples * 2).order(ByteOrder.LITTLE_ENDIAN).apply {
+                put("RIFF".toByteArray()); putInt(36 + samples * 2)
+                put("WAVEfmt ".toByteArray()); putInt(16)
+                putShort(1); putShort(1); putInt(8_000); putInt(16_000); putShort(2); putShort(16)
+                put("data".toByteArray()); putInt(samples * 2)
+            }.array())
+            val languages = TrackSelectionParameters.DEFAULT.buildUpon()
+                .setPreferredAudioLanguage("ml").setPreferredTextLanguage("en").build()
+            val fixture = StreamEntry(url = Uri.fromFile(file).toString(), title = "Restart audit silence")
+            ActivityScenario.launch<PlayerActivity>(PlayerActivity.intent(context, listOf(fixture), 0, 0L, false, 0)).use { activity ->
+                eventually("Fresh local player session applies saved speed, language preferences and orientation") {
+                    var match = false
+                    activity.onActivity { host ->
+                        val player = host.controller
+                        match = player != null &&
+                            (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_ENDED) &&
+                            player.playbackParameters.speed == 1.25f &&
+                            player.trackSelectionParameters.preferredAudioLanguages == languages.preferredAudioLanguages &&
+                            player.trackSelectionParameters.preferredTextLanguages == languages.preferredTextLanguages &&
+                            host.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                    }
+                    match
+                }
+                activity.onActivity { it.controller?.pause() }
+            }
+        } finally {
+            file.delete()
+        }
+    }
+
+    private fun requirePhase(expected: String) {
+        assumeTrue("Opt-in restart audit phase", InstrumentationRegistry.getArguments().getString("restartAuditPhase") == expected)
+        assumeTrue("WindowInspector requires API 29", Build.VERSION.SDK_INT >= 29)
+    }
+
+    private fun openSettings(activity: ActivityScenario<MainActivity>) = onMainAfterIdle(activity) {
+        assertTrue(it.findViewById<View>(R.id.toolbar_action).performClick())
+        it.supportFragmentManager.executePendingTransactions()
+    }
+
+    private fun backInSettings(activity: ActivityScenario<MainActivity>) = onMainAfterIdle(activity) {
+        assertTrue(it.findViewById<View>(R.id.toolbar_folder_back).performClick())
+    }
+
+    private fun openCategory(activity: ActivityScenario<MainActivity>, label: String) = onMainAfterIdle(activity) { host ->
+        val settings = host.findViewById<View>(R.id.settings_cards)
+        val card = walk(settings).first { it.contentDescription?.startsWith("$label,") == true }
+        assertTrue(card.performClick())
+    }
+
+    private fun hasNightMode(activity: ActivityScenario<MainActivity>, mode: Int): Boolean {
+        var matches = false
+        activity.onActivity {
+            matches = (it.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == mode
+        }
+        return matches
+    }
+
+    private fun onMainAfterIdle(activity: ActivityScenario<MainActivity>, block: (MainActivity) -> Unit) {
+        runner.waitForIdleSync()
+        activity.onActivity { block(it) }
+    }
+
+    private fun eventually(description: String, condition: () -> Boolean) {
+        val end = SystemClock.uptimeMillis() + 10_000
+        while (SystemClock.uptimeMillis() < end) {
+            if (condition()) return
+            SystemClock.sleep(50)
+        }
+        assertTrue(description, condition())
+    }
+
+    private fun View.clickRow(): Boolean {
+        var parent: View? = this
+        while (parent != null) {
+            if (parent is android.widget.ListView) {
+                val position = parent.getPositionForView(this)
+                val row = parent.getChildAt(position - parent.firstVisiblePosition)
+                if (position != android.widget.AdapterView.INVALID_POSITION && row != null) {
+                    return parent.performItemClick(row, position, parent.adapter.getItemId(position))
+                }
+            }
+            parent = parent.parent as? View
+        }
+        var view: View? = this
+        while (view != null && !view.isClickable) view = view.parent as? View
+        return view?.performClick() == true
+    }
+
+    private fun windows() = WindowInspector.getGlobalWindowViews().asSequence().flatMap(::walk)
+
+    private fun findText(value: String): TextView = windows().filterIsInstance<TextView>()
+        .first { it.isShown && it.text.toString() == value }
+
+    private fun switch(label: String): MaterialSwitch = windows().filterIsInstance<MaterialSwitch>()
+        .first { it.isShown && it.contentDescription == label }
+
+    private fun walk(view: View): Sequence<View> = sequence {
+        yield(view)
+        if (view is ViewGroup) for (index in 0 until view.childCount) yieldAll(walk(view.getChildAt(index)))
+    }
+}
