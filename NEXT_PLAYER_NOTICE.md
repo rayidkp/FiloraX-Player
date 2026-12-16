@@ -26,3 +26,5 @@ Ordinary playback uses Next Player v0.21.0 (Anil Kumar Beesetti and contributors
 The private vault uses Next Player v0.21.0’s video-picker Vault screen and view model, PIN repository and hidden-video index/repository. FiloraX keeps the files under internal no-backup storage and routes playback through its isolated private player rather than the public session. The previous FiloraX Locked Folder uses a separate format and remains accessible without converting its files.
 
 The Local library also uses the pinned upstream VideoItem and FolderItem Composables, the media picker's pull-to-refresh interaction, and the upstream video thumbnail decoder. FiloraX retains its own tabs, library settings and private-file exclusion; private vault thumbnails are excluded from the ordinary thumbnail cache.
+
+The Locked Folder uses the same resolved Material colours as the FiloraX library and main interface, while retaining the Next Player Vault screens, behaviour and protection.
