@@ -50,7 +50,9 @@ internal object NextVaultStorage {
             uri.scheme.equals("content", true) && uri.authority == "${context.packageName}.fileprovider" ->
                 uri.pathSegments.takeIf { it.size == 2 && it.first() == providerPath }?.last()
             uri.scheme.equals("file", true) && uri.authority.isNullOrBlank() ->
-                uri.lastPathSegment?.takeIf { File(uri.path.orEmpty()).parentFile?.canonicalFile == root(context) }
+                uri.lastPathSegment?.takeIf {
+                    runCatching { File(uri.path.orEmpty()).parentFile?.canonicalFile == root(context) }.getOrDefault(false)
+                }
             else -> null
         } ?: return null
         if (!committedName.matches(name) || name.substringAfterLast('.') !in videoExtensions) return null

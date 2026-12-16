@@ -56,7 +56,7 @@ internal object PrivatePlayback {
     fun newPlayer(context: Context, files: List<Uri>): ExoPlayer {
         val allowed = files.toSet()
         val onlyThisFile = ResolvingDataSource.Factory(DataSource.Factory { FileDataSource() }) { spec ->
-            if (spec.uri !in allowed || !PrivateVault.isPrivatePlaybackUri(context, file)) {
+            if (spec.uri !in allowed || !PrivateVault.isPrivatePlaybackUri(context, spec.uri)) {
                 throw IOException("Private media is unavailable")
             }
             spec
