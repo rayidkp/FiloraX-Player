@@ -48,8 +48,11 @@ internal object AudioTrackPicker {
         openLocal: (() -> Unit)? = null, delay: SubtitleDelayControl? = null,
     ): Dialog {
         val text = type == C.TRACK_TYPE_TEXT
+        val expectedMediaId = player.currentMediaItem?.mediaId
+        val expectedMediaIndex = player.currentMediaItemIndex
+        val canSelect = player.isCommandAvailable(Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS)
         val items = buildList {
-            for (group in player.currentTracks.groups.filter { it.type == type }) {
+            for (group in player.currentTracks.groups.filter { canSelect && it.type == type }) {
                 for (i in 0 until group.length) {
                     if (!group.isTrackSupported(i)) continue
                     val format = group.getTrackFormat(i)
@@ -57,21 +60,41 @@ internal object AudioTrackPicker {
                     add(Item(if (text) TrackLabels.subtitle(format, ordinal) else TrackLabels.audio(format, ordinal), group, i))
                 }
             }
-            add(Item("Disable", disable = true))
-            add(Item("Auto"))
+            if (isNotEmpty()) {
+                add(Item("Disable", disable = true))
+                add(Item("Auto"))
+            }
         }
         val params = player.trackSelectionParameters
         val override = params.overrides.values.firstOrNull { it.mediaTrackGroup.type == type }
         val checked = if (type in params.disabledTrackTypes) items.indexOfFirst { it.disable } else items.indexOfFirst {
             val group = it.group ?: return@indexOfFirst false
-            if (override != null) group.mediaTrackGroup == override.mediaTrackGroup && it.index in override.trackIndices
-            else group.isTrackSelected(it.index)
+            override != null && group.mediaTrackGroup == override.mediaTrackGroup && it.index in override.trackIndices
         }.takeIf { it >= 0 } ?: items.lastIndex
 
-        val card = TrackPanel(host, if (text) "Select subtitle track" else "Select audio track")
+        val title = when {
+            text && items.isEmpty() -> "Subtitle options"
+            text -> "Select subtitle track"
+            else -> "Select audio track"
+        }
+        val card = TrackPanel(host, title)
+        if (!text && items.isEmpty()) card.addEmpty("No audio tracks available")
         val audioRows = mutableListOf<Pair<androidx.media3.common.Format, MaterialRadioButton>>()
         items.forEachIndexed { index, item ->
             val row = card.addRadio(item.name, index == checked) {
+                if (player.currentMediaItem?.mediaId != expectedMediaId || player.currentMediaItemIndex != expectedMediaIndex ||
+                    !player.isCommandAvailable(Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS) ||
+                    item.group?.let { expected ->
+                        player.currentTracks.groups.none { group ->
+                            group.mediaTrackGroup == expected.mediaTrackGroup && item.index in 0 until group.length &&
+                                group.isTrackSupported(item.index)
+                        }
+                    } == true
+                ) {
+                    card.dismiss()
+                    host.showMessage("This track is no longer available")
+                    return@addRadio
+                }
                 val selection = player.trackSelectionParameters.buildUpon()
                     .clearOverridesOfType(type)
                     .setTrackTypeDisabled(type, item.disable)
@@ -160,6 +183,15 @@ internal object AudioTrackPicker {
                 ViewCompat.setAccessibilityHeading(this, true)
             })
             content.addView(list, LinearLayout.LayoutParams(-1, -2, 1f))
+        }
+
+        fun addEmpty(message: String) {
+            list.visibility = View.VISIBLE
+            choices.addView(TextView(host).apply {
+                text = message
+                setTextColor(labelColor)
+                setPadding(0, dp(8), 0, dp(8))
+            })
         }
 
         fun addRadio(label: String, checked: Boolean, select: () -> Unit): MaterialRadioButton {
@@ -336,4 +368,10 @@ internal object AudioTrackPicker {
         fun dismiss() = dialog.dismiss()
         private fun dp(value: Int) = (value * host.resources.displayMetrics.density).roundToInt()
     }
+}
+
+
+@OptIn(UnstableApi::class)
+internal fun Tracks.hasSupportedType(type: Int): Boolean = groups.any { group ->
+    group.type == type && (0 until group.length).any(group::isTrackSupported)
 }

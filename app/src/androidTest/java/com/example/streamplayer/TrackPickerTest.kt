@@ -9,6 +9,9 @@ import android.widget.TextView
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.TrackGroup
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.core.app.ActivityScenario
@@ -39,13 +42,21 @@ class TrackPickerTest {
             scenario.onActivity { host ->
                 val player = ExoPlayer.Builder(host).build()
                 try {
-                    val audio = AudioTrackPicker.show(host, player, C.TRACK_TYPE_AUDIO)
+                    val synthetic = object : ForwardingPlayer(player) {
+                        override fun getCurrentTracks(): Tracks = Tracks(listOf(Tracks.Group(
+                            TrackGroup("audio", Format.Builder().setSampleMimeType("audio/mp4a-latm")
+                                .setId("en").setLanguage("en").build()), false,
+                            intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(true),
+                        )))
+                    }
+                    val audio = AudioTrackPicker.show(host, synthetic, C.TRACK_TYPE_AUDIO)
                     val window = requireNotNull(audio.window)
                     val width = host.window.decorView.width
                     assertTrue("Window must not cover the left video", window.attributes.width < width * .60f)
                     assertEquals(Gravity.RIGHT, window.attributes.gravity and Gravity.HORIZONTAL_GRAVITY_MASK)
-                    val choice = descendants(window.decorView).filterIsInstance<MaterialRadioButton>()
-                        .first { it.text == "Disable" }
+                    val radios = descendants(window.decorView).filterIsInstance<MaterialRadioButton>().toList()
+                    assertTrue("Auto stays selected for Media3 language-based selection", radios.single { it.text == "Auto" }.isChecked)
+                    val choice = radios.first { it.text == "Disable" }
                     assertTrue(choice.performClick())
                     assertTrue(C.TRACK_TYPE_AUDIO in player.trackSelectionParameters.disabledTrackTypes)
                 } finally {
@@ -92,6 +103,8 @@ class TrackPickerTest {
                     assertTrue("Embedded subtitle translation is independent of importing a file", "Translate subtitles" in labels)
                     assertTrue("Search is in the subtitle panel", "Search online subtitles" in labels)
                     assertTrue("Import stays disabled when unavailable", "Open local subtitle" !in labels)
+                    assertTrue("No phantom track rows", descendants(dialog.window!!.decorView)
+                        .filterIsInstance<MaterialRadioButton>().none())
                     dialog.dismiss()
                 } finally {
                     player.release()

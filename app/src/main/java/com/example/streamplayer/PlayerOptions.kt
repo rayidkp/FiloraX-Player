@@ -1,5 +1,6 @@
 package com.example.streamplayer
 
+import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.widget.LinearLayout
@@ -9,8 +10,6 @@ import android.widget.TextView
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Player
-import androidx.media3.common.TrackSelectionOverride
-import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
@@ -29,9 +28,13 @@ internal class PlayerOptions(
         val p = host.controller ?: return
         val isLockedFolder = host.isPrivatePlayback
         val loaded = p.currentMediaItem != null
+        val stream = p.currentMediaItem?.toStreamEntry()?.url?.let { Uri.parse(it).scheme }
+            ?.lowercase() in setOf("https", "http")
+        val canSelect = p.isCommandAvailable(Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS)
         val video = buildList {
-            if (loaded && p.currentTracks.containsType(C.TRACK_TYPE_VIDEO)) {
-                add(action("Video quality", true) { selectTrack("Video quality", C.TRACK_TYPE_VIDEO) })
+            if (loaded && canSelect && VideoVariantSelection.available(p.currentTracks).size > 1) {
+                val label = if (stream) "Streaming quality" else "Video quality"
+                add(action(label, true) { selectTrack(label, C.TRACK_TYPE_VIDEO) })
             }
             add(action("Aspect ratio", true) {
                 host.dialog("Aspect ratio", PlayerActivity.ASPECTS, host.aspect, host::setAspect)
@@ -45,14 +48,16 @@ internal class PlayerOptions(
             }
         }
         val audio = buildList {
-            if (p.currentTracks.containsType(C.TRACK_TYPE_AUDIO)) {
-                add(action("Audio track", true) { selectTrack("Audio track", C.TRACK_TYPE_AUDIO) })
+            if (p.currentTracks.hasSupportedType(C.TRACK_TYPE_AUDIO)) {
+                if (canSelect) add(action("Audio track", true) { selectTrack("Audio track", C.TRACK_TYPE_AUDIO) })
                 add(action("Equalizer", true) { this@PlayerOptions.audio() })
                 add(action(if (p.volume <= 0.001f) "Unmute" else "Mute") { toggleMute() })
             }
-            if (loaded && (!isLockedFolder || p.currentTracks.containsType(C.TRACK_TYPE_TEXT))) {
-                add(action("Subtitle track", true) { selectTrack("Subtitle track", C.TRACK_TYPE_TEXT) })
-                add(action("Subtitle style", true) { subtitles.styleDialog() })
+            val subtitleTracks = canSelect && p.currentTracks.hasSupportedType(C.TRACK_TYPE_TEXT)
+            if (loaded && (!isLockedFolder || subtitleTracks)) {
+                val label = if (subtitleTracks) "Subtitle track" else "Subtitle options"
+                add(action(label, true) { selectTrack(label, C.TRACK_TYPE_TEXT) })
+                if (subtitleTracks) add(action("Subtitle style", true) { subtitles.styleDialog() })
             }
             if (loaded && !isLockedFolder) {
                 add(action("Open subtitle file", true) { host.browseSubtitles() })
@@ -98,8 +103,6 @@ internal class PlayerOptions(
     private fun action(label: String, opensPanel: Boolean = false, run: () -> Unit) =
         PlayerOptionsPanel.Action(label, opensPanel, run)
 
-    private data class Choice(val group: Tracks.Group, val index: Int, val label: String)
-
     fun selectTrack(title: String, type: Int) {
         val p = host.controller ?: return
         if (type == C.TRACK_TYPE_AUDIO || type == C.TRACK_TYPE_TEXT) {
@@ -111,32 +114,16 @@ internal class PlayerOptions(
             )
             return
         }
-        val choices = p.currentTracks.groups.filter { it.type == type }.flatMap { group ->
-            (0 until group.length).filter { group.isTrackSupported(it) }.map { index ->
-                val f = group.getTrackFormat(index)
-                val titleParts = mutableListOf<String>()
-                f.label?.takeIf(String::isNotBlank)?.let(titleParts::add)
-                f.language?.takeIf { it.isNotBlank() && it != "und" }?.let(titleParts::add)
-                if (type == C.TRACK_TYPE_VIDEO) {
-                    if (f.height > 0) titleParts.add("${f.height}p")
-                    if (f.bitrate > 0) titleParts.add("${f.bitrate / 1000} kbps")
-                }
-                if (titleParts.isEmpty()) titleParts.add("Track ${index + 1}")
-                Choice(group, index, titleParts.joinToString(" · "))
+        val item = p.currentMediaItem ?: return
+        if (type != C.TRACK_TYPE_VIDEO || !p.isCommandAvailable(Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS)) return
+        val mediaIndex = p.currentMediaItemIndex
+        val variants = VideoVariantSelection.available(p.currentTracks)
+        if (variants.size < 2) return
+        host.dialog(title, arrayOf("Auto") + variants.map { it.label }, VideoVariantSelection.selectedIndex(p, variants)) { index ->
+            if (host.controller !== p) return@dialog
+            if (!VideoVariantSelection.apply(p, item.mediaId, mediaIndex, variants.getOrNull(index - 1))) {
+                host.showMessage("This quality is no longer available")
             }
-        }
-        val override = p.trackSelectionParameters.overrides.values
-            .firstOrNull { it.mediaTrackGroup.type == type }
-        val selected = choices.indexOfFirst {
-            override != null && it.group.mediaTrackGroup == override.mediaTrackGroup && it.index in override.trackIndices
-        } + 1
-        host.dialog(title, arrayOf("Auto") + choices.map { it.label }, selected) { selectedIndex ->
-            val params = p.trackSelectionParameters.buildUpon().clearOverridesOfType(type)
-            params.setTrackTypeDisabled(type, false)
-            choices.getOrNull(selectedIndex - 1)?.let { choice ->
-                params.setOverrideForType(TrackSelectionOverride(choice.group.mediaTrackGroup, choice.index))
-            }
-            p.trackSelectionParameters = params.build()
         }
     }
 
