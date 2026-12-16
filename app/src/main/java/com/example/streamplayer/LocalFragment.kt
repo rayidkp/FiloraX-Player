@@ -868,7 +868,7 @@ class LocalFragment : Fragment() {
             labels.setPaddingRelative(if (grid) 0 else dp(12), if (grid) dp(7) else 0, 0, 0)
             // Budget the preview against the actual row. A fixed minimum based on
             // screen width can use up a narrow window before the title gets measured.
-            val rowWidth = (grid.width - grid.paddingLeft - grid.paddingRight)
+            val rowWidth = this@LocalFragment.grid.let { list -> list.width - list.paddingLeft - list.paddingRight }
                 .takeIf { it > 0 } ?: dp(resources.configuration.screenWidthDp)
             val previewWidth = (rowWidth * .42f).toInt().coerceIn(1, dp(160))
             art.layoutParams = if (detail) LinearLayout.LayoutParams(previewWidth, (previewWidth * .625f).toInt().coerceAtLeast(1))
