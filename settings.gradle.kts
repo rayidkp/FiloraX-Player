@@ -16,7 +16,22 @@ dependencyResolutionManagement {
             maven("https://maven-central.storage-download.googleapis.com/maven2/")
         }
         mavenCentral()
+        maven("https://jitpack.io")
+    }
+    versionCatalogs {
+        create("libs") { from(files(".nextplayer/gradle/libs.versions.toml")) }
     }
 }
 rootProject.name = "StreamPlayer"
 include(":app")
+
+check(file(".nextplayer/feature/player/build.gradle.kts").isFile) {
+    "Run python3 tools/bootstrap-nextplayer.py before invoking Gradle."
+}
+val nextModules = listOf("common", "data", "database", "datastore", "domain", "media", "model", "ui")
+for (module in nextModules) {
+    include(":core:$module")
+    project(":core:$module").projectDir = file(".nextplayer/core/$module")
+}
+include(":feature:player")
+project(":feature:player").projectDir = file(".nextplayer/feature/player")

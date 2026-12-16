@@ -1,0 +1,4 @@
+.nextplayer/
+/.gradle/
+/local.properties
+**/build/

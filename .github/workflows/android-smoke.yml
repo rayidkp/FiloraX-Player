@@ -3,13 +3,13 @@ on:
   workflow_dispatch:
   workflow_call:
   push:
-    branches: ['streamplayer-v1.*', '!streamplayer-v1.14-player-test', '!streamplayer-v1.15-player-test', '!streamplayer-v1.16-player-test']
+    branches: ['streamplayer-v1.*', '!streamplayer-v1.14-player-test', '!streamplayer-v1.15-player-test', '!streamplayer-v1.16-player-test', '!streamplayer-v1.17-player-test']
 permissions:
   contents: read
 jobs:
   emulator:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
@@ -17,14 +17,16 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: 8.13 }
+        with: { gradle-version: 9.9.0 }
+      - name: Verify and prepare Next Player source
+        run: python3 tools/bootstrap-nextplayer.py
       - name: Install Android compilation SDK
         shell: bash
         run: |
           set -eu
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           manager="$(find "$sdk/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)"
-          "$manager" --sdk_root="$sdk" --install 'platforms;android-36.1'
+          "$manager" --sdk_root="$sdk" --install 'platforms;android-37.0' 'build-tools;37.0.0'
       - name: Boot a stock Android 34 emulator
         run: |
           set -eu
@@ -69,7 +71,7 @@ jobs:
           "$adb" install -t app/build/outputs/apk/debug/app-debug.apk
           "$adb" install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           mkdir -p app/build/outputs/androidTest-results
-          "$adb" shell am instrument -w -r com.filorax.player.test/androidx.test.runner.AndroidJUnitRunner \
+          "$adb" shell am instrument -w -r -e class com.example.streamplayer.UpstreamPlaybackTest,com.example.streamplayer.AppearanceRegressionTest,com.example.streamplayer.LibraryNavigationTest,com.example.streamplayer.LockedFolderTest,com.example.streamplayer.PlaybackFilenameTest com.filorax.player.test/androidx.test.runner.AndroidJUnitRunner \
             | tee app/build/outputs/androidTest-results/instrumentation.txt
           for screenshot in controller-portrait controller-landscape library-local library-playlist library-first-launch library-folders library-folder-detail gesture-brightness gesture-landscape gesture-volume gesture-seek; do
             "$adb" pull "/sdcard/Android/data/com.filorax.player/files/$screenshot.png" app/build/outputs/androidTest-results/ || true

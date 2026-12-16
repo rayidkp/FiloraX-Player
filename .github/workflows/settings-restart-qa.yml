@@ -7,7 +7,7 @@ permissions:
 jobs:
   emulator:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
@@ -15,14 +15,16 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: 8.13 }
+        with: { gradle-version: 9.9.0 }
+      - name: Verify and prepare Next Player source
+        run: python3 tools/bootstrap-nextplayer.py
       - name: Install Android compilation SDK
         shell: bash
         run: |
           set -eu
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           manager="$(find "$sdk/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)"
-          "$manager" --sdk_root="$sdk" --install 'platforms;android-36.1'
+          "$manager" --sdk_root="$sdk" --install 'platforms;android-37.0' 'build-tools;37.0.0'
       - name: Boot a stock Android 34 emulator
         run: |
           set -eu

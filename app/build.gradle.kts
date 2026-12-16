@@ -1,7 +1,9 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
-    id("org.jetbrains.kotlin.plugin.compose")
+    alias(libs.plugins.composeCompiler)
+    alias(libs.plugins.koin.compiler)
 }
 
 val filoraxPreview = providers.gradleProperty("filoraxPreview").orNull == "true"
@@ -10,16 +12,19 @@ android {
     namespace = "com.example.streamplayer"
     buildFeatures { compose = true }
     compileSdk {
-        version = release(36) { minorApiLevel = 1 }
+        version = release(37) { minorApiLevel = 0 }
     }
     defaultConfig {
-        applicationId = if (filoraxPreview) "com.filorax.player.v116test" else "com.filorax.player"
+        applicationId = if (filoraxPreview) "com.filorax.player.v117test" else "com.filorax.player"
         manifestPlaceholders["filoraxLabel"] = if (filoraxPreview) "FiloraX Test" else "@string/app_name"
         minSdk = 24
         targetSdk = 34
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 20
-        versionName = "1.16"
+        versionCode = 21
+        versionName = "1.17"
+    }
+    packaging {
+        resources.excludes.addAll(setOf("META-INF/AL2.0", "META-INF/LGPL2.1"))
     }
     buildTypes {
         release {
@@ -31,21 +36,28 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
 }
 
+kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
+
 dependencies {
-    implementation(platform("androidx.compose:compose-bom:2025.12.00"))
+    implementation(project(":feature:player"))
+    implementation(project(":core:data"))
+    implementation(project(":core:model"))
+    implementation(libs.coil.compose)
+    implementation(libs.koin.android)
+    implementation(libs.koin.annotations)
+    implementation(platform(libs.androidx.compose.bom))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material:material-ripple")
-    implementation("androidx.compose.material3:material3:1.4.0")
+    implementation(libs.androidx.compose.material3)
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:core-ktx:1.6.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
-    androidTestImplementation(platform("androidx.compose:compose-bom:2025.12.00"))
+    androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")

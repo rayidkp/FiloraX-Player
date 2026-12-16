@@ -12,6 +12,7 @@
     <uses-feature android:name="android.software.picture_in_picture" android:required="false" />
 
     <application
+        android:name=".FiloraXApplication"
         android:icon="@mipmap/ic_filorax_launcher"
         android:label="${filoraxLabel}"
         android:theme="@style/Theme.App"

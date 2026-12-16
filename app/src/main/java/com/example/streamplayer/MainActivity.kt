@@ -299,7 +299,7 @@ class MainActivity : AppCompatActivity() {
         playEntries(listOf(entry))
     }
     fun playEntries(entries: List<StreamEntry>, startIndex: Int = 0, shuffle: Boolean = false,
-        repeatMode: Int = 0, offerResume: Boolean = true, fromNetworkTab: Boolean = false) {
+        repeatMode: Int = 0, offerResume: Boolean = true, fromNetworkTab: Boolean = false, explicitQueue: Boolean = false) {
         if (resumePrompt != null || SystemClock.elapsedRealtime() < launchPendingUntil || isFinishing) return
         val item = entries.getOrNull(startIndex) ?: return
         if (entries.any { !isOrdinaryEntry(it) }) {
@@ -312,7 +312,12 @@ class MainActivity : AppCompatActivity() {
             if (SystemClock.elapsedRealtime() < launchPendingUntil || isFinishing) return@launch
             // One video launch during the transition; resume prompts use a separate guard.
             launchPendingUntil = SystemClock.elapsedRealtime() + 1400L
-            startActivity(PlayerActivity.intent(this, entries, startIndex, whenMs, shuffle, repeatMode, fromNetworkTab))
+            lifecycleScope.launch {
+                val request = nextPlayerIntent(entries, startIndex, whenMs, shuffle, repeatMode, explicitQueue, fromNetworkTab)
+                if (!isFinishing && !isDestroyed && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                    startActivity(request)
+                }
+            }
         }
         when {
             !offerResume || pos < 2000L || current.settings.resumeMode == "never" -> launch(0L)

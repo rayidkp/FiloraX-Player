@@ -138,11 +138,28 @@ class HomeLibraryFirstLaunchTest {
                     assertTrue(toolbarTitle.text == host.getString(R.string.library_title))
                 }
 
+                // Rename via MediaStore while Home remains open. Reopening the activity would
+                // mask a broken observer by forcing a fresh scan.
+                val changedName = "smoke-test-renamed.mp4"
+                assertTrue(resolver.update(clip, ContentValues().apply {
+                    put(MediaStore.Video.Media.DISPLAY_NAME, changedName)
+                }, null, null) > 0)
+                tapVisibleLabel(scenario, folder)
+                waitUntil {
+                    var updated = false
+                    scenario.onActivity { host ->
+                        val labels = text(host.window.decorView)
+                        updated = changedName in labels && videoName !in labels
+                    }
+                    updated
+                }
+                scenario.onActivity { host -> host.findViewById<View>(R.id.toolbar_folder_back).performClick() }
+
                 // Test the pointer route on the actual folder title and video badge.
                 tapVisibleLabel(scenario, folder)
                 waitUntil {
                     var opened = false
-                    scenario.onActivity { host -> opened = videoName in text(host.window.decorView) }
+                    scenario.onActivity { host -> opened = changedName in text(host.window.decorView) }
                     opened
                 }
                 val monitor = runner.addMonitor(PlayerActivity::class.java.name, null, false)

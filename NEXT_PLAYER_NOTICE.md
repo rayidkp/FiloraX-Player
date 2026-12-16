@@ -17,3 +17,7 @@ The combined FiloraX program on the GPL controller branch is distributed under G
 ## Before distributing this combined build
 
 Verify that all included FiloraX and third-party components can be distributed under GPL-3.0 terms. Any distributed object code must be accompanied by a GPL-3.0-compliant offer/access path to the exact complete Corresponding Source for the distributed build, including build files and adaptation, as applicable under GPL §6. The upstream URL alone is not Corresponding Source for this combined program. Preserve license and copyright notices in both source and artifact, and do not publish until those checks and user authorization are complete.
+
+## Next Player v0.21.0 integration
+
+Ordinary playback uses Next Player v0.21.0 (Anil Kumar Beesetti and contributors), commit 08845f882dfd3b296342cd2044f96ead9d621faa, specifically feature/player and its eight core modules. Rebuild with `python3 tools/bootstrap-nextplayer.py` to fetch and verify the pinned upstream source archive and apply the integration changes, then use Gradle 9.9.0 with Android API 37.0. The FiloraX application source owns the shell, Settings, storage and request validation. The local MediaStore observer adapts the sharing/debounce pattern from core/media; the private vault stays on the original, separate playback route. Changes made 2026-12-16. Project and embedded license are GPL-3.0. Dependencies retain their separate notices.

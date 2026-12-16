@@ -119,7 +119,7 @@ internal class OriginHttpFailure(val code: Int) : IOException("HTTP status $code
  * playlists, and redirects leave compatibility headers behind when they leave the stream origin.
  */
 @OptIn(UnstableApi::class)
-private class OriginHttpDataSource(
+internal class OriginHttpDataSource(
     private val origin: Uri,
     private val privateHeaders: Map<String, String>,
     private val userAgent: String,
@@ -245,4 +245,29 @@ private fun sameOrigin(a: Uri, b: Uri): Boolean {
     fun port(uri: Uri) = uri.port.takeUnless { it == -1 } ?: if (uri.scheme == "https") 443 else 80
     return a.scheme.equals(b.scheme, true) && a.host != null &&
         a.host.equals(b.host, true) && port(a) == port(b)
+}
+
+
+/** Retains FiloraX's validation for upstream requests, including nested HLS/DASH resources. */
+@OptIn(UnstableApi::class)
+internal fun nextPlayerSources(context: Context, mediaUri: Uri, headers: Map<String, String>): DataSource.Factory {
+    val compat = noCredentialHeaders(headers, true).filterKeys {
+        it.equals("Referer", true) || it.equals("Origin", true)
+    }
+    val ua = headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value ?: "FiloraX Player"
+    val http = DataSource.Factory { OriginHttpDataSource(mediaUri, compat, ua, 15_000) }
+    return ResolvingDataSource.Factory(DefaultDataSource.Factory(context, http)) { spec ->
+        val uri = spec.uri
+        if (PrivateVault.isVaultUri(context, uri)) throw IOException("Media is unavailable")
+        when (uri.scheme?.lowercase(java.util.Locale.ROOT)) {
+            "http", "https" -> {
+                if (uri.userInfo != null || uri.host.isNullOrBlank() || spec.httpBody != null ||
+                    spec.httpMethod !in setOf(DataSpec.HTTP_METHOD_GET, DataSpec.HTTP_METHOD_HEAD)
+                ) throw IOException("Use a direct media URL without sign-in details")
+                spec.withRequestHeaders(noCredentialHeaders(spec.httpRequestHeaders, sameOrigin(mediaUri, uri)))
+            }
+            "file", "content", "asset", "rawresource" -> spec
+            else -> throw IOException("Unsupported media URL")
+        }
+    }
 }

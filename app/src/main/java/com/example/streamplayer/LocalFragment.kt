@@ -32,7 +32,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.view.doOnLayout
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
@@ -318,6 +320,12 @@ class LocalFragment : Fragment() {
             override fun handleOnBackPressed() { backUp() }
         }.also { requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, it) }
         syncSelection()
+        val mediaChanges = LocalMediaChanges.observe(requireContext())
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                mediaChanges.collect { refresh() }
+            }
+        }
         viewLifecycleOwner.lifecycleScope.launch {
             var previousLocal: List<StreamEntry>? = null
             store.state.collect { state ->
@@ -412,6 +420,7 @@ class LocalFragment : Fragment() {
             val rows = withContext(Dispatchers.IO) {
                 val seen = linkedMapOf<String, Row>()
                 for (entry in state.local) {
+                    if (entry.referencesVault(c)) continue
                     val mime = runCatching { c.contentResolver.getType(Uri.parse(entry.url)) }.getOrNull()
                     if (mime?.startsWith("audio/") == true) continue
                     val row = readDocument(c, entry)

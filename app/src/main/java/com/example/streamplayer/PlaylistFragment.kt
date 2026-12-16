@@ -85,7 +85,7 @@ class PlaylistFragment : Fragment(R.layout.fragment_playlists) {
             detail = { it.librarySource() },
             onClick = { _, index ->
                 val items = adapter.snapshot()
-                if (index in items.indices) host.playEntries(items, index, repeatMode = repeatMode)
+                if (index in items.indices) host.playEntries(items, index, repeatMode = repeatMode, explicitQueue = true)
             },
             onMenu = { anchor, entry, index -> showItemMenu(anchor, entry, index) }
         )
@@ -169,7 +169,7 @@ class PlaylistFragment : Fragment(R.layout.fragment_playlists) {
         val items = current()?.items.orEmpty()
         if (items.isNotEmpty()) {
             val index = if (shuffle) items.indices.random() else 0
-            host.playEntries(items, index, shuffle = shuffle, repeatMode = repeatMode)
+            host.playEntries(items, index, shuffle = shuffle, repeatMode = repeatMode, explicitQueue = true)
         }
     }
 
@@ -211,7 +211,7 @@ class PlaylistFragment : Fragment(R.layout.fragment_playlists) {
         val id = selectedId ?: return
         val items = adapter.snapshot()
         anchor.libraryMenu(
-            "Play" to { if (index in items.indices) host.playEntries(items, index, repeatMode = repeatMode) },
+            "Play" to { if (index in items.indices) host.playEntries(items, index, repeatMode = repeatMode, explicitQueue = true) },
             "Add to playlist" to { host.addToPlaylist(listOf(entry)) },
             "Rename" to { nameDialog("Rename item", entry.libraryTitle()) { name ->
                 update(id) { p -> p.copy(items = p.items.map { if (it.id == entry.id) it.copy(title = name) else it }) }

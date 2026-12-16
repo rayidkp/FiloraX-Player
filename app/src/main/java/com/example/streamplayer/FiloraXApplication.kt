@@ -1,0 +1,140 @@
+package com.example.streamplayer
+
+import android.app.Application
+import android.content.Context
+import coil3.ImageLoader
+import dev.anilbeesetti.nextplayer.core.data.repository.PreferencesRepository
+import dev.anilbeesetti.nextplayer.core.model.ApplicationPreferences
+import dev.anilbeesetti.nextplayer.core.model.DoubleTapGesture
+import dev.anilbeesetti.nextplayer.core.model.PlayerPreferences
+import dev.anilbeesetti.nextplayer.core.model.Resume
+import dev.anilbeesetti.nextplayer.core.model.ScreenOrientation
+import dev.anilbeesetti.nextplayer.core.model.ThemeConfig
+import dev.anilbeesetti.nextplayer.feature.player.PlayerModule
+import dev.anilbeesetti.nextplayer.feature.player.service.FiloraXPlaybackEvents
+import dev.anilbeesetti.nextplayer.feature.player.service.FiloraXSourcePolicy
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
+import org.koin.android.ext.koin.androidContext
+import org.koin.core.annotation.KoinApplication
+import org.koin.core.annotation.Module
+import org.koin.core.annotation.Single
+import org.koin.plugin.module.dsl.startKoin
+
+@Module(includes = [PlayerModule::class])
+class FiloraXPlayerModule {
+    @Single fun preferences(context: Context): PreferencesRepository =
+        (context.applicationContext as FiloraXApplication).playerPreferences
+
+    @Single fun playerImageLoader(context: Context): ImageLoader = ImageLoader.Builder(context).build()
+}
+
+@KoinApplication(modules = [FiloraXPlayerModule::class])
+class FiloraXApplication : Application() {
+    internal val playbackInput = LinkedHashMap<String, StreamEntry>()
+    internal lateinit var playerPreferences: FiloraXPreferences
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        val store = StreamStore.get(this)
+        playerPreferences = FiloraXPreferences(this, store.state.value.settings)
+        val bridge = playerPreferences
+        startKoin<FiloraXApplication> {
+            androidContext(this@FiloraXApplication)
+            allowOverride(false)
+        }
+        CoroutineScope(Dispatchers.Main.immediate + SupervisorJob()).launch {
+            store.state.collect { bridge.apply(it.settings) }
+        }
+        FiloraXSourcePolicy.factory = ::nextPlayerSources
+        FiloraXPlaybackEvents.onProgress = progress@{ source, title, position, started ->
+            val item = playbackInput[source] ?: return@progress
+            if (!validStreamUrl(item.url) || item.referencesVault(this)) return@progress
+            val name = title?.toString()?.takeIf(String::isNotBlank)
+            store.recordPlayback(if (name != null) item.copy(title = name) else item, position, started)
+        }
+    }
+}
+
+internal class FiloraXPreferences(context: Context, initial: AppSettings) : PreferencesRepository {
+    private val playerMemory = context.getSharedPreferences("nextplayer_selection", Context.MODE_PRIVATE)
+    override val applicationPreferences = MutableStateFlow(ApplicationPreferences())
+    override val playerPreferences = MutableStateFlow(PlayerPreferences())
+    init {
+        playerPreferences.value = playerPreferences.value.copy(
+            playerBrightness = playerMemory.getFloat("brightness", .5f),
+            subtitleOffsetY = playerMemory.getFloat("subtitleOffsetY", 0f),
+        )
+        apply(initial)
+    }
+
+    fun apply(settings: AppSettings) {
+        val application = applicationPreferences.value
+        applicationPreferences.value = application.copy(
+            themeConfig = when (settings.theme) {
+                "light" -> ThemeConfig.OFF
+                "dark" -> ThemeConfig.ON
+                else -> ThemeConfig.SYSTEM
+            },
+            useDynamicColors = settings.palette == "dynamic",
+            isHistoryPaused = !settings.localWatchHistory,
+            includeNetworkWatchHistory = settings.networkWatchHistory,
+        )
+        val interaction = settings.playerInteraction
+        playerPreferences.value = playerPreferences.value.copy(
+            resume = if (settings.resumeMode == "never") Resume.NO else Resume.YES,
+            autoplay = settings.autoplayNext,
+            autoPip = settings.autoPip,
+            autoBackgroundPlay = settings.backgroundPlay,
+            defaultPlaybackSpeed = settings.defaultPlaybackSpeed,
+            rememberSelections = settings.rememberTracks,
+            preferredAudioLanguage = settings.audioLanguage,
+            preferredSubtitleLanguage = settings.subtitleLanguage.takeUnless { it == "off" }.orEmpty(),
+            playerScreenOrientation = when (settings.playerOrientation) {
+                "portrait" -> ScreenOrientation.PORTRAIT
+                "landscape" -> ScreenOrientation.LANDSCAPE
+                "device" -> ScreenOrientation.AUTOMATIC
+                else -> ScreenOrientation.VIDEO_ORIENTATION
+            },
+            enableVolumeBoost = settings.volumeBoostEnabled,
+            enableBrightnessSwipeGesture = interaction.brightnessSwipe,
+            enableVolumeSwipeGesture = interaction.volumeSwipe,
+            useSeekControls = interaction.horizontalSeek,
+            useZoomControls = interaction.pinchZoom,
+            doubleTapGesture = when (interaction.doubleTap) {
+                "play" -> DoubleTapGesture.PLAY_PAUSE
+                "seek" -> DoubleTapGesture.FAST_FORWARD_AND_REWIND
+                "off" -> DoubleTapGesture.NONE
+                else -> DoubleTapGesture.BOTH
+            },
+            seekIncrement = interaction.seekSeconds,
+            useMaterialYouControls = interaction.material3Controls,
+            hidePlayerButtonsBackground = !interaction.material3Controls,
+            useSystemCaptionStyle = settings.subtitlePreferences.useSystemStyle,
+            subtitleTextSize = settings.subtitlePreferences.sizeSp,
+            subtitleBackground = settings.subtitlePreferences.background,
+        )
+    }
+
+    override suspend fun updateApplicationPreferences(transform: suspend (ApplicationPreferences) -> ApplicationPreferences) {
+        applicationPreferences.value = transform(applicationPreferences.value)
+    }
+
+    override suspend fun updatePlayerPreferences(transform: suspend (PlayerPreferences) -> PlayerPreferences) {
+        val value = transform(playerPreferences.value)
+        playerPreferences.value = value
+        playerMemory.edit().putFloat("brightness", value.playerBrightness)
+            .putFloat("subtitleOffsetY", value.subtitleOffsetY).apply()
+    }
+
+    override suspend fun resetPreferences() {
+        playerMemory.edit().clear().apply()
+        applicationPreferences.value = ApplicationPreferences()
+        playerPreferences.value = PlayerPreferences()
+    }
+}

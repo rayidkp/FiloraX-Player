@@ -17,3 +17,10 @@ The combined FiloraX program on the GPL controller branch is distributed under G
 ## Before distributing this combined build
 
 Verify that all included FiloraX and third-party components can be distributed under GPL-3.0 terms. Any distributed object code must be accompanied by a GPL-3.0-compliant offer/access path to the exact complete Corresponding Source for the distributed build, including build files and adaptation, as applicable under GPL §6. The upstream URL alone is not Corresponding Source for this combined program. Preserve license and copyright notices in both source and artifact, and do not publish until those checks and user authorization are complete.
+
+Also incorporates Next Player v0.21.0 by Anil Kumar Beesetti and contributors:
+https://github.com/anilbeesetti/nextplayer/tree/08845f882dfd3b296342cd2044f96ead9d621faa
+Licensed under GNU GPL version 3. See GNU GPL copying terms in this directory.
+FiloraX changes (2026-12-16): bridge playback, preferences, privacy and library observer.
+Exact combined source, build scripts and pinned source instructions:
+https://github.com/rayidkp/StreamPlayer/tree/streamplayer-v1.17-player-test
