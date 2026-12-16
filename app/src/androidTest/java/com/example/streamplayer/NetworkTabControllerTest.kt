@@ -80,7 +80,10 @@ class NetworkTabControllerTest {
                 }
                 val checkpoints = mutableListOf<String>()
                 try {
-                    await(12_000L, "HLS segment request") {
+                    // Android can resume the Activity before the cold media service connects.
+                    // Ignore only the recognized emulator System UI dialog, not an app error.
+                    await(40_000L, "HLS segment request") {
+                        waitForEmulatorSystemUi()
                         server.requests.any { it.path.substringBefore('?').endsWith(".ts") }
                     }
                     // This landscape fixture starts in the device orientation, then the player
