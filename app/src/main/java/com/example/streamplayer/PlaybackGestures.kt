@@ -24,6 +24,9 @@ internal class PlaybackGestures(private val host: PlayerActivity) {
     private var acceptedSingleDown = -1L
     private var startVolume = 0f
     private var startBrightness = .5f
+    private var touchStartX = 0f
+    private var touchStartY = 0f
+    private var doubleTapX = 0f
     private var startPosition = 0L
     private var seekPosition: Long? = null
     private var pinched = false
@@ -84,10 +87,17 @@ internal class PlaybackGestures(private val host: PlayerActivity) {
         }
 
         override fun onDoubleTap(event: MotionEvent): Boolean {
+            doubleTapX = event.x
+            return true
+        }
+
+        override fun onDoubleTapEvent(event: MotionEvent): Boolean {
+            // A second down can still become a swipe. Seek only on a real second tap.
+            if (event.actionMasked != MotionEvent.ACTION_UP) return true
             val player = host.controller ?: return true
             if (host.locked || host.isInPictureInPictureMode) return true
             val mode = preferences.doubleTap
-            val location = event.x / width()
+            val location = doubleTapX / width()
             if (mode == "off") {
                 host.toggleController()
                 return true
@@ -100,57 +110,58 @@ internal class PlaybackGestures(private val host: PlayerActivity) {
             return true
         }
 
-        override fun onScroll(first: MotionEvent?, current: MotionEvent, dx: Float, dy: Float): Boolean {
-            if (first == null || pinched) return true
-            val player = host.controller ?: return true
-            if (streamId != player.currentMediaItem?.mediaId) {
-                seekPosition = null
-                return true
-            }
-            val x = current.x - first.x
-            val y = current.y - first.y
-            val w = width()
-            val h = host.window.decorView.height.coerceAtLeast(1)
-            if (direction == Direction.None) {
-                val ax = abs(x)
-                val ay = abs(y)
-                val dominant = maxOf(ax, ay)
-                if (dominant < touchSlop * 1.35f ||
-                    dominant < minOf(ax, ay) * 1.23f && dominant < touchSlop * 2.6f) return true
-                direction = when {
-                    ax >= ay -> Direction.Seek
-                    first.x >= w / 2f -> Direction.Volume
-                    else -> Direction.Brightness
-                }
-                lastTapTime = 0L
-            }
-            val settings = preferences
-            when (direction) {
-                Direction.Seek -> if (settings.horizontalSeek && player.isCurrentMediaItemSeekable) {
-                    val duration = duration(player)
-                    val span = duration?.coerceAtMost(180_000L) ?: 180_000L
-                    val position = (startPosition + (x / w * span).toLong())
-                        .coerceIn(0L, duration ?: Long.MAX_VALUE)
-                    seekPosition = position
-                    host.showGestureFeedback(
-                        GestureFeedback.Style.Scrub,
-                        formatSeekDelta(position - startPosition),
-                        "${formatPlayerTime(position)} / ${duration?.let(::formatPlayerTime) ?: "—"}",
-                        duration?.let { position.toFloat() / it },
-                    )
-                }
-                Direction.Volume -> if (settings.volumeSwipe) updateVolume(y / h)
-                Direction.Brightness -> if (settings.brightnessSwipe) {
-                    val amount = (startBrightness - y / h * 1.8f).coerceIn(.02f, 1f)
-                    host.applyGestureBrightness(amount)
-                    val percent = (amount * 100).roundToInt()
-                    host.showGestureFeedback(GestureFeedback.Style.Brightness, "$percent%", progress = amount, level = percent)
-                }
-                Direction.None -> Unit
-            }
-            return true
-        }
     }).apply { setIsLongpressEnabled(false) }
+
+    private fun handleDrag(current: MotionEvent) {
+        if (pinched) return
+        val player = host.controller ?: return
+        if (streamId != player.currentMediaItem?.mediaId) {
+            seekPosition = null
+            return
+        }
+        val x = current.x - touchStartX
+        val y = current.y - touchStartY
+        val w = width()
+        val h = host.window.decorView.height.coerceAtLeast(1)
+        if (direction == Direction.None) {
+            val ax = abs(x)
+            val ay = abs(y)
+            val dominant = maxOf(ax, ay)
+            if (dominant < touchSlop * 1.35f ||
+                dominant < minOf(ax, ay) * 1.23f && dominant < touchSlop * 2.6f) return
+            direction = when {
+                ax >= ay -> Direction.Seek
+                touchStartX >= w / 2f -> Direction.Volume
+                else -> Direction.Brightness
+            }
+            cancelDetector(gesture)
+            lastTapTime = 0L
+        }
+        val settings = preferences
+        when (direction) {
+            Direction.Seek -> if (settings.horizontalSeek && player.isCurrentMediaItemSeekable) {
+                val duration = duration(player)
+                val span = duration?.coerceAtMost(180_000L) ?: 180_000L
+                val position = (startPosition + (x / w * span).toLong())
+                    .coerceIn(0L, duration ?: Long.MAX_VALUE)
+                seekPosition = position
+                host.showGestureFeedback(
+                    GestureFeedback.Style.Scrub,
+                    formatSeekDelta(position - startPosition),
+                    "${formatPlayerTime(position)} / ${duration?.let(::formatPlayerTime) ?: "—"}",
+                    duration?.let { position.toFloat() / it },
+                )
+            }
+            Direction.Volume -> if (settings.volumeSwipe) updateVolume(y / h)
+            Direction.Brightness -> if (settings.brightnessSwipe) {
+                val amount = (startBrightness - y / h * 1.8f).coerceIn(.02f, 1f)
+                host.applyGestureBrightness(amount)
+                val percent = (amount * 100).roundToInt()
+                host.showGestureFeedback(GestureFeedback.Style.Brightness, "$percent%", progress = amount, level = percent)
+            }
+            Direction.None -> Unit
+        }
+    }
 
     private fun tapSeek(player: Player, side: Long) {
         val diff = preferences.seekSeconds * 1000L * side
@@ -203,6 +214,8 @@ internal class PlaybackGestures(private val host: PlayerActivity) {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             down = true
             direction = Direction.None
+            touchStartX = event.x
+            touchStartY = event.y
             pinched = false
             seekPosition = null
             val min = if (Build.VERSION.SDK_INT >= 28) audio.getStreamMinVolume(AudioManager.STREAM_MUSIC) else 0
@@ -227,7 +240,10 @@ internal class PlaybackGestures(private val host: PlayerActivity) {
             cancelDetector(gesture)
         }
         scale.onTouchEvent(event)
-        if (!pinched) gesture.onTouchEvent(event)
+        if (!pinched) {
+            if (event.actionMasked == MotionEvent.ACTION_MOVE) handleDrag(event)
+            if (direction == Direction.None) gesture.onTouchEvent(event)
+        }
         if (event.actionMasked == MotionEvent.ACTION_UP && !pinched) {
             val p = host.controller
             if (p != null && p.currentMediaItem?.mediaId == streamId) seekPosition?.let(p::seekTo)

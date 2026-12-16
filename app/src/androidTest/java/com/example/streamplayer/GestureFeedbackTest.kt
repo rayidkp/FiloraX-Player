@@ -59,7 +59,9 @@ class GestureFeedbackTest {
                 ).forEach { (request, orientation) ->
                     scenario.onActivity { host -> host.requestedOrientation = request }
                     await(scenario, "requested video orientation") { host ->
-                        host.resources.configuration.orientation == orientation && host.findViewById<View>(R.id.player_root).width > 0
+                        val root = host.findViewById<View>(R.id.player_root)
+                        host.resources.configuration.orientation == orientation && root.width > 0 && root.height > 0 &&
+                            (if (orientation == Configuration.ORIENTATION_LANDSCAPE) root.width > root.height else root.height > root.width)
                     }
                     var held: HeldTouch? = null
                     scenario.onActivity { host ->
