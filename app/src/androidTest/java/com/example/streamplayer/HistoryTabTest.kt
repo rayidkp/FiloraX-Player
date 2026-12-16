@@ -31,7 +31,7 @@ class HistoryTabTest {
         val initial = store.state.value
         val entry = HistoryEntry(StreamEntry(
             url = "https://example.test/samples/index.m3u8?token=not-for-display",
-            title = "History fixture", cookie = "secret-history-cookie",
+            title = "History fixture", referer = "https://example.test/secret-history-referer",
         ), playedAt = 1000L, positionMs = 23000L)
         try {
             store.mutate { current ->
@@ -47,7 +47,7 @@ class HistoryTabTest {
                 }
                 compose.onNodeWithTag("historyList").assertIsDisplayed()
                 compose.onNodeWithText("History fixture").assertIsDisplayed()
-                assertTrue(compose.onAllNodesWithText("secret-history-cookie", substring = true).fetchSemanticsNodes().isEmpty())
+                assertTrue(compose.onAllNodesWithText("secret-history-referer", substring = true).fetchSemanticsNodes().isEmpty())
                 assertTrue(compose.onAllNodesWithText("not-for-display", substring = true).fetchSemanticsNodes().isEmpty())
 
                 openMenu()

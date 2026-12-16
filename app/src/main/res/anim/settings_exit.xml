@@ -1,0 +1,3 @@
+<translate xmlns:android="http://schemas.android.com/apk/res/android"
+    android:fromXDelta="0%p" android:toXDelta="-30%p"
+    android:duration="320" android:interpolator="@interpolator/settings_push" />

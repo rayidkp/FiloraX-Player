@@ -105,7 +105,7 @@ jobs:
           "$adb" shell am instrument -w -r -e class com.example.streamplayer.UpstreamPlaybackTest,com.example.streamplayer.HomeLibraryFirstLaunchTest#freshHomePromptsAndShowsActualFolderWithoutScanStrip,com.example.streamplayer.AppearanceRegressionTest,com.example.streamplayer.LibraryNavigationTest,com.example.streamplayer.LockedFolderTest,com.example.streamplayer.PlaybackFilenameTest,com.example.streamplayer.LocalRowRenderingTest#portraitLongMkvFilenameHasVisibleGlyphsWithoutBadgesInFolderAndGrid com.filorax.player.test/androidx.test.runner.AndroidJUnitRunner \
             | tee app/build/outputs/androidTest-results/instrumentation.txt
           "$adb" shell am force-stop com.filorax.player
-          "$adb" shell am instrument -w -r -e class com.example.streamplayer.LocalVaultImportTest,com.example.streamplayer.HistoryTabTest com.filorax.player.test/androidx.test.runner.AndroidJUnitRunner \
+          "$adb" shell am instrument -w -r -e class com.example.streamplayer.LocalVaultImportTest,com.example.streamplayer.HistoryTabTest,com.example.streamplayer.LibrarySettingsTest com.filorax.player.test/androidx.test.runner.AndroidJUnitRunner \
             | tee app/build/outputs/androidTest-results/history-vault-instrumentation.txt
           for screenshot in controller-portrait controller-landscape library-local library-playlist library-first-launch library-folders library-folder-detail local-portrait-default-title local-portrait-large-title gesture-brightness gesture-landscape gesture-volume gesture-seek; do
             "$adb" pull "/sdcard/Android/data/com.filorax.player/files/$screenshot.png" app/build/outputs/androidTest-results/ || true
@@ -113,7 +113,7 @@ jobs:
           "$adb" logcat -d -t 1500 > app/build/outputs/androidTest-results/logcat.txt || true
           grep -E '^OK \(1 test\)' app/build/outputs/androidTest-results/streaming-instrumentation.txt
           grep -E '^OK \(10 tests\)' app/build/outputs/androidTest-results/instrumentation.txt
-          grep -E '^OK \(2 tests\)' app/build/outputs/androidTest-results/history-vault-instrumentation.txt
+          grep -E '^OK \(6 tests\)' app/build/outputs/androidTest-results/history-vault-instrumentation.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

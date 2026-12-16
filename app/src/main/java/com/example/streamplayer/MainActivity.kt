@@ -278,8 +278,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun openSettings() {
         if (supportFragmentManager.isStateSaved || supportFragmentManager.backStackEntryCount > 0) return
-        supportFragmentManager.beginTransaction().replace(R.id.tab_content, SettingsFragment())
-            .addToBackStack("settings").commit()
+        supportFragmentManager.beginTransaction().apply {
+            if (SettingsPageMotion.enabled()) setCustomAnimations(
+                R.anim.settings_enter, R.anim.settings_exit,
+                R.anim.settings_pop_enter, R.anim.settings_pop_exit,
+            )
+            replace(R.id.tab_content, SettingsFragment())
+            addToBackStack("settings")
+            commit()
+        }
     }
 
     internal fun openLockedFolder() {

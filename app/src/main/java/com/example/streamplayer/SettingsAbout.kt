@@ -17,7 +17,8 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 internal object SettingsAbout {
     private const val REPO = "https://github.com/rayidkp/StreamPlayer"
-    private const val UPDATES = "https://t.me/filoraxtg"
+    private const val UPDATES_HANDLE = "tgfiloraX"
+    private const val UPDATES = "https://t.me/$UPDATES_HANDLE"
 
     @Suppress("DEPRECATION")
     fun show(root: LinearLayout) {
@@ -71,7 +72,7 @@ internal object SettingsAbout {
                 .setPositiveButton("Done", null).show()
         }
         links.action("GitHub", "Source code and releases") { open(REPO) }
-        links.action("Official updates", "@filoraxtg") { open(UPDATES) }
+        links.action("Official updates", "@$UPDATES_HANDLE") { open(UPDATES) }
         // The surrounding Settings page already owns vertical scrolling.
         val content = links.scroll.getChildAt(0)
         links.scroll.removeView(content)

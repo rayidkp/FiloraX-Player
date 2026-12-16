@@ -47,8 +47,47 @@ class LibrarySettingsTest {
                 assertTrue(toolbarBack.performClick())
                 open("About")
                 assertTrue(toolbarTitle.text.toString() == "About")
-                verify("FiloraX Player", "Libraries", "GitHub", "Official updates", "@filoraxtg")
+                verify("FiloraX Player", "Libraries", "GitHub", "Official updates", "@tgfiloraX")
             }
+        }
+    }
+
+    @Test fun categoryAnimatesForwardAndBackWhenMotionIsEnabled() {
+        val runner = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        fun shell(command: String): String = android.os.ParcelFileDescriptor.AutoCloseInputStream(
+            runner.uiAutomation.executeShellCommand(command),
+        ).bufferedReader().use { it.readText().trim() }
+        val key = "animator_duration_scale"
+        val saved = shell("settings get global $key")
+        try {
+            shell("settings put global $key 1")
+            val limit = android.os.SystemClock.uptimeMillis() + 5_000L
+            while (!SettingsPageMotion.enabled() && android.os.SystemClock.uptimeMillis() < limit) {
+                android.os.SystemClock.sleep(25)
+            }
+            assertTrue("Animator scale must be enabled to test the slide", SettingsPageMotion.enabled())
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { host ->
+                    host.findViewById<View>(R.id.toolbar_action).performClick()
+                    host.supportFragmentManager.executePendingTransactions()
+                }
+                runner.waitForIdleSync()
+                scenario.onActivity { host ->
+                    val settings = host.findViewById<View>(R.id.settings_cards)
+                    val page = host.findViewById<View>(R.id.settings_scroll)
+                    assertTrue("Settings must be laid out", page.width > 0)
+                    val appearance = settings.descendants().first {
+                        it.contentDescription?.startsWith("Appearance,") == true
+                    }
+                    assertTrue(appearance.performClick())
+                    assertTrue("Entering a category slides in from the right", page.translationX > 0f)
+                    assertTrue(host.findViewById<View>(R.id.toolbar_folder_back).performClick())
+                    assertTrue("Returning slides the parent back in", page.translationX < 0f)
+                }
+            }
+        } finally {
+            if (saved.matches(Regex("[0-9]+(\\.[0-9]+)?"))) shell("settings put global $key $saved")
+            else shell("settings delete global $key")
         }
     }
 

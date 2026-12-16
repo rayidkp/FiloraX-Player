@@ -44,6 +44,7 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
 
     private var landingY = 0
     private var scroll: NestedScrollView? = null
+    private var pageMotion: SettingsPageMotion? = null
     private var cards: SettingsCards? = null
     private var back: OnBackPressedCallback? = null
 
@@ -98,6 +99,7 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
         section = state?.getString(SECTION)?.let { saved -> SettingsSection.entries.firstOrNull { it.name == saved } }
         landingY = state?.getInt(LANDING_Y) ?: 0
         scroll = view.findViewById(R.id.settings_scroll)
+        pageMotion = SettingsPageMotion(view, requireNotNull(scroll))
         cards = SettingsCards(view.findViewById(R.id.settings_cards))
         back = object : OnBackPressedCallback(section != null) {
             override fun handleOnBackPressed() = navigate(null, landingY)
@@ -120,6 +122,8 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
     }
 
     override fun onDestroyView() {
+        pageMotion?.dispose()
+        pageMotion = null
         back = null
         cards = null
         scroll = null
@@ -139,9 +143,12 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
 
     private fun navigate(next: SettingsSection?, y: Int) {
         if (section == null && next != null) landingY = scroll?.scrollY ?: 0
-        section = next
-        back?.isEnabled = next != null
-        render(y)
+        val update = {
+            section = next
+            back?.isEnabled = next != null
+            render(y)
+        }
+        pageMotion?.navigate(forward = next != null, showDestination = update) ?: update()
     }
 
     private fun toggle(preference: SettingsPreference, enabled: Boolean) = update { old ->
