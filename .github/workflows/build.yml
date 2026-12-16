@@ -34,8 +34,9 @@ jobs:
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           manager="$(find "$sdk/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)"
           "$manager" --sdk_root="$sdk" --install 'platforms;android-37.0' 'build-tools;37.0.0'
-      - name: Run release unit tests
-        run: gradle --no-daemon testReleaseUnitTest
+      - name: Run unit tests before building production
+        if: github.ref_name != 'streamplayer-v1.17-player-test'
+        run: gradle --no-daemon :app:test
       - name: Assemble production APK
         if: github.ref_name != 'streamplayer-v1.17-player-test'
         run: gradle --no-daemon assembleRelease
@@ -54,12 +55,6 @@ jobs:
           name: FiloraX-Player-apk
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: unit-test-results
-          path: app/build/test-results/testReleaseUnitTest/*.xml
-          if-no-files-found: ignore
       - name: Build a side-by-side test APK
         if: github.ref_name == 'streamplayer-v1.17-player-test'
         shell: bash
@@ -71,6 +66,7 @@ jobs:
           "$aapt" dump badging app/build/outputs/apk/release/app-release.apk | tee preview-badging.txt
           grep -F "package: name='com.filorax.player.v117test'" preview-badging.txt
           grep -F "application-label:'FiloraX Test'" preview-badging.txt
+          "$(dirname "$aapt")/apksigner" verify app/build/outputs/apk/release/app-release.apk
           mkdir -p preview-dist
           cp app/build/outputs/apk/release/app-release.apk preview-dist/FiloraX-Test-v1.17.apk
       - uses: actions/upload-artifact@v4
@@ -79,3 +75,12 @@ jobs:
           name: FiloraX-Test-1.17
           path: preview-dist/FiloraX-Test-v1.17.apk
           if-no-files-found: error
+      - name: Run preview unit tests after packaging
+        if: github.ref_name == 'streamplayer-v1.17-player-test'
+        run: gradle --no-daemon :app:test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unit-test-results
+          path: app/build/test-results/**/*.xml
+          if-no-files-found: ignore
