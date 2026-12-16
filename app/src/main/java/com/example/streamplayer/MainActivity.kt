@@ -19,14 +19,13 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.util.Locale
 
+private const val STATE_INCOMING_HANDLED = "external_media_handled"
 internal val agentOptions = arrayOf("Default", "Chrome Android", "Chrome Desktop", "VLC", "Custom")
 internal fun validStreamUrl(value: String): Boolean {
     val raw = value.substringAfter(':', "")
@@ -119,7 +118,8 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        if (savedInstanceState == null) handleIncoming(intent)
+        incomingHandled = savedInstanceState?.getBoolean(STATE_INCOMING_HANDLED) ?: false
+        if (!incomingHandled) handleIncoming(intent)
     }
 
     private fun leaveOverlay() {
@@ -143,22 +143,27 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        incomingHandled = false
         handleIncoming(intent)
     }
     private var incomingVersion = 0L
+    private var incomingHandled = false
 
     private fun handleIncoming(intent: Intent?) {
         if (intent == null) return
         val uri = when (intent.action) {
             Intent.ACTION_VIEW -> intent.data
-            Intent.ACTION_SEND -> androidx.core.content.IntentCompat
-                .getParcelableExtra(intent, Intent.EXTRA_STREAM, android.net.Uri::class.java)
-                ?.takeIf { it.scheme == "content" || it.scheme == "file" }
-                ?: intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()?.let(android.net.Uri::parse)
+            Intent.ACTION_SEND -> (
+                androidx.core.content.IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+                    ?: intent.clipData?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.uri
+                    ?: intent.data
+                )?.takeIf { it.scheme == "content" || it.scheme == "file" }
+                    ?: intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()?.let(Uri::parse)
             else -> null
         } ?: return
         val url = uri.toString()
         if (!validStreamUrl(url) || PrivateVault.isVaultUri(this, uri)) return
+        val local = uri.scheme == "content" || uri.scheme == "file"
         val grant = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
         if (uri.scheme == "content" && intent.flags and grant == grant) {
             runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
@@ -166,19 +171,20 @@ class MainActivity : AppCompatActivity() {
         val version = ++incomingVersion
         lifecycleScope.launch {
             store.ready.first { it }
-            val filename = when (uri.scheme) {
-                "content" -> withContext(Dispatchers.IO) {
-                    PlaybackFilename.queryContentName(applicationContext, uri)
-                }
-                "file" -> PlaybackFilename.fallback(uri)
-                else -> null // Don't store a URL fallback as an explicit stream title.
-            }
-            if (version == incomingVersion && !isFinishing && !isDestroyed) {
-                showEntry(StreamEntry(url = url, title = filename.orEmpty()))
+            // Launch "Open with" or a shared local video as a local request, without depending on
+            // Network form navigation. The controller resolves provider names off the UI thread.
+            lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+            if (version == incomingVersion && !isFinishing && !isDestroyed &&
+                !appearanceRelaunchRequested && appliedAppearance == AppearanceSnapshot.from(store.state.value.settings)
+            ) {
+                incomingHandled = true
+                if (local) playEntries(listOf(StreamEntry(url = url, title = PlaybackFilename.fallback(uri).orEmpty())))
+                else showEntry(StreamEntry(url = url))
             }
         }
     }
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean(STATE_INCOMING_HANDLED, incomingHandled)
         outState.putString("primary_tab", when (selectedTab) {
             R.id.tab_home -> "network"
             R.id.tab_playlist -> "playlist"

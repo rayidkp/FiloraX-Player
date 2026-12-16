@@ -74,6 +74,7 @@ jobs:
           for screenshot in controller-portrait controller-landscape library-local library-playlist library-first-launch library-folders library-folder-detail gesture-brightness gesture-landscape gesture-volume gesture-seek; do
             "$adb" pull "/sdcard/Android/data/com.filorax.player/files/$screenshot.png" app/build/outputs/androidTest-results/ || true
           done
+          "$adb" logcat -d -t 1500 > app/build/outputs/androidTest-results/logcat.txt || true
           grep -E '^OK \([1-9][0-9]* tests?\)' app/build/outputs/androidTest-results/instrumentation.txt
       - uses: actions/upload-artifact@v4
         if: always()
