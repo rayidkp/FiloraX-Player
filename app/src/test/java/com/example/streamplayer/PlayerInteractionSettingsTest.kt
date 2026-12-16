@@ -2,31 +2,45 @@ package com.example.streamplayer
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class PlayerInteractionSettingsTest {
-    @Test fun backupPreservesInteractionChoicesAndTimeoutOff() {
+    @Test fun backupPreservesRequiredPlayerAndGestureChoices() {
         val prefs = PlayerInteractionSettings(
             volumeSwipe = false, brightnessSwipe = false, horizontalSeek = false,
-            pinchZoom = false, pan = true, doubleTap = "play", holdSpeed = true, holdRate = 3f,
-            seekSeconds = 17, seekSensitivity = .2f, volumeSensitivity = .7f, brightnessSensitivity = .9f,
-            alignment = "right", hideButtonBackgrounds = true, remainingTime = true,
-            defaultAspect = 2, defaultRepeat = 1, tunneledPlayback = true,
+            pinchZoom = false, doubleTap = "play", seekBarPreview = false, seekSeconds = 17,
         )
-        val settings = AppSettings(playerInteraction = prefs, controllerTimeoutSeconds = 0)
+        val settings = AppSettings(
+            playerInteraction = prefs, autoplayNext = false, defaultPlaybackSpeed = 1.5f,
+            playerOrientation = "landscape", autoPip = true, backgroundPlay = true, rememberTracks = true,
+            hiddenPlayerShortcuts = setOf("audio", "rotate"), resumeMode = "always",
+        )
         assertEquals(settings, StreamJson.restoreBackup(StreamJson.backup(LibraryState(settings)), LibraryState()).settings)
     }
 
-    @Test fun malformedAndLegacyInteractionSettingsAreSanitized() {
-        val bad = PlayerInteractionSettings.fromJson(JSONObject(
-            """{"seekSeconds":120,"brightnessSensitivity":8,"doubleTap":"invalid","alignment":"invalid"}""",
-        ))
-        assertEquals(60, bad.seekSeconds)
-        assertEquals(1f, bad.brightnessSensitivity, 0f)
-        assertEquals("both", bad.doubleTap)
-        assertEquals("left", bad.alignment)
-        assertEquals(PlayerInteractionSettings(), PlayerInteractionSettings.fromJson(null))
-        assertTrue(AppSettings().materialYouControls)
+    @Test fun legacyBackupResolvesResumeAliasAndDropsRetiredControllerTuning() {
+        val original = JSONObject("""
+            {"version":1,"settings":{
+            "resumePlayback":false,"decoder":"hardware","materialYouControls":false,
+            "controllerTimeoutSeconds":0,"rememberBrightness":true,"autoplayNext":false,
+            "playerInteraction":{"pan":true,"seekSeconds":120,"holdRate":3,"tunneledPlayback":true,
+            "seekBarPreview":false,"brightnessSwipe":false,"doubleTap":"invalid","alignment":"right"}},
+            "playlists":[]}
+        """.trimIndent())
+        val read = StreamJson.restoreBackup(original, LibraryState()).settings
+        assertEquals("never", read.resumeMode)
+        assertFalse(read.autoplayNext)
+        assertEquals(60, read.playerInteraction.seekSeconds)
+        assertEquals("both", read.playerInteraction.doubleTap)
+        assertFalse(read.playerInteraction.seekBarPreview)
+        assertFalse(read.playerInteraction.brightnessSwipe)
+        val saved = StreamJson.backup(LibraryState(read)).getJSONObject("settings")
+        listOf("resumePlayback", "decoder", "materialYouControls", "controllerTimeoutSeconds", "rememberBrightness")
+            .forEach { assertFalse(it, saved.has(it)) }
+        val interaction = saved.getJSONObject("playerInteraction")
+        listOf("pan", "holdRate", "tunneledPlayback", "alignment").forEach { assertFalse(it, interaction.has(it)) }
+        original.getJSONObject("settings").put("resumeMode", "always")
+        assertEquals("always", StreamJson.restoreBackup(original, LibraryState()).settings.resumeMode)
     }
 }

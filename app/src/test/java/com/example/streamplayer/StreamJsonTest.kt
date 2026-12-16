@@ -13,7 +13,7 @@ class StreamJsonTest {
     )
     private val playlist = StreamPlaylist(id = "playlist-1", name = "Watch later", items = listOf(episode))
     @Test fun fullStatePreservesPlaybackAndLibrary() {
-        val state = LibraryState(settings = AppSettings(bufferMs = 45_000, decoder = "hardware"),
+        val state = LibraryState(settings = AppSettings(theme = "light"),
             playlists = listOf(playlist), history = listOf(HistoryEntry(episode, 123L, 17_000L)),
             local = listOf(StreamEntry(id = "picked", url = "content://test/video.mp4")), home = episode)
         assertEquals(state, StreamJson.decode(StreamJson.encode(state)))
@@ -57,14 +57,13 @@ class StreamJsonTest {
     }
 
     @Test fun playerAndLibraryPreferencesRoundTrip() {
-        val settings = AppSettings(materialYouControls = true, controllerTimeoutSeconds = 8,
+        val settings = AppSettings(
             resumeMode = "always", defaultPlaybackSpeed = 1.25f, autoPip = true,
-            rememberBrightness = true, rememberTracks = true, playerOrientation = "landscape",
-            requireAudioFocus = false, pauseOnDisconnect = false, systemVolumePanelOnHeadset = true,
+            rememberTracks = true, playerOrientation = "landscape",
             volumeBoostEnabled = true, localView = "tree", localLayout = "grid", localSort = "duration",
             localDescending = true, localFields = setOf("path", "playedProgress"),
             localExcludedFolders = setOf("primary:Movies/Hidden"), localGenerateThumbnails = false,
-            localLastPlayed = false, localThumbnailMode = "first", localThumbnailPositionPercent = 60)
+            localLastPlayed = false)
         assertEquals(settings, StreamJson.decode(StreamJson.encode(LibraryState(settings))).settings)
     }
 }

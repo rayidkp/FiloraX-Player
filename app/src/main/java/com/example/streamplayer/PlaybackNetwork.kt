@@ -27,10 +27,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 @OptIn(UnstableApi::class)
-internal class StreamMediaSourceFactory(
-    private val context: Context,
-    private val settings: () -> AppSettings
-) : MediaSource.Factory {
+internal class StreamMediaSourceFactory(private val context: Context) : MediaSource.Factory {
     private var drmOverride: DrmSessionManagerProvider? = null
     private var retry: LoadErrorHandlingPolicy = NetworkRetryPolicy()
 
@@ -44,11 +41,9 @@ internal class StreamMediaSourceFactory(
 
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
         val entry = mediaItem.toStreamEntry()
-        val current = settings()
-        val timeout = current.timeoutMs.coerceIn(1_000, 120_000)
         val headers = entry.requestHeaders()
-        val userAgent = entry.effectiveUserAgent(current)
-        val network = networkFactory(entry.url, headers, userAgent, timeout)
+        val userAgent = entry.effectiveUserAgent()
+        val network = networkFactory(entry.url, headers, userAgent, 15_000)
         val drm = drmOverride ?: DefaultDrmSessionManagerProvider().apply {
             // Only the stream's own origin can receive its credentials; an unrelated license host
             // still receives the DRM message, but not the stream cookie or referer.

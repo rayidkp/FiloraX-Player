@@ -27,22 +27,17 @@ internal enum class SettingsSection(
 ) {
     APPEARANCE("Appearance", "Theme, color palette", R.drawable.ic_settings_appearance, listOf(SettingsPreference.THEME, SettingsPreference.PALETTE, SettingsPreference.HIGH_CONTRAST)),
     PLAYBACK("Player", "Controls, playback, orientation", R.drawable.ic_settings_playback,
-        listOf(SettingsPreference.PLAYER_INTERFACE, SettingsPreference.GESTURES, SettingsPreference.PLAYER_SHORTCUTS, SettingsPreference.MATERIAL_CONTROLS, SettingsPreference.CONTROLLER_TIMEOUT, SettingsPreference.RESUME,
+        listOf(SettingsPreference.SEEK_BAR_PREVIEW, SettingsPreference.GESTURES, SettingsPreference.PLAYER_SHORTCUTS, SettingsPreference.RESUME,
             SettingsPreference.DEFAULT_SPEED, SettingsPreference.AUTOPLAY, SettingsPreference.AUTO_PIP,
-            SettingsPreference.BACKGROUND, SettingsPreference.REMEMBER_BRIGHTNESS, SettingsPreference.REMEMBER_SELECTIONS,
-            SettingsPreference.ORIENTATION, SettingsPreference.DECODER)),
-    NETWORK("Network", "User agent, buffer, timeout", R.drawable.ic_settings_network,
-        listOf(SettingsPreference.USER_AGENT, SettingsPreference.CUSTOM_AGENT, SettingsPreference.BUFFER, SettingsPreference.TIMEOUT)),
-    LANGUAGES("Audio", "Language, audio focus, volume", R.drawable.player_ic_music_note,
-        listOf(SettingsPreference.AUDIO_LANGUAGE, SettingsPreference.AUDIO_FOCUS, SettingsPreference.PAUSE_DISCONNECT,
-            SettingsPreference.HEADSET_PANEL, SettingsPreference.VOLUME_BOOST)),
-    SUBTITLES("Subtitles", "Language, encoding, appearance", R.drawable.ic_settings_captions,
-        listOf(SettingsPreference.SUBTITLE_LANGUAGE, SettingsPreference.SUBTITLE_ENCODING, SettingsPreference.CAPTION_SYSTEM,
-            SettingsPreference.SUBTITLE_FONT, SettingsPreference.SUBTITLE_BOLD, SettingsPreference.SUBTITLE_SIZE,
-            SettingsPreference.SUBTITLE_BACKGROUND, SettingsPreference.SUBTITLE_EMBEDDED, SettingsPreference.SUBTITLE_POSITION,
-            SettingsPreference.SUBTITLE_POSITION_RESET)),
+            SettingsPreference.BACKGROUND, SettingsPreference.REMEMBER_SELECTIONS,
+            SettingsPreference.ORIENTATION)),
+    LANGUAGES("Audio", "Language, volume boost", R.drawable.player_ic_music_note,
+        listOf(SettingsPreference.AUDIO_LANGUAGE, SettingsPreference.VOLUME_BOOST)),
+    SUBTITLES("Subtitles", "Language, caption style", R.drawable.ic_settings_captions,
+        listOf(SettingsPreference.SUBTITLE_LANGUAGE, SettingsPreference.CAPTION_SYSTEM,
+            SettingsPreference.SUBTITLE_SIZE, SettingsPreference.SUBTITLE_COLOR, SettingsPreference.SUBTITLE_BACKGROUND)),
     LIBRARY("Media library", "Folders, thumbnails, playback markers", R.drawable.ic_settings_media_library,
-        listOf(SettingsPreference.LAST_PLAYED, SettingsPreference.NEW_MEDIA, SettingsPreference.EXCLUDED_FOLDERS,
+        listOf(SettingsPreference.LAST_PLAYED, SettingsPreference.EXCLUDED_FOLDERS,
             SettingsPreference.WATCH_HISTORY, SettingsPreference.NETWORK_HISTORY, SettingsPreference.THUMBNAILS)),
     DATA("General", "History, backups, reset", R.drawable.ic_settings_privacy,
         listOf(SettingsPreference.HISTORY, SettingsPreference.EXPORT, SettingsPreference.IMPORT, SettingsPreference.CLEAR_THUMBNAILS, SettingsPreference.RESET_SETTINGS)),
@@ -52,46 +47,28 @@ internal enum class SettingsSection(
 internal enum class SettingsPreference(val label: String, val toggle: Boolean = false) {
     THEME("Theme"),
     PALETTE("Color palette"),
-    HIGH_CONTRAST("High-contrast dark theme", true),
+    HIGH_CONTRAST("AMOLED Black", true),
     PLAYER_SHORTCUTS("Player controls"),
-    PLAYER_INTERFACE("Player interface"),
+    SEEK_BAR_PREVIEW("Seek-bar preview", true),
     GESTURES("Gestures"),
-    MATERIAL_CONTROLS("Material You controls", true),
-    USER_AGENT("Default user agent"),
-    CUSTOM_AGENT("Custom user agent"),
-    BUFFER("Buffer size"),
-    TIMEOUT("Network timeout"),
-    DECODER("Decoder"),
     AUTOPLAY("Autoplay next", true),
-    CONTROLLER_TIMEOUT("Controller timeout"),
     RESUME("Resume playback"),
     DEFAULT_SPEED("Default playback speed"),
     AUTO_PIP("Automatic picture-in-picture", true),
-    REMEMBER_BRIGHTNESS("Remember brightness", true),
     REMEMBER_SELECTIONS("Remember track selections", true),
     ORIENTATION("Default orientation"),
-    AUDIO_FOCUS("Require audio focus", true),
-    PAUSE_DISCONNECT("Pause on audio disconnect", true),
-    HEADSET_PANEL("System volume panel with headset", true),
     VOLUME_BOOST("Enable volume boost", true),
     LAST_PLAYED("Show last-played marker", true),
-    NEW_MEDIA("Mark newly added media"),
     WATCH_HISTORY("Watch history"),
     NETWORK_HISTORY("Include network media", true),
     EXCLUDED_FOLDERS("Excluded folders"),
-    THUMBNAILS("Generate thumbnails"),
-    THUMBNAIL_POSITION("Thumbnail position"),
+    THUMBNAILS("Generate thumbnails", true),
     BACKGROUND("Background play", true),
     SUBTITLE_LANGUAGE("Preferred subtitle language"),
-    SUBTITLE_ENCODING("Subtitle text encoding"),
     CAPTION_SYSTEM("Use Android caption style", true),
-    SUBTITLE_FONT("Subtitle font"),
-    SUBTITLE_BOLD("Bold subtitle text", true),
     SUBTITLE_SIZE("Subtitle size"),
+    SUBTITLE_COLOR("Subtitle color"),
     SUBTITLE_BACKGROUND("Subtitle background", true),
-    SUBTITLE_EMBEDDED("Apply embedded styles", true),
-    SUBTITLE_POSITION("Subtitle position"),
-    SUBTITLE_POSITION_RESET("Reset subtitle position"),
     AUDIO_LANGUAGE("Preferred audio language"),
     HISTORY("Clear history"),
     EXPORT("Export backup"),
@@ -102,26 +79,16 @@ internal enum class SettingsPreference(val label: String, val toggle: Boolean = 
     fun summary(value: AppSettings): String = when (this) {
         THEME -> value.theme.replaceFirstChar { it.uppercase() }
         PALETTE -> playerPaletteLabels[value.palette] ?: "Classic"
-        USER_AGENT -> value.defaultUserAgent
-        CUSTOM_AGENT -> value.customUserAgent.ifBlank { "Not set" }
-        BUFFER -> "${value.bufferMs / 1000} s"
-        TIMEOUT -> "${value.timeoutMs / 1000} s"
-        CONTROLLER_TIMEOUT -> if (value.controllerTimeoutSeconds == 0) "Off" else "${value.controllerTimeoutSeconds} s"
         RESUME -> when (value.resumeMode) { "always" -> "Always"; "never" -> "Never"; else -> "Ask" }
         DEFAULT_SPEED -> "${value.defaultPlaybackSpeed}×"
         ORIENTATION -> when (value.playerOrientation) { "portrait" -> "Portrait"; "landscape" -> "Landscape"; "device" -> "Follow device"; else -> "Follow video" }
         EXCLUDED_FOLDERS -> if (value.localExcludedFolders.isEmpty()) "None" else value.localExcludedFolders.size.toString()
-        NEW_MEDIA -> when (value.localNewMediaDays) { 0 -> "Off"; 1 -> "1 day"; else -> "${value.localNewMediaDays} days" }
         WATCH_HISTORY -> if (value.localWatchHistory) "On" else "Off"
-        THUMBNAILS -> if (!value.localGenerateThumbnails) "Off" else when (value.localThumbnailMode) { "position" -> "${value.localThumbnailPositionPercent}% into video"; "hybrid" -> "Smart · ${value.localThumbnailPositionPercent}% fallback"; else -> "First frame" }
-        THUMBNAIL_POSITION -> "${value.localThumbnailPositionPercent}%"
-        DECODER -> value.decoder.replaceFirstChar { it.uppercase() }
         SUBTITLE_LANGUAGE -> preferredLanguageLabel(value.subtitleLanguage)
         AUDIO_LANGUAGE -> preferredLanguageLabel(value.audioLanguage)
-        SUBTITLE_ENCODING -> SubtitlePreferences.encodings[value.subtitlePreferences.encoding].orEmpty()
-        SUBTITLE_FONT -> SubtitlePreferences.fonts[value.subtitlePreferences.font].orEmpty()
+        CAPTION_SYSTEM -> if (value.subtitlePreferences.useSystemStyle) "Overrides size, color and background" else ""
         SUBTITLE_SIZE -> "${value.subtitlePreferences.sizeSp} sp"
-        SUBTITLE_POSITION -> value.subtitlePreferences.verticalPercent.let { if (it == 0) "Default" else "$it% higher" }
+        SUBTITLE_COLOR -> SubtitlePreferences.colors.getValue(SubtitlePreferences.validColor(value.subtitlePreferences.color))
         else -> ""
     }
 
@@ -129,19 +96,14 @@ internal enum class SettingsPreference(val label: String, val toggle: Boolean = 
         HIGH_CONTRAST -> value.highContrastDark
         AUTOPLAY -> value.autoplayNext
         AUTO_PIP -> value.autoPip
-        MATERIAL_CONTROLS -> value.materialYouControls
-        REMEMBER_BRIGHTNESS -> value.rememberBrightness
+        SEEK_BAR_PREVIEW -> value.playerInteraction.seekBarPreview
         REMEMBER_SELECTIONS -> value.rememberTracks
-        AUDIO_FOCUS -> value.requireAudioFocus
-        PAUSE_DISCONNECT -> value.pauseOnDisconnect
-        HEADSET_PANEL -> value.systemVolumePanelOnHeadset
         VOLUME_BOOST -> value.volumeBoostEnabled
         CAPTION_SYSTEM -> value.subtitlePreferences.useSystemStyle
-        SUBTITLE_BOLD -> value.subtitlePreferences.bold
         SUBTITLE_BACKGROUND -> value.subtitlePreferences.background
-        SUBTITLE_EMBEDDED -> value.subtitlePreferences.embeddedStyles
         LAST_PLAYED -> value.localLastPlayed
         NETWORK_HISTORY -> value.networkWatchHistory
+        THUMBNAILS -> value.localGenerateThumbnails
         BACKGROUND -> value.backgroundPlay
         else -> false
     }
@@ -234,8 +196,8 @@ internal class SettingsCards(private val root: LinearLayout) {
             appearanceCard?.contentDescription = "Appearance, ${it.text}"
         }
         for ((preference, row) in rows) {
-            val overridable = preference == SettingsPreference.SUBTITLE_SIZE || preference == SettingsPreference.SUBTITLE_FONT ||
-                preference == SettingsPreference.SUBTITLE_BOLD || preference == SettingsPreference.SUBTITLE_BACKGROUND
+            val overridable = preference == SettingsPreference.SUBTITLE_SIZE || preference == SettingsPreference.SUBTITLE_COLOR ||
+                preference == SettingsPreference.SUBTITLE_BACKGROUND
             val enabled = !overridable || !settings.subtitlePreferences.useSystemStyle
             (row.subtitle.parent?.parent as? View)?.apply {
                 isEnabled = enabled

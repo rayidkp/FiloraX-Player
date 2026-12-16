@@ -77,7 +77,6 @@ class PlayerActivity : AppCompatActivity() {
     private var manualOrientation: Int? = null
     private var boostPercent = 100
     internal val volumeBoostEnabled: Boolean get() = store.state.value.settings.volumeBoostEnabled
-    internal val systemVolumePanelOnHeadset: Boolean get() = store.state.value.settings.systemVolumePanelOnHeadset
     internal val currentVolumeBoost: Int get() = boostPercent.takeIf { volumeBoostEnabled } ?: 100
     private var connection: ListenableFuture<MediaController>? = null
     internal var controller: Player? = null
@@ -111,8 +110,6 @@ class PlayerActivity : AppCompatActivity() {
     internal var aspect = 0
         private set
     private var videoZoom = 1f
-    private var panX = 0f
-    private var panY = 0f
     internal val interactionSettings get() = store.state.value.settings.playerInteraction
     internal var locked = false
         private set
@@ -244,8 +241,6 @@ class PlayerActivity : AppCompatActivity() {
         setAspect(savedInstanceState?.getInt(STATE_ASPECT, 0) ?: 0)
         videoZoom = savedInstanceState?.getFloat(STATE_ZOOM)?.takeIf { it.isFinite() }
             ?.coerceIn(1f, MAX_VIDEO_ZOOM) ?: 1f
-        panX = savedInstanceState?.getFloat(STATE_PAN_X)?.takeIf { it.isFinite() } ?: 0f
-        panY = savedInstanceState?.getFloat(STATE_PAN_Y)?.takeIf { it.isFinite() } ?: 0f
         applyVideoZoom()
         playerView.post { applyVideoZoom() }
         setScreenLock(savedInstanceState?.getBoolean(STATE_LOCK, false) ?: false)
@@ -301,12 +296,6 @@ class PlayerActivity : AppCompatActivity() {
             super.onStop()
             return
         }
-        if (store.ready.value && store.state.value.settings.rememberBrightness) {
-            regularSessionBrightness?.let { brightness ->
-                getSharedPreferences(BRIGHTNESS_PREFS, MODE_PRIVATE).edit()
-                    .putFloat(BRIGHTNESS_VALUE, brightness).apply()
-            }
-        }
         val c = controller
         if (c != null) {
             captureState(c)
@@ -336,8 +325,6 @@ class PlayerActivity : AppCompatActivity() {
         restoreSpeed?.let { outState.putFloat(STATE_SPEED, it) }
         outState.putInt(STATE_ASPECT, aspect)
         outState.putFloat(STATE_ZOOM, videoZoom)
-        outState.putFloat(STATE_PAN_X, panX)
-        outState.putFloat(STATE_PAN_Y, panY)
         outState.putBoolean(STATE_LOCK, locked)
         outState.putBoolean(STATE_STATS, showStats)
         controls.save(outState)
@@ -392,11 +379,9 @@ class PlayerActivity : AppCompatActivity() {
         c.setMediaItems(entries.map { subtitles.restoreEntry(it).toMediaItem() }, index, time.coerceAtLeast(0))
         PlaybackLaunches.activeId = id
         c.shuffleModeEnabled = (if (reuse) restoreShuffle else null) ?: intent.getBooleanExtra(EXTRA_SHUFFLE, false)
-        val queueRepeat = intent.getIntExtra(EXTRA_REPEAT, Player.REPEAT_MODE_OFF)
         c.repeatMode = ((if (reuse) restoreRepeat else null)
-            ?: (if (entries.size > 1 || queueRepeat != Player.REPEAT_MODE_OFF) queueRepeat
-                else interactionSettings.defaultRepeat)).coerceIn(0, 2)
-        if (!reuse) setAspect(interactionSettings.defaultAspect)
+            ?: intent.getIntExtra(EXTRA_REPEAT, Player.REPEAT_MODE_OFF)).coerceIn(0, 2)
+        if (!reuse) setAspect(0)
         c.setPlaybackSpeed(
             ((if (reuse) restoreSpeed else null) ?: store.state.value.settings.defaultPlaybackSpeed).safePlaybackSpeed(),
         )
@@ -458,8 +443,8 @@ class PlayerActivity : AppCompatActivity() {
             val player = PrivatePlayback.newPlayer(this, file).apply {
                 val settings = store.state.value.settings
                 setPlaybackSpeed(settings.defaultPlaybackSpeed.safePlaybackSpeed())
-                setAudioAttributes(AudioAttributes.DEFAULT, settings.requireAudioFocus)
-                setHandleAudioBecomingNoisy(settings.pauseOnDisconnect)
+                setAudioAttributes(AudioAttributes.DEFAULT, true)
+                setHandleAudioBecomingNoisy(true)
                 trackSelectionParameters = trackSelectionParameters.withLanguagePreferences(settings)
             }
             privateEngine = player
@@ -523,26 +508,12 @@ class PlayerActivity : AppCompatActivity() {
         if (previous?.hiddenPlayerShortcuts != settings.hiddenPlayerShortcuts ||
             previous?.palette != settings.palette
         ) applyControllerPreferences(settings.hiddenPlayerShortcuts, settings.palette)
-        if (previous?.controllerTimeoutSeconds != settings.controllerTimeoutSeconds ||
-            previous?.materialYouControls != settings.materialYouControls
-        ) chrome.setControllerBehavior(settings.controllerTimeoutSeconds, settings.materialYouControls)
         if (previous?.playerInteraction != settings.playerInteraction) {
             chrome.applyInteractionStyle(settings.playerInteraction)
         }
         if (previous?.playerOrientation != settings.playerOrientation) {
             manualOrientation = null
             updateOrientation()
-        }
-        if (previous?.rememberBrightness != settings.rememberBrightness && (!isPrivatePlayback || !settings.rememberBrightness)) {
-            if (!settings.rememberBrightness) {
-                regularSessionBrightness = null
-                if (store.ready.value) getSharedPreferences(BRIGHTNESS_PREFS, MODE_PRIVATE).edit()
-                    .remove(BRIGHTNESS_VALUE).apply()
-            } else if (!isPrivatePlayback) {
-                val remembered = regularSessionBrightness ?: getSharedPreferences(BRIGHTNESS_PREFS, MODE_PRIVATE)
-                    .getFloat(BRIGHTNESS_VALUE, Float.NaN).takeIf { it in .02f..1f }
-                remembered?.let(::applyGestureBrightness)
-            }
         }
         if (previous?.volumeBoostEnabled != settings.volumeBoostEnabled && !settings.volumeBoostEnabled) {
             boostPercent = 100
@@ -660,9 +631,6 @@ class PlayerActivity : AppCompatActivity() {
 
     internal fun applyGestureBrightness(amount: Float) {
         window.attributes = window.attributes.apply { screenBrightness = amount.coerceIn(.02f, 1f) }
-        if (!isPrivatePlayback && store.state.value.settings.rememberBrightness) {
-            regularSessionBrightness = amount
-        }
     }
 
     internal fun applyVolumeBoost(percent: Int) {
@@ -788,8 +756,6 @@ class PlayerActivity : AppCompatActivity() {
 
     internal fun resetVideoZoom() {
         videoZoom = 1f
-        panX = 0f
-        panY = 0f
         applyVideoZoom()
     }
 
@@ -807,13 +773,6 @@ class PlayerActivity : AppCompatActivity() {
 
     internal fun togglePlaybackState() = chrome.togglePlayback()
 
-    internal fun panVideoBy(dx: Float, dy: Float) {
-        if (locked || isInPictureInPictureMode || videoZoom <= 1f || !dx.isFinite() || !dy.isFinite()) return
-        panX += dx
-        panY += dy
-        applyVideoZoom()
-    }
-
     private fun applyVideoZoom() {
         // Transform only the output surface. Keeping SurfaceView preserves secure/HDR playback;
         // PlayerView still lays out captions, overlays and buffering at their normal scale.
@@ -821,12 +780,6 @@ class PlayerActivity : AppCompatActivity() {
         playerView.videoSurfaceView?.apply {
             scaleX = scale
             scaleY = scale
-            val maxX = (width * (videoZoom - 1f) * .5f).coerceAtLeast(0f)
-            val maxY = (height * (videoZoom - 1f) * .5f).coerceAtLeast(0f)
-            if (width > 0) panX = panX.coerceIn(-maxX, maxX)
-            if (height > 0) panY = panY.coerceIn(-maxY, maxY)
-            translationX = if (isInPictureInPictureMode) 0f else panX
-            translationY = if (isInPictureInPictureMode) 0f else panY
         }
     }
 
@@ -966,10 +919,6 @@ class PlayerActivity : AppCompatActivity() {
         private const val EXTRA_POSITION = "streamPosition"
         private const val EXTRA_SHUFFLE = "streamShuffle"
         private const val EXTRA_REPEAT = "streamRepeat"
-        // Vault playback never reads or writes ordinary player brightness preferences.
-        private const val BRIGHTNESS_PREFS = "player_brightness"
-        private const val BRIGHTNESS_VALUE = "level"
-        private var regularSessionBrightness: Float? = null
         private const val STATE_INDEX = "savedIndex"
         private const val STATE_POSITION = "savedPosition"
         private const val STATE_PLAYING = "savedPlaying"
@@ -978,8 +927,6 @@ class PlayerActivity : AppCompatActivity() {
         private const val STATE_SPEED = "savedSpeed"
         private const val STATE_ASPECT = "savedAspect"
         private const val STATE_ZOOM = "savedVideoZoom"
-        private const val STATE_PAN_X = "savedVideoPanX"
-        private const val STATE_PAN_Y = "savedVideoPanY"
         private const val MAX_VIDEO_ZOOM = 4f
         private const val STATE_LOCK = "savedLock"
         private const val STATE_STATS = "savedStats"

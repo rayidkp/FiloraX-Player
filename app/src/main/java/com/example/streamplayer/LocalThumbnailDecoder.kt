@@ -18,12 +18,12 @@ import kotlin.math.floor
 internal object LocalThumbnailDecoder {
     private val workers = Semaphore(2)
 
-    suspend fun load(context: Context, uri: Uri, durationMs: Long, mode: String, positionPercent: Int,
+    suspend fun load(context: Context, uri: Uri, durationMs: Long,
                      target: ThumbnailSize): Bitmap? = workers.withPermit {
-        withContext(Dispatchers.IO) { loadFrame(context, uri, durationMs, mode, positionPercent, target) }
+        withContext(Dispatchers.IO) { loadFrame(context, uri, durationMs, target) }
     }
 
-    private fun loadFrame(context: Context, uri: Uri, durationMs: Long, mode: String, positionPercent: Int,
+    private fun loadFrame(context: Context, uri: Uri, durationMs: Long,
                           target: ThumbnailSize): Bitmap? {
         if (uri.scheme != "content" && uri.scheme != "file") return null
         if (PrivateVault.isVaultUri(context, uri)) return null
@@ -40,21 +40,14 @@ internal object LocalThumbnailDecoder {
                 val duration = durationMs.takeIf { it > 0L }
                     ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
                     ?: 0L
-                val at = (duration.coerceAtLeast(0L) * (positionPercent.coerceIn(0, 100) / 100.0))
-                    .toLong().coerceAtMost((duration - 1).coerceAtLeast(0)) * 1_000
-                when (mode) {
-                    "first" -> frame(retriever, 0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, bounds, target)
-                    "hybrid" -> {
-                        val first = frame(retriever, 0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, bounds, target)
-                        if (at > 0L && (first == null || isNearlySolid(first))) {
-                            frame(retriever, at, MediaMetadataRetriever.OPTION_CLOSEST, bounds, target)?.let { fallback ->
-                                first?.recycle()
-                                fallback
-                            } ?: first
-                        } else first
-                    }
-                    else -> frame(retriever, at, MediaMetadataRetriever.OPTION_CLOSEST, bounds, target)
-                }
+                val at = minOf(duration / 4, (duration - 1).coerceAtLeast(0)) * 1_000L
+                val first = frame(retriever, 0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, bounds, target)
+                if (at > 0L && (first == null || isNearlySolid(first))) {
+                    frame(retriever, at, MediaMetadataRetriever.OPTION_CLOSEST, bounds, target)?.let { fallback ->
+                        first?.recycle()
+                        fallback
+                    } ?: first
+                } else first
             } finally {
                 retriever.release()
             }

@@ -67,8 +67,6 @@ internal class PlayerChrome(
     private val header = LinearLayout(host)
     private val footer = LinearLayout(host)
     private val transport = LinearLayout(host)
-    private var timeoutSeconds = 3
-    private var materialYou = true
     private var interactions = PlayerInteractionSettings()
     private val lockBadge = FrameLayout(host)
     private val quickActions = linkedMapOf<String, View>()
@@ -134,7 +132,7 @@ internal class PlayerChrome(
             view.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             view.setContent {
                 @Suppress("UNUSED_VARIABLE") val revision = composeRevision
-                ControllerTheme(accent, materialYou && !interactions.hideButtonBackgrounds, controllerHits) {
+                ControllerTheme(accent, controllerHits) {
                     ControlsTopView(title.text.toString(), asAction(back, R.drawable.next_ic_arrow_left),
                         quickActions.filterValues { it.visibility == View.VISIBLE }.map { (key, button) ->
                             asAction(button, topIcons.getValue(key))
@@ -151,7 +149,7 @@ internal class PlayerChrome(
             view.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             view.setContent {
                 @Suppress("UNUSED_VARIABLE") val revision = composeRevision
-                ControllerTheme(accent, materialYou && !interactions.hideButtonBackgrounds, controllerHits) {
+                ControllerTheme(accent, controllerHits) {
                     ControlsMiddleView(asAction(replay, R.drawable.player_ic_previous, skip = interactions.seekSeconds to false),
                         asAction(play, if (play.contentDescription == "Pause") R.drawable.next_ic_pause else R.drawable.next_ic_play),
                         asAction(forward, R.drawable.player_ic_next, skip = interactions.seekSeconds to true))
@@ -176,7 +174,7 @@ internal class PlayerChrome(
             view.setContent {
                 @Suppress("UNUSED_VARIABLE") val revision = composeRevision
                 if (rotateButton.visibility == View.VISIBLE) {
-                    ControllerTheme(accent, materialYou && !interactions.hideButtonBackgrounds, controllerHits) {
+                    ControllerTheme(accent, controllerHits) {
                         ActionButton(asAction(rotateButton, R.drawable.next_ic_screen_rotation))
                     }
                 }
@@ -203,7 +201,7 @@ internal class PlayerChrome(
             view.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             view.setContent {
                 @Suppress("UNUSED_VARIABLE") val revision = composeRevision
-                ControllerTheme(accent, materialYou && !interactions.hideButtonBackgrounds, controllerHits) {
+                ControllerTheme(accent, controllerHits) {
                     val p = player
                     val muted = (p?.volume ?: 1f) <= .001f
                     val filled = host.aspect == 1
@@ -220,7 +218,7 @@ internal class PlayerChrome(
                             else -> asAction(button, if (muted) R.drawable.player_ic_mute else R.drawable.player_ic_audio, muted)
                         }
                     }
-                    ControlsBottomActions(actions, interactions.alignment)
+                    ControlsBottomActions(actions)
                 }
             }
         }, LinearLayout.LayoutParams(-1, -2))
@@ -387,10 +385,10 @@ internal class PlayerChrome(
 
     private fun scheduleHide() {
         handler.removeCallbacks(hide)
-        if (timeoutSeconds > 0 && !hidden && !suppressed && !scrubbing && !forceControls && !accessibility.isTouchExplorationEnabled &&
+        if (!hidden && !suppressed && !scrubbing && !forceControls && !accessibility.isTouchExplorationEnabled &&
             (!locked && (player?.mediaItemCount ?: 0) > 0)
         ) {
-            handler.postDelayed(hide, timeoutSeconds * 1000L)
+            handler.postDelayed(hide, CONTROLLER_TIMEOUT_MS)
         }
     }
 
@@ -444,8 +442,7 @@ internal class PlayerChrome(
     }
 
     private fun setTimes(position: Long, total: Long) {
-        val end = if (total == 0L) "—" else if (interactions.remainingTime)
-            "−${formatPlayerTime(total - position)}" else formatPlayerTime(total)
+        val end = if (total == 0L) "—" else formatPlayerTime(total)
         time.text = formatPlayerTime(position)
         durationTime.text = end
     }
@@ -502,15 +499,6 @@ internal class PlayerChrome(
         composeRevision++
     }
 
-    fun setControllerBehavior(timeoutSeconds: Int, materialYou: Boolean) {
-        this.timeoutSeconds = timeoutSeconds.coerceIn(0, 600)
-        if (this.materialYou != materialYou) {
-            this.materialYou = materialYou
-            applyControllerStyle()
-        }
-        scheduleHide()
-    }
-
     fun setAccentColor(color: Int) {
         val value = color or 0xFF000000.toInt()
         if (accent == value) return
@@ -522,11 +510,6 @@ internal class PlayerChrome(
     fun applyInteractionStyle(value: PlayerInteractionSettings) {
         if (!value.seekBarPreview) clearFramePreview()
         interactions = value
-        utilityRow.gravity = when (value.alignment) {
-            "center" -> Gravity.CENTER_HORIZONTAL
-            "right" -> Gravity.RIGHT
-            else -> Gravity.LEFT
-        }
         applyControllerStyle()
         drawTime()
     }
@@ -615,6 +598,7 @@ internal class PlayerChrome(
     private fun position(w: Int, h: Int, where: Int) = FrameLayout.LayoutParams(w, h, where)
 
     companion object {
+        private const val CONTROLLER_TIMEOUT_MS = 4_000L
         val SHORTCUT_IDS = linkedMapOf(
             "queue" to "Queue", "speed" to "Playback speed",
             "audio" to "Audio track", "subtitles" to "Subtitle track",

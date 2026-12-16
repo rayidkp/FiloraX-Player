@@ -1,8 +1,10 @@
 package com.example.streamplayer
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.view.View
+import android.view.ViewTreeObserver
 import androidx.core.view.isVisible
 import android.os.Bundle
 import android.os.SystemClock
@@ -18,7 +20,9 @@ import androidx.fragment.app.FragmentFactory
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -35,6 +39,7 @@ class MainActivity : AppCompatActivity() {
     private var pausedForLaunch = false
     private var appliedPalette = "classic"
     private var appliedHighContrast = false
+    private var appliedNightConfig = Configuration.UI_MODE_NIGHT_UNDEFINED
     private var paletteRecreationPosted = false
     override fun onCreate(savedInstanceState: Bundle?) {
         // A restored task from an earlier version may still reference the removed Samples screen.
@@ -46,10 +51,21 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         appliedPalette = StreamPalette.effective(store.state.value.settings.palette)
         appliedHighContrast = store.state.value.settings.highContrastDark
+        appliedNightConfig = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         StreamPalette.apply(this, appliedPalette, appliedHighContrast)
         setContentView(R.layout.activity_shell)
         nav = findViewById(R.id.bottom_nav)
         StreamPalette.applyChrome(this, nav)
+        val firstFrame = window.decorView.viewTreeObserver
+        firstFrame.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                val settings = store.state.value.settings
+                if (!store.ready.value || needsPaletteUpdate(settings) ||
+                    AppCompatDelegate.getDefaultNightMode() != appearanceNightMode(settings)) return false
+                if (firstFrame.isAlive) firstFrame.removeOnPreDrawListener(this)
+                return true
+            }
+        })
         val dockContainer = findViewById<View>(R.id.tab_dock_container)
         val dock = findViewById<View>(R.id.tab_dock)
         dockContainer.addOnLayoutChangeListener { view, left, _, right, _, oldLeft, _, oldRight, _ ->
@@ -95,7 +111,7 @@ class MainActivity : AppCompatActivity() {
         else updateHeader()
         lifecycleScope.launch {
             store.ready.first { it }
-            store.state.collect { updateAppearance(it.settings) }
+            store.state.map { it.settings }.distinctUntilChanged().collect(::updateAppearance)
         }
         if (savedInstanceState == null) handleIncoming(intent)
     }
@@ -136,17 +152,13 @@ class MainActivity : AppCompatActivity() {
         }
         lifecycleScope.launch {
             store.ready.first { it }
-            showEntry(StreamEntry(url = url, userAgent = store.state.value.settings.defaultUserAgent,
-                customUserAgent = store.state.value.settings.customUserAgent))
+            showEntry(StreamEntry(url = url))
         }
     }
     private fun updateAppearance(settings: AppSettings) {
-        val mode = when (settings.theme) {
-            "light" -> AppCompatDelegate.MODE_NIGHT_NO
-            "system" -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
-            else -> AppCompatDelegate.MODE_NIGHT_YES
-        }
+        val mode = appearanceNightMode(settings)
         if (AppCompatDelegate.getDefaultNightMode() != mode) AppCompatDelegate.setDefaultNightMode(mode)
+        window.decorView.postInvalidateOnAnimation()
         if (needsPaletteUpdate(settings) && !paletteRecreationPosted) {
             paletteRecreationPosted = true
             // A simultaneous theme change may already have asked AppCompat to recreate us.
@@ -160,8 +172,15 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+    private fun appearanceNightMode(settings: AppSettings): Int = when (settings.theme) {
+        "light" -> AppCompatDelegate.MODE_NIGHT_NO
+        "system" -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+        else -> AppCompatDelegate.MODE_NIGHT_YES
+    }
+
     private fun needsPaletteUpdate(settings: AppSettings): Boolean =
-        StreamPalette.effective(settings.palette) != appliedPalette || settings.highContrastDark != appliedHighContrast
+        StreamPalette.effective(settings.palette) != appliedPalette || settings.highContrastDark != appliedHighContrast ||
+            (settings.highContrastDark && appliedNightConfig != (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK))
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("primary_tab", when (selectedTab) {

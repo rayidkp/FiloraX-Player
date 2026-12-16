@@ -18,7 +18,7 @@ import kotlin.math.min
 
 /** A single lightweight overlay; drawing never blocks Media3 or changes its surface. */
 internal class GestureFeedback(context: Context, root: FrameLayout) : View(context) {
-    enum class Style { Brightness, Volume, Scrub, Back, Forward, Zoom, Speed }
+    enum class Style { Brightness, Volume, Scrub, Back, Forward, Zoom }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glyph = Path()
     private val density = resources.displayMetrics.density
@@ -97,7 +97,6 @@ internal class GestureFeedback(context: Context, root: FrameLayout) : View(conte
             Style.Scrub -> "Seek $title. $detail"
             Style.Back, Style.Forward -> "Seek $title"
             Style.Zoom -> "Zoom $title"
-            Style.Speed -> "Speed $title"
         }
         invalidate()
     }
@@ -141,7 +140,7 @@ internal class GestureFeedback(context: Context, root: FrameLayout) : View(conte
             }
             Style.Scrub -> scrub(canvas, midX, midY, displayedProgress(now))
             Style.Back, Style.Forward -> pulse(canvas, midX + (right - left) * (if (style == Style.Back) -.235f else .235f), midY, now)
-            Style.Zoom, Style.Speed -> {
+            Style.Zoom -> {
                 rounded(canvas, midX - dp(39f), midY - dp(20f), midX + dp(39f), midY + dp(20f), dp(17f), BACK)
                 text(canvas, label, midX, midY, 15f)
             }

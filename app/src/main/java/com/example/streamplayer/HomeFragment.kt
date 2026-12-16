@@ -44,8 +44,7 @@ class HomeFragment : Fragment(R.layout.activity_main) {
             host.store.ready.first { it }
             if (!touched && current == null) {
                 val state = host.store.state.value
-                fill(state.home?.takeUnless(::isLockedEntry) ?: StreamEntry(url = "", userAgent = state.settings.defaultUserAgent,
-                    customUserAgent = state.settings.customUserAgent))
+                fill(state.home?.takeUnless(::isLockedEntry) ?: StreamEntry(url = ""))
             }
         }
     }

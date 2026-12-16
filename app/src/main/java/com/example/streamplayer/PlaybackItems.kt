@@ -87,13 +87,11 @@ internal fun StreamEntry.requestHeaders(): Map<String, String> = buildMap {
     if (origin.isNotBlank()) put("Origin", origin)
 }
 
-internal fun StreamEntry.effectiveUserAgent(settings: AppSettings): String {
-    val option = userAgent.ifBlank { settings.defaultUserAgent }
-    return when (option) {
+internal fun StreamEntry.effectiveUserAgent(): String =
+    when (userAgent) {
         "Chrome Android" -> "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
         "Chrome Desktop" -> "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
         "VLC" -> "VLC/3.0.20 LibVLC/3.0.20"
-        "Custom" -> customUserAgent.ifBlank { settings.customUserAgent }.ifBlank { "StreamPlayer" }
+        "Custom" -> customUserAgent.ifBlank { "StreamPlayer" }
         else -> "StreamPlayer"
     }
-}

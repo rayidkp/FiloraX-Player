@@ -1,7 +1,6 @@
 package com.example.streamplayer
 
 import android.content.Context
-import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
 import android.os.SystemClock
@@ -11,7 +10,6 @@ import android.view.ScaleGestureDetector
 import android.view.ViewConfiguration
 import androidx.annotation.OptIn
 import androidx.media3.common.C
-import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import kotlin.math.abs
@@ -37,19 +35,14 @@ internal class PlaybackGestures(private val host: PlayerActivity) {
     private var lastDoubleTarget: Long? = null
     private var lastDoubleDirection = 0L
     private var lastDoubleItem: String? = null
-    private var temporarySpeed: Pair<Player, PlaybackParameters>? = null
     private var pendingBoost: Int? = null
     private val preferences get() = host.interactionSettings
-    private var focusX = 0f
-    private var focusY = 0f
     private var lastBoostWrite = 0L
 
     private val scale = ScaleGestureDetector(host, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
             seekPosition = null
-            focusX = detector.focusX
-            focusY = detector.focusY
-            val enabled = preferences.pinchZoom || preferences.pan
+            val enabled = preferences.pinchZoom
             if (enabled) host.showCurrentZoom()
             return enabled
         }
@@ -57,9 +50,6 @@ internal class PlaybackGestures(private val host: PlayerActivity) {
         override fun onScale(detector: ScaleGestureDetector): Boolean {
             val settings = preferences
             if (settings.pinchZoom) host.scaleVideoBy(detector.scaleFactor)
-            if (settings.pan) host.panVideoBy(detector.focusX - focusX, detector.focusY - focusY)
-            focusX = detector.focusX
-            focusY = detector.focusY
             return true
         }
     }).apply {
@@ -110,19 +100,6 @@ internal class PlaybackGestures(private val host: PlayerActivity) {
             return true
         }
 
-        override fun onLongPress(event: MotionEvent) {
-            val player = host.controller ?: return
-            val settings = preferences
-            val rate = settings.holdRate
-            if (!settings.holdSpeed || !down || pinched || host.locked || host.isInPictureInPictureMode ||
-                !player.playWhenReady || player.playbackParameters.speed >= rate
-            ) return
-            val original = player.playbackParameters
-            temporarySpeed = player to original
-            player.playbackParameters = original.withSpeed(rate)
-            host.showGestureFeedback(GestureFeedback.Style.Speed, "${rate}×")
-        }
-
         override fun onScroll(first: MotionEvent?, current: MotionEvent, dx: Float, dy: Float): Boolean {
             if (first == null || pinched) return true
             val player = host.controller ?: return true
@@ -152,7 +129,7 @@ internal class PlaybackGestures(private val host: PlayerActivity) {
                 Direction.Seek -> if (settings.horizontalSeek && player.isCurrentMediaItemSeekable) {
                     val duration = duration(player)
                     val span = duration?.coerceAtMost(180_000L) ?: 180_000L
-                    val position = (startPosition + (x / w * span * settings.seekSensitivity * 2f).toLong())
+                    val position = (startPosition + (x / w * span).toLong())
                         .coerceIn(0L, duration ?: Long.MAX_VALUE)
                     seekPosition = position
                     host.showGestureFeedback(
@@ -162,9 +139,9 @@ internal class PlaybackGestures(private val host: PlayerActivity) {
                         duration?.let { position.toFloat() / it },
                     )
                 }
-                Direction.Volume -> if (settings.volumeSwipe) updateVolume(y / h * settings.volumeSensitivity * 2f)
+                Direction.Volume -> if (settings.volumeSwipe) updateVolume(y / h)
                 Direction.Brightness -> if (settings.brightnessSwipe) {
-                    val amount = (startBrightness - y / h * 3.6f * settings.brightnessSensitivity).coerceIn(.02f, 1f)
+                    val amount = (startBrightness - y / h * 1.8f).coerceIn(.02f, 1f)
                     host.applyGestureBrightness(amount)
                     val percent = (amount * 100).roundToInt()
                     host.showGestureFeedback(GestureFeedback.Style.Brightness, "$percent%", progress = amount, level = percent)
@@ -173,7 +150,7 @@ internal class PlaybackGestures(private val host: PlayerActivity) {
             }
             return true
         }
-    })
+    }).apply { setIsLongpressEnabled(false) }
 
     private fun tapSeek(player: Player, side: Long) {
         val diff = preferences.seekSeconds * 1000L * side
@@ -204,8 +181,7 @@ internal class PlaybackGestures(private val host: PlayerActivity) {
         val volume = ((level.coerceAtMost(1f) * range).roundToInt() + min).coerceIn(min, max)
         val boost = (level * 100).roundToInt().coerceIn(100, 200)
         if (volume != lastSystemVolume) {
-            val flags = if (host.systemVolumePanelOnHeadset && headsetConnected()) AudioManager.FLAG_SHOW_UI else 0
-            runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, volume, flags) }
+            runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, volume, 0) }
             lastSystemVolume = volume
         }
         pendingBoost = boost.takeIf { host.volumeBoostEnabled }
@@ -221,23 +197,6 @@ internal class PlaybackGestures(private val host: PlayerActivity) {
             lastBoostWrite = SystemClock.elapsedRealtime()
         }
         pendingBoost = null
-    }
-
-    private fun releaseTemporarySpeed() {
-        val (player, original) = temporarySpeed ?: return
-        temporarySpeed = null
-        if (host.controller === player) {
-            player.playbackParameters = original
-        }
-    }
-
-    private fun headsetConnected(): Boolean = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
-        when (it.type) {
-            AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET,
-            AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-            AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_HEARING_AID -> true
-            else -> false
-        }
     }
 
     fun onTouch(event: MotionEvent) {
@@ -262,7 +221,6 @@ internal class PlaybackGestures(private val host: PlayerActivity) {
         }
         if (!down) return
         if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN && !pinched) {
-            releaseTemporarySpeed()
             pendingBoost = null
             pinched = true
             seekPosition = null
@@ -282,7 +240,6 @@ internal class PlaybackGestures(private val host: PlayerActivity) {
                 pendingBoost = null
                 host.hideGestureFeedback()
             }
-            releaseTemporarySpeed()
             seekPosition = null
             down = false
         }
@@ -292,7 +249,6 @@ internal class PlaybackGestures(private val host: PlayerActivity) {
         // Also cancels a pending single-tap callback after ACTION_UP.
         cancelDetector(gesture)
         if (down) cancellation { scale.onTouchEvent(it) }
-        releaseTemporarySpeed()
         pendingBoost = null
         down = false
         seekPosition = null

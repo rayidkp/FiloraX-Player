@@ -18,7 +18,6 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.DecoderCounters
-import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -40,7 +39,6 @@ import kotlin.math.roundToInt
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private lateinit var engine: ExoPlayer
-    private lateinit var selector: DefaultTrackSelector
     private var session: MediaSession? = null
     private val store by lazy { StreamStore.get(this) }
     private val handler = Handler(Looper.getMainLooper())
@@ -50,7 +48,7 @@ class PlaybackService : MediaSessionService() {
     private var trackSelectionPending = false
     private var appliedAudioPolicy: AudioPolicy? = null
     private data class AudioPolicy(
-        val requestFocus: Boolean, val noisy: Boolean, val boost: Boolean, val tunnel: Boolean,
+        val boost: Boolean,
         val audioLanguage: String, val subtitleLanguage: String,
     )
     private var currentEntry: StreamEntry? = null
@@ -90,31 +88,28 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val settings = store.state.value.settings
-        val buffer = settings.bufferMs.coerceIn(2_000, 180_000)
         val load = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(minOf(15_000, buffer), buffer, 1_000, 2_000)
+            .setBufferDurationsMs(15_000, 30_000, 1_000, 2_000)
             .build()
         val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
-        renderers.setMediaCodecSelector { mime, secure, tunnel ->
-            val decoders = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunnel)
-            when (store.state.value.settings.decoder.lowercase()) {
-                "software" -> decoders.sortedByDescending { it.softwareOnly }
-                "hardware" -> decoders.sortedByDescending { it.hardwareAccelerated }
-                else -> decoders
-            }
-        }
-        selector = DefaultTrackSelector(this)
         engine = ExoPlayer.Builder(this, renderers)
             .setLoadControl(load)
-            .setMediaSourceFactory(StreamMediaSourceFactory(this) { store.state.value.settings })
-            .setTrackSelector(selector)
+            .setMediaSourceFactory(StreamMediaSourceFactory(this))
+            .setTrackSelector(DefaultTrackSelector(this))
             .build()
+        engine.setAudioAttributes(AudioAttributes.DEFAULT, true)
+        engine.setHandleAudioBecomingNoisy(true)
         engine.setWakeMode(C.WAKE_MODE_LOCAL)
         engine.addListener(PlaybackListener())
         engine.addAnalyticsListener(decoderListener)
         engine.setPlaybackSpeed(settings.defaultPlaybackSpeed.safePlaybackSpeed())
         serviceScope.launch {
             store.state.map { it.settings.audioPolicy() }.distinctUntilChanged().collect(::applyAudioPolicy)
+        }
+        serviceScope.launch {
+            store.state.map { it.settings.autoplayNext }.distinctUntilChanged().collect {
+                engine.setPauseAtEndOfMediaItems(!it)
+            }
         }
         applyDefaults()
         val resume = PendingIntent.getActivity(
@@ -162,16 +157,12 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun AppSettings.audioPolicy() = AudioPolicy(
-        requireAudioFocus, pauseOnDisconnect, volumeBoostEnabled, playerInteraction.tunneledPlayback,
+        volumeBoostEnabled,
         audioLanguage, subtitleLanguage,
     )
 
     private fun applyAudioPolicy(policy: AudioPolicy) {
         val previous = appliedAudioPolicy
-        if (previous?.requestFocus != policy.requestFocus) {
-            engine.setAudioAttributes(AudioAttributes.DEFAULT, policy.requestFocus)
-        }
-        if (previous?.noisy != policy.noisy) engine.setHandleAudioBecomingNoisy(policy.noisy)
         if (previous?.boost != policy.boost && !policy.boost) effects.apply(100, null)
         appliedAudioPolicy = policy
         if (previous?.audioLanguage != policy.audioLanguage || previous?.subtitleLanguage != policy.subtitleLanguage) {
@@ -179,15 +170,6 @@ class PlaybackService : MediaSessionService() {
             val changed = parameters.withLanguagePreferences(policy.audioLanguage, policy.subtitleLanguage)
             if (parameters != changed) engine.trackSelectionParameters = changed
         }
-        updateTunneling()
-    }
-
-    private fun updateTunneling() {
-        // Tunnel-capable hardware can skip the normal audio path. Prefer the
-        // user’s active EQ/boost rather than quietly bypassing its processing.
-        val wanted = appliedAudioPolicy?.tunnel == true && !effects.isProcessing
-        if (selector.parameters.tunnelingEnabled == wanted) return
-        selector.setParameters(selector.parameters.buildUpon().setTunnelingEnabled(wanted))
     }
 
     private fun writeBookmark(force: Boolean = false) {
@@ -310,7 +292,6 @@ class PlaybackService : MediaSessionService() {
                         if (store.state.value.settings.volumeBoostEnabled) args.getInt("boost", 100) else 100,
                         args.getIntArray("eq"),
                     )
-                    updateTunneling()
                     SessionResult(SessionResult.RESULT_SUCCESS)
                 }
                 COMMAND_SLEEP -> {

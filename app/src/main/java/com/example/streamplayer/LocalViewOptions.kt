@@ -27,7 +27,7 @@ internal class LocalViewOptions(private val context: Context, settings: AppSetti
 
     init {
         group("Media view mode", listOf("tree" to "Tree", "folders" to "Folders", "videos" to "Videos"), mode) { mode = it }
-        group("Media layout", listOf("list" to "List", "grid" to "Grid"), layout) { layout = it }
+        group("Home layout", listOf("list" to "List", "grid" to "Grid"), layout) { layout = it }
         group("Sort by", listOf("name" to "Title", "duration" to "Duration", "date" to "Date",
             "size" to "Size", "location" to "Location"), sort) { sort = it }
         group("Order", listOf("asc" to "Ascending", "desc" to "Descending"), if (descending) "desc" else "asc") {

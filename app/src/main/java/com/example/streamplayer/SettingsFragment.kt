@@ -3,7 +3,6 @@ package com.example.streamplayer
 import android.content.Context
 import android.os.Bundle
 import android.provider.DocumentsContract
-import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
@@ -20,8 +19,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.textfield.TextInputEditText
-import com.google.android.material.textfield.TextInputLayout
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -72,25 +70,22 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
             }
             val imported = StreamJson.restoreBackup(JSONObject(raw), LibraryState())
             require(imported.playlists.none { list -> list.items.any { it.referencesVault(ctx) } })
-            StreamStore.get(ctx).mutate { it.copy(settings = imported.settings, playlists = imported.playlists) }
+            check(StreamStore.get(ctx).mutateAndAwait { it.copy(settings = imported.settings, playlists = imported.playlists) })
         }
     }
 
     private val pickExcludedFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
-            // MediaStore keys are paths relative to a storage volume. Do not retain SAF access.
-            val path = runCatching { DocumentsContract.getTreeDocumentId(uri) }
-                .getOrNull()
-                ?.takeIf { uri.authority == "com.android.externalstorage.documents" && ':' in it }
-                ?.substringAfter(':')
-                ?.trim('/')
-                .orEmpty()
-            if (path.isEmpty()) {
+            // Store the selected path and its volume; no persistent tree access is needed.
+            val folder = runCatching { DocumentsContract.getTreeDocumentId(uri) }
+                .getOrNull()?.takeIf { uri.authority == "com.android.externalstorage.documents" && ':' in it }
+                ?.let(LibraryFolderKey::parse)
+            if (folder == null) {
                 Toast.makeText(requireContext(), "Choose a folder in device storage", Toast.LENGTH_SHORT).show()
             } else {
                 update { settings ->
-                    if (settings.localExcludedFolders.any { it.equals(path, ignoreCase = true) }) settings
-                    else settings.copy(localExcludedFolders = settings.localExcludedFolders + path)
+                    val present = settings.localExcludedFolders.any { LibraryFolderKey.parse(it)?.contains(folder) == true }
+                    if (present) settings else settings.copy(localExcludedFolders = settings.localExcludedFolders + folder.encoded)
                 }
             }
         }
@@ -151,19 +146,14 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
         when (preference) {
             SettingsPreference.HIGH_CONTRAST -> old.copy(highContrastDark = enabled)
             SettingsPreference.AUTOPLAY -> old.copy(autoplayNext = enabled)
-            SettingsPreference.MATERIAL_CONTROLS -> old.copy(materialYouControls = enabled)
             SettingsPreference.AUTO_PIP -> old.copy(autoPip = enabled)
-            SettingsPreference.REMEMBER_BRIGHTNESS -> old.copy(rememberBrightness = enabled)
+            SettingsPreference.SEEK_BAR_PREVIEW -> old.copy(playerInteraction = old.playerInteraction.copy(seekBarPreview = enabled))
             SettingsPreference.REMEMBER_SELECTIONS -> old.copy(rememberTracks = enabled)
-            SettingsPreference.AUDIO_FOCUS -> old.copy(requireAudioFocus = enabled)
-            SettingsPreference.PAUSE_DISCONNECT -> old.copy(pauseOnDisconnect = enabled)
-            SettingsPreference.HEADSET_PANEL -> old.copy(systemVolumePanelOnHeadset = enabled)
             SettingsPreference.VOLUME_BOOST -> old.copy(volumeBoostEnabled = enabled)
             SettingsPreference.CAPTION_SYSTEM -> old.copy(subtitlePreferences = old.subtitlePreferences.copy(useSystemStyle = enabled))
-            SettingsPreference.SUBTITLE_BOLD -> old.copy(subtitlePreferences = old.subtitlePreferences.copy(bold = enabled))
             SettingsPreference.SUBTITLE_BACKGROUND -> old.copy(subtitlePreferences = old.subtitlePreferences.copy(background = enabled))
-            SettingsPreference.SUBTITLE_EMBEDDED -> old.copy(subtitlePreferences = old.subtitlePreferences.copy(embeddedStyles = enabled))
             SettingsPreference.LAST_PLAYED -> old.copy(localLastPlayed = enabled)
+            SettingsPreference.THUMBNAILS -> old.copy(localGenerateThumbnails = enabled)
             SettingsPreference.NETWORK_HISTORY -> old.copy(networkWatchHistory = enabled)
             SettingsPreference.BACKGROUND -> old.copy(backgroundPlay = enabled)
             else -> old
@@ -187,12 +177,9 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
                 }
             }
             SettingsPreference.PLAYER_SHORTCUTS -> selectPlayerShortcuts(current.hiddenPlayerShortcuts)
-            SettingsPreference.PLAYER_INTERFACE, SettingsPreference.GESTURES -> showPlayerInteraction(
-                requireContext(), preference == SettingsPreference.GESTURES, current, ::update,
+            SettingsPreference.GESTURES -> showPlayerGestures(
+                requireContext(), current, ::update,
             )
-            SettingsPreference.CONTROLLER_TIMEOUT -> editPlayerNumber(
-                requireContext(), "Controller timeout (0 = Off)", current.controllerTimeoutSeconds, 0, 600,
-            ) { value -> update { it.copy(controllerTimeoutSeconds = value) } }
             SettingsPreference.DEFAULT_SPEED -> sliderSetting(
                 preference, current.defaultPlaybackSpeed, 0.25f, 2f, 0.05f, 1f,
                 { "%.2f×".format(java.util.Locale.getDefault(), it) },
@@ -200,7 +187,7 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
             SettingsPreference.RESUME -> {
                 val keys = arrayOf("ask", "always", "never")
                 choice(preference, arrayOf("Ask", "Always", "Never"), keys.indexOf(current.resumeMode)) { index ->
-                    update { it.copy(resumeMode = keys[index], resumePlayback = index != 2) }
+                    update { it.copy(resumeMode = keys[index]) }
                 }
             }
             SettingsPreference.ORIENTATION -> {
@@ -211,45 +198,7 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
                 }
             }
             SettingsPreference.EXCLUDED_FOLDERS -> manageExcludedFolders(current.localExcludedFolders)
-            SettingsPreference.NEW_MEDIA -> sliderSetting(
-                preference, current.localNewMediaDays.toFloat(), 0f, 30f, 1f, 0f,
-                { when (val days = it.roundToInt()) { 0 -> "Off"; 1 -> "1 day"; else -> "$days days" } },
-            ) { value -> update { it.copy(localNewMediaDays = value.roundToInt()) } }
             SettingsPreference.WATCH_HISTORY -> setWatchHistory(!current.localWatchHistory)
-            SettingsPreference.THUMBNAILS -> choice(
-                preference, arrayOf("Off", "First frame", "Frame at position", "Smart"),
-                if (!current.localGenerateThumbnails) 0 else when (current.localThumbnailMode) {
-                    "first" -> 1; "hybrid" -> 3; else -> 2
-                },
-            ) { index ->
-                if (index >= 2) {
-                    val mode = if (index == 3) "hybrid" else "position"
-                    view?.post {
-                        if (isAdded && view != null) showThumbnailPosition(current.localThumbnailPositionPercent, mode)
-                    }
-                } else {
-                    update { it.copy(localGenerateThumbnails = index != 0,
-                        localThumbnailMode = if (index == 1) "first" else it.localThumbnailMode) }
-                }
-            }
-            SettingsPreference.USER_AGENT -> choice(preference, agentOptions, agentOptions.indexOf(current.defaultUserAgent)) { index ->
-                update { it.copy(defaultUserAgent = agentOptions[index]) }
-            }
-            SettingsPreference.CUSTOM_AGENT -> textSetting(preference, current.customUserAgent) { value ->
-                update { it.copy(customUserAgent = value) }
-            }
-            SettingsPreference.BUFFER -> numberSetting(preference, current.bufferMs, 5..120) { value ->
-                update { it.copy(bufferMs = value) }
-            }
-            SettingsPreference.TIMEOUT -> numberSetting(preference, current.timeoutMs, 3..90) { value ->
-                update { it.copy(timeoutMs = value) }
-            }
-            SettingsPreference.DECODER -> {
-                val keys = arrayOf("auto", "hardware", "software")
-                choice(preference, arrayOf("Auto", "Hardware", "Software"), keys.indexOf(current.decoder)) { index ->
-                    update { it.copy(decoder = keys[index]) }
-                }
-            }
             SettingsPreference.SUBTITLE_LANGUAGE ->
                 showTrackLanguageChoice(requireContext(), preference.label, current.subtitleLanguage) { value ->
                     update { it.copy(subtitleLanguage = value) }
@@ -258,33 +207,20 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
                 showTrackLanguageChoice(requireContext(), preference.label, current.audioLanguage) { value ->
                     update { it.copy(audioLanguage = value) }
                 }
-            SettingsPreference.SUBTITLE_ENCODING -> {
-                val options = SubtitlePreferences.encodings.entries.toList()
-                choice(preference, options.map { it.value }.toTypedArray(),
-                    options.indexOfFirst { it.key == current.subtitlePreferences.encoding }) { index ->
-                    editSubtitles { it.copy(encoding = options[index].key) }
-                }
-            }
-            SettingsPreference.SUBTITLE_FONT -> {
-                val options = SubtitlePreferences.fonts.entries.toList()
-                choice(preference, options.map { it.value }.toTypedArray(),
-                    options.indexOfFirst { it.key == current.subtitlePreferences.font }) { index ->
-                    editSubtitles { it.copy(font = options[index].key) }
-                }
-            }
             SettingsPreference.SUBTITLE_SIZE -> sliderSetting(
                 preference, current.subtitlePreferences.sizeSp.toFloat(), 10f, 60f, 1f,
                 SubtitlePreferences().sizeSp.toFloat(), { "${it.roundToInt()} sp" },
             ) { value -> editSubtitles { it.copy(sizeSp = value.roundToInt()) } }
-            SettingsPreference.SUBTITLE_POSITION -> sliderSetting(
-                preference, current.subtitlePreferences.verticalPercent.toFloat(),
-                SubtitlePreferences.MIN_HEIGHT_PERCENT.toFloat(), SubtitlePreferences.MAX_HEIGHT_PERCENT.toFloat(),
-                1f, 0f, { if (it == 0f) "Default" else "${it.roundToInt()}% higher" },
-            ) { value -> editSubtitles { it.copy(verticalPercent = value.roundToInt()) } }
-            SettingsPreference.SUBTITLE_POSITION_RESET -> editSubtitles { it.copy(verticalPercent = 0) }
+            SettingsPreference.SUBTITLE_COLOR -> {
+                val colors = SubtitlePreferences.colors.entries.toList()
+                choice(preference, colors.map { it.value }.toTypedArray(),
+                    colors.indexOfFirst { it.key == current.subtitlePreferences.color }) { index ->
+                    editSubtitles { it.copy(color = colors[index].key) }
+                }
+            }
             SettingsPreference.HISTORY -> MaterialAlertDialogBuilder(requireContext()).setTitle("Clear history?")
                 .setNegativeButton("Cancel", null).setPositiveButton("Clear") { _, _ ->
-                    store.mutate { it.copy(history = emptyList()) }
+                    saveSettings("History cleared") { it.copy(history = emptyList()) }
                 }.show()
             SettingsPreference.CLEAR_THUMBNAILS -> MaterialAlertDialogBuilder(requireContext())
                 .setTitle("Clear thumbnail cache?")
@@ -295,11 +231,15 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
                 }.show()
             SettingsPreference.RESET_SETTINGS -> MaterialAlertDialogBuilder(requireContext())
                 .setTitle("Reset settings?")
-                .setMessage("This restores default preferences. Playlists, watch history and media files stay unchanged.")
+                .setMessage("This restores defaults, including recording watch history and network media, and removes folder exclusions. Existing history, playlists and files stay unchanged.")
                 .setNegativeButton("Cancel", null)
-                .setPositiveButton("Reset") { _, _ -> update { AppSettings() } }
+                .setPositiveButton("Reset") { _, _ -> saveSettings("Settings reset") { it.copy(settings = AppSettings()) } }
                 .show()
-            SettingsPreference.EXPORT -> exportBackup.launch("FiloraX-Player-backup.json")
+            SettingsPreference.EXPORT -> MaterialAlertDialogBuilder(requireContext()).setTitle("Export backup?")
+                .setMessage("Backups contain settings and playlists, including any saved stream headers or cookies. Share only with people you trust.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Export") { _, _ -> exportBackup.launch("FiloraX-Player-backup.json") }
+                .show()
             SettingsPreference.IMPORT -> MaterialAlertDialogBuilder(requireContext()).setTitle("Replace settings and playlists?")
                 .setNegativeButton("Cancel", null).setPositiveButton("Import") { _, _ ->
                     importBackup.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
@@ -349,23 +289,17 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
 
     private fun setWatchHistory(enabled: Boolean) {
         if (enabled) {
-            update { it.copy(localWatchHistory = true) }
+            saveSettings("Watch history on") { it.copy(settings = it.settings.copy(localWatchHistory = true)) }
             return
         }
         MaterialAlertDialogBuilder(requireContext()).setTitle("Turn off watch history?")
             .setMessage("This clears watched items and saved playback positions, and stops recording them.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Turn off") { _, _ ->
-                store.mutate { it.copy(settings = it.settings.copy(localWatchHistory = false), history = emptyList()) }
+                saveSettings("Watch history off") {
+                    it.copy(settings = it.settings.copy(localWatchHistory = false), history = emptyList())
+                }
             }.show()
-    }
-
-    private fun showThumbnailPosition(current: Int, mode: String) {
-        sliderSetting(SettingsPreference.THUMBNAIL_POSITION, current.toFloat(), 1f, 99f, 1f, 25f,
-            { "${it.roundToInt()}%" }) { value ->
-            update { it.copy(localGenerateThumbnails = true, localThumbnailMode = mode,
-                localThumbnailPositionPercent = value.roundToInt()) }
-        }
     }
 
     private fun sliderSetting(
@@ -424,56 +358,17 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
             .show()
     }
 
-    private fun textSetting(
-        preference: SettingsPreference,
-        initial: String,
-        hint: String = preference.label,
-        range: IntRange? = null,
-        apply: (String) -> Unit,
-    ) {
-        val context = requireContext()
-        val inset = (24 * resources.displayMetrics.density).roundToInt()
-        val wrapper = LinearLayout(context).apply {
-            setPaddingRelative(inset, 0, inset, 0)
+    private fun saveSettings(successMessage: String, change: (LibraryState) -> LibraryState) {
+        val ctx = requireContext().applicationContext
+        CoroutineScope(Dispatchers.Main).launch {
+            val success = StreamStore.get(ctx).mutateAndAwait(change)
+            Toast.makeText(ctx, if (success) successMessage else "Changes could not be saved", Toast.LENGTH_SHORT).show()
         }
-        val field = TextInputLayout(context).apply {
-            boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
-            this.hint = hint
-        }
-        val input = TextInputEditText(field.context).apply {
-            inputType = if (range == null) InputType.TYPE_CLASS_TEXT else InputType.TYPE_CLASS_NUMBER
-            setSingleLine(true)
-            setText(initial)
-            selectAll()
-        }
-        // TextInputLayout transfers these params to its internal frame in a LinearLayout.
-        field.addView(input, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        wrapper.addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        MaterialAlertDialogBuilder(context)
-            .setTitle(preference.label)
-            .setView(wrapper)
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Save", null)
-            .show().also { dialog ->
-                dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
-                    val value = input.text?.toString()?.trim().orEmpty()
-                    if (range != null && value.toIntOrNull()?.let { it in range } != true) {
-                        field.error = "${range.first}–${range.last} seconds"
-                    } else {
-                        apply(value)
-                        dialog.dismiss()
-                    }
-                }
-            }
     }
 
-    private fun numberSetting(preference: SettingsPreference, value: Int, range: IntRange, apply: (Int) -> Unit) {
-        textSetting(preference, (value / 1000).toString(), "Seconds", range) { apply(it.toInt() * 1000) }
-    }
-
-    private fun fileOperation(block: (Context) -> Unit) {
+    private fun fileOperation(block: suspend (Context) -> Unit) {
         val context = requireContext().applicationContext
-        lifecycleScope.launch {
+        CoroutineScope(Dispatchers.Main).launch {
             val success = withContext(Dispatchers.IO) { runCatching { block(context) }.isSuccess }
             Toast.makeText(context, if (success) "Done" else "Backup could not be processed", Toast.LENGTH_SHORT).show()
         }

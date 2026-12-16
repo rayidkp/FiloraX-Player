@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,7 +27,7 @@ class StreamStore private constructor(context: Context) {
     private class BackgroundWrite(val enabled: Boolean)
     private data class Edit(
         val transform: (LibraryState) -> LibraryState,
-        val settled: () -> Unit = {},
+        val settled: (Boolean) -> Unit = {},
     )
     private val edits = Channel<Edit>(Channel.UNLIMITED)
     private val pendingBackground = MutableStateFlow<BackgroundWrite?>(null)
@@ -41,18 +42,28 @@ class StreamStore private constructor(context: Context) {
             stateMutable.value = initial?.let { runCatching { StreamJson.decode(it) }.getOrNull() } ?: migrate()
             readyMutable.value = true
             for (change in edits) {
+                var committed = false
                 try {
                     val updated = runCatching { change.transform(stateMutable.value) }.getOrNull() ?: continue
-                    if (updated == stateMutable.value) continue
+                    if (updated == stateMutable.value) {
+                        committed = true
+                        continue
+                    }
                     runCatching { app.streamData.edit { it[key] = StreamJson.encode(updated) } }
-                        .onSuccess { stateMutable.value = updated }
+                        .onSuccess { stateMutable.value = updated; committed = true }
                 } finally {
-                    change.settled()
+                    change.settled(committed)
                 }
             }
         }
     }
     fun mutate(transform: (LibraryState) -> LibraryState) { edits.trySend(Edit(transform)) }
+
+    suspend fun mutateAndAwait(transform: (LibraryState) -> LibraryState): Boolean {
+        val committed = CompletableDeferred<Boolean>()
+        if (edits.trySend(Edit(transform) { committed.complete(it) }).isFailure) return false
+        return committed.await()
+    }
 
     @Synchronized
     fun toggleBackgroundPlayback(): Boolean {
@@ -66,7 +77,7 @@ class StreamStore private constructor(context: Context) {
             // An earlier edit must not clear a newer button press.
             settled = { pendingBackground.compareAndSet(write, null) },
         )
-        if (edits.trySend(edit).isFailure) edit.settled()
+        if (edits.trySend(edit).isFailure) edit.settled(false)
         return backgroundPlaybackEnabled
     }
     fun recordPlayback(entry: StreamEntry, positionMs: Long, markPlayed: Boolean = false) {

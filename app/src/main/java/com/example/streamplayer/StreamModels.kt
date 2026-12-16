@@ -38,19 +38,13 @@ internal val legacyDefaultHiddenShortcuts = setOf(
     "queue", "speed", "aspect", "repeat", "pip", "mute", "rotate", "audio_effects", "shuffle",
 )
 internal val playerPaletteLabels = linkedMapOf(
-    "classic" to "Classic", "dynamic" to "Wallpaper", "ocean" to "Ocean",
+    "classic" to "Classic", "dynamic" to "Dynamic Color", "ocean" to "Ocean",
     "forest" to "Forest", "lavender" to "Lavender",
 )
 
 data class AppSettings(
     val theme: String = "dark",
-    val defaultUserAgent: String = "Default",
-    val customUserAgent: String = "",
-    val bufferMs: Int = 30_000,
-    val timeoutMs: Int = 15_000,
-    val decoder: String = "auto",
     val autoplayNext: Boolean = true,
-    val resumePlayback: Boolean = true,
     val backgroundPlay: Boolean = false,
     val subtitleLanguage: String = "",
     val subtitlePreferences: SubtitlePreferences = SubtitlePreferences(),
@@ -59,18 +53,12 @@ data class AppSettings(
     val palette: String = "classic",
     val highContrastDark: Boolean = false,
     val hiddenPlayerShortcuts: Set<String> = defaultHiddenPlayerShortcuts,
-    val materialYouControls: Boolean = true,
-    val controllerTimeoutSeconds: Int = 4,
     val playerInteraction: PlayerInteractionSettings = PlayerInteractionSettings(),
-    val resumeMode: String = if (resumePlayback) "ask" else "never",
+    val resumeMode: String = "ask",
     val defaultPlaybackSpeed: Float = 1f,
     val autoPip: Boolean = false,
-    val rememberBrightness: Boolean = false,
     val rememberTracks: Boolean = false,
     val playerOrientation: String = "video",
-    val requireAudioFocus: Boolean = true,
-    val pauseOnDisconnect: Boolean = true,
-    val systemVolumePanelOnHeadset: Boolean = false,
     val volumeBoostEnabled: Boolean = false,
     val localView: String = "folders",
     val localLayout: String = "list",
@@ -79,11 +67,8 @@ data class AppSettings(
     val localExcludedFolders: Set<String> = emptySet(),
     val localGenerateThumbnails: Boolean = true,
     val localLastPlayed: Boolean = true,
-    val localNewMediaDays: Int = 0,
     val localWatchHistory: Boolean = true,
     val networkWatchHistory: Boolean = true,
-    val localThumbnailMode: String = "position",
-    val localThumbnailPositionPercent: Int = 25,
 )
 data class LibraryState(
     val settings: AppSettings = AppSettings(),

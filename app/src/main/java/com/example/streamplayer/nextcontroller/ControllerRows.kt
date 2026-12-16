@@ -47,12 +47,12 @@ internal data class RowAction(
 
 @Composable
 internal fun ControllerTheme(
-    accent: Int, materialControls: Boolean, hitRegions: ControllerHitRegions,
+    accent: Int, hitRegions: ControllerHitRegions,
     content: @Composable () -> Unit,
 ) {
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(accent))) {
         CompositionLocalProvider(
-            LocalUseMaterialYouControls provides materialControls,
+            LocalUseMaterialYouControls provides true,
             LocalControllerHitRegions provides hitRegions,
         ) { content() }
     }
@@ -102,13 +102,8 @@ internal fun ControlsMiddleView(previous: RowAction, play: RowAction, next: RowA
 
 // Adapted from the action row in ControlsBottomView.kt; the seekbar above remains FiloraX-native.
 @Composable
-internal fun ControlsBottomActions(actions: List<RowAction>, alignment: String) {
-    val position = when (alignment) {
-        "center" -> Alignment.Center
-        "right" -> Alignment.CenterEnd
-        else -> Alignment.CenterStart
-    }
-    Box(Modifier.fillMaxWidth(), contentAlignment = position) {
+internal fun ControlsBottomActions(actions: List<RowAction>) {
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically,

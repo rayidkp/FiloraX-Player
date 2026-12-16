@@ -15,6 +15,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.text.InputType
@@ -55,7 +56,7 @@ class LocalFragment : Fragment() {
         val resolution: String = "",
         val members: List<Row>? = null,
         val folder: String = "",
-        val addedAtMs: Long = 0,
+        val storageFolder: LibraryFolderKey? = null,
     )
     private var query = ""
     private var directory = ""
@@ -149,7 +150,7 @@ class LocalFragment : Fragment() {
             syncSelection()
         }
         addButton = button("Add to playlist") {
-            val entries = files.filter { it.item.url in picked }.map { it.item }
+            val entries = includedFiles(store.state.value.settings).filter { it.item.url in picked }.map { it.item }
             if (entries.isNotEmpty()) host.addToPlaylist(entries)
         }
         selectionBar = LinearLayout(c).apply {
@@ -342,7 +343,17 @@ class LocalFragment : Fragment() {
         super.onDestroyView()
     }
 
-    internal fun isLibraryVideo(url: String): Boolean = files.any { it.video && it.item.url == url }
+    internal fun isLibraryVideo(url: String): Boolean =
+        includedFiles(store.state.value.settings).any { it.video && it.item.url == url }
+
+    private fun includedFiles(settings: AppSettings): List<Row> {
+        val exclusions = settings.localExcludedFolders.mapNotNull(LibraryFolderKey::parse)
+        if (exclusions.isEmpty()) return files
+        return files.filter { row ->
+            val folder = row.storageFolder
+            folder == null || exclusions.none { it.contains(folder) }
+        }
+    }
 
     internal val openFolderTitle: String?
         get() = directory.trimEnd('/').substringAfterLast('/').takeIf(String::isNotBlank)
@@ -458,12 +469,9 @@ class LocalFragment : Fragment() {
         renderPending = false
         val state = store.state.value
         val settings = state.settings
-        val excluded = settings.localExcludedFolders.map { it.trim('/').lowercase(Locale.ROOT) }.filter(String::isNotEmpty)
-        val filtered = files.filter {
-            val path = it.path.trim('/').lowercase(Locale.ROOT)
-            excluded.none { blocked -> path == blocked || path.startsWith("$blocked/") || (Build.VERSION.SDK_INT < 29 && (path.endsWith("/$blocked") || path.contains("/$blocked/"))) } &&
-                (query.isBlank() || (it.item.title.contains(query, true) || it.path.contains(query, true)) &&
-                    (directory.isBlank() || it.path.startsWith(directory)))
+        val filtered = includedFiles(settings).filter {
+            query.isBlank() || (it.item.title.contains(query, true) || it.path.contains(query, true)) &&
+                (directory.isBlank() || it.path.startsWith(directory))
         }
         val comparator = when (settings.localSort) {
             "duration" -> compareBy<Row> { it.duration }
@@ -471,7 +479,7 @@ class LocalFragment : Fragment() {
             "size" -> compareBy<Row> { it.bytes }
             "location" -> compareBy<Row> { it.path.lowercase(Locale.ROOT) }
             else -> compareBy<Row> { it.item.title.lowercase(Locale.ROOT) }
-        }.thenBy { it.item.title.lowercase(Locale.ROOT) }
+        }.thenBy { it.item.title.lowercase(Locale.ROOT) }.thenBy { it.item.url }
         val order = if (settings.localDescending) comparator.reversed() else comparator
         val visibleFiles = filtered.sortedWith(order)
         val items = when {
@@ -487,6 +495,7 @@ class LocalFragment : Fragment() {
         val updateRows = a.items != items || a.renderedSettings != settings ||
             a.renderedHistory != state.history || a.renderedDirectory != directory
         a.items = items
+        a.updateLastLocal(state.history, includedFiles(settings))
         a.renderedSettings = settings
         a.renderedHistory = state.history
         a.renderedDirectory = directory
@@ -528,8 +537,8 @@ class LocalFragment : Fragment() {
 
     private fun scan(c: Context, base: Uri, video: Boolean): List<Row> = runCatching {
         val pathColumn = if (Build.VERSION.SDK_INT >= 29) "relative_path" else "_data"
-        val cols = if (video) arrayOf("_id", "_display_name", "duration", "date_modified", "_size", pathColumn, "width", "height", "date_added")
-            else arrayOf("_id", "_display_name", "duration", "date_modified", "_size", pathColumn, "date_added")
+        val cols = arrayOf("_id", "_display_name", "duration", "date_modified", "_size", pathColumn,
+            "width", "height") + if (Build.VERSION.SDK_INT >= 29) arrayOf("volume_name") else emptyArray<String>()
         val results = mutableListOf<Row>()
         c.contentResolver.query(base, cols, null, null, null)?.use { cur ->
             while (cur.moveToNext()) {
@@ -539,7 +548,9 @@ class LocalFragment : Fragment() {
                     cur.getString(5).orEmpty().let { if (Build.VERSION.SDK_INT >= 29) it.trim('/') + "/" else it.substringBeforeLast('/', "").trim('/') + "/" },
                     cur.getLong(4),
                     if (video && cur.getInt(6) > 0 && cur.getInt(7) > 0) "${cur.getInt(6)}×${cur.getInt(7)}" else "",
-                    addedAtMs = cur.getLong(if (video) 8 else 6) * 1_000L))
+                    storageFolder = if (Build.VERSION.SDK_INT >= 29)
+                        LibraryFolderKey.relative(cur.getString(8), cur.getString(5).orEmpty())
+                    else LibraryFolderKey.absoluteFile(cur.getString(5).orEmpty())))
             }
         }
         results
@@ -570,7 +581,22 @@ class LocalFragment : Fragment() {
                 duration to date
             } finally { m.release() }
         }.getOrDefault(0L to 0L)
-        return Row(entry.copy(title = entry.title.ifBlank { name ?: uri.lastPathSegment ?: "Media" }), meta.first, meta.second, video || resolution.isNotEmpty(), "Picked files/", bytes, resolution)
+        val folder = when {
+            uri.scheme == "file" -> LibraryFolderKey.absoluteFile(uri.path.orEmpty())
+            uri.authority == "com.android.externalstorage.documents" ->
+                runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull()?.let(LibraryFolderKey::externalDocumentFile)
+            Build.VERSION.SDK_INT >= 31 -> runCatching {
+                val media = if (uri.authority == "media") uri else MediaStore.getMediaUri(c, uri)
+                media?.let { mapped ->
+                    c.contentResolver.query(mapped, arrayOf("volume_name", "relative_path"), null, null, null)?.use {
+                        if (it.moveToFirst()) LibraryFolderKey.relative(it.getString(0), it.getString(1).orEmpty()) else null
+                    }
+                }
+            }.getOrNull()
+            else -> null
+        }
+        return Row(entry.copy(title = entry.title.ifBlank { name ?: uri.lastPathSegment ?: "Media" }),
+            meta.first, meta.second, video || resolution.isNotEmpty(), "Picked files/", bytes, resolution, storageFolder = folder)
     }
 
     private fun hasVideoAccess(context: Context): Boolean = when {
@@ -594,6 +620,11 @@ class LocalFragment : Fragment() {
         var renderedSettings: AppSettings? = null
         var renderedHistory = store.state.value.history
         var renderedDirectory = ""
+        private var lastLocalUrl: String? = null
+        fun updateLastLocal(history: List<HistoryEntry>, visible: List<Row>) {
+            val eligible = visible.mapTo(HashSet()) { it.item.url }
+            lastLocalUrl = history.firstOrNull { it.entry.url in eligible }?.entry?.url
+        }
         private val fallbackVideo = android.R.drawable.ic_media_play
         private val fallbackAudio = android.R.drawable.ic_lock_silent_mode_off
 
@@ -617,26 +648,23 @@ class LocalFragment : Fragment() {
             holder.layout(directory.isEmpty() && settings.localLayout == "grid", folder, detail)
             val fields = settings.localFields
             val history = store.state.value.history.firstOrNull { it.entry.url == row.item.url }
-            val last = store.state.value.history.firstOrNull()?.entry?.url == row.item.url
+            val last = row.item.url == lastLocalUrl
             val ext = row.item.title.substringAfterLast('.', "")
             holder.duration.text = buildList {
-                if (!detail && row.members == null && "duration" in fields) add(durationText)
+                if ((!detail || "thumbnail" !in fields) && row.members == null && "duration" in fields) add(durationText)
                 if (!detail && row.members == null && "size" in fields && row.bytes > 0) add(android.text.format.Formatter.formatShortFileSize(context, row.bytes))
                 if ("extension" in fields && row.members == null && ext.isNotEmpty()) add(ext.uppercase(Locale.ROOT))
                 if ("path" in fields && row.path.isNotEmpty()) add(row.path.trimEnd('/'))
                 if (!detail && "resolution" in fields && row.resolution.isNotEmpty()) add(row.resolution)
-                if (!detail && "playedProgress" in fields && history != null && row.duration > 0)
+                if ((!detail || "thumbnail" !in fields) && "playedProgress" in fields && history != null && row.duration > 0)
                     add("${((history.positionMs.toDouble() / row.duration) * 100).toInt().coerceIn(0, 100)}% played")
                 if (last && settings.localLastPlayed) add("Last played")
-                if (row.members == null && row.addedAtMs > 0 && settings.localNewMediaDays > 0 &&
-                    System.currentTimeMillis() - row.addedAtMs in 0L..(settings.localNewMediaDays * 86_400_000L)
-                ) add("New")
             }.joinToString(" · ")
             holder.duration.visibility = if (holder.duration.text.isBlank()) View.GONE else View.VISIBLE
             holder.folderDuration.text = durationText
             holder.folderDuration.visibility = if (seconds > 0 &&
-                (detail || folder && "folderDuration" in fields)) View.VISIBLE else View.GONE
-            holder.playedProgress.visibility = if (detail && history != null && history.positionMs > 0 && row.duration > 0) View.VISIBLE else View.GONE
+                (detail && "duration" in fields || folder && "folderDuration" in fields)) View.VISIBLE else View.GONE
+            holder.playedProgress.visibility = if (detail && "playedProgress" in fields && history != null && history.positionMs > 0 && row.duration > 0) View.VISIBLE else View.GONE
             holder.playedProgress.progress = if (history != null && row.duration > 0)
                 ((history.positionMs.toDouble() / row.duration) * 1000).toInt().coerceIn(0, 1000) else 0
             holder.folderStats(buildList {
@@ -645,8 +673,8 @@ class LocalFragment : Fragment() {
                     add("${row.members.size} $noun" + if (row.members.size == 1) "" else "s")
                     if (row.bytes > 0) add(android.text.format.Formatter.formatShortFileSize(context, row.bytes))
                 } else if (detail) {
-                    if (row.bytes > 0) add(android.text.format.Formatter.formatShortFileSize(context, row.bytes))
-                    if (row.resolution.isNotBlank()) add(row.resolution)
+                    if ("size" in fields && row.bytes > 0) add(android.text.format.Formatter.formatShortFileSize(context, row.bytes))
+                    if ("resolution" in fields && row.resolution.isNotBlank()) add(row.resolution)
                 }
             })
             holder.check.visibility = if (selecting) View.VISIBLE else View.GONE
@@ -659,7 +687,8 @@ class LocalFragment : Fragment() {
             val binding = Any()
             holder.thumbnail.tag = binding
             holder.thumbnailJob?.cancel()
-            val thumbnail = detail || row.members != null || "thumbnail" in fields
+            val thumbnail = row.members != null || "thumbnail" in fields
+            holder.setArtVisible(thumbnail)
             holder.thumbnail.visibility = if (thumbnail) View.VISIBLE else View.GONE
             holder.thumbnail.setImageResource(if (row.members != null) R.drawable.ic_local_folder_tile else if (row.video) fallbackVideo else fallbackAudio)
             holder.thumbnail.scaleType = if (folder) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_INSIDE
@@ -670,7 +699,7 @@ class LocalFragment : Fragment() {
                 holder.whenThumbnailLaidOut { width, height ->
                     if (holder.thumbnail.tag !== binding || width < 1 || height < 1) return@whenThumbnailLaidOut
                     val target = ThumbnailSizing.target(width, height)
-                    val key = "$url:${row.date}:${settings.localThumbnailMode}:${settings.localThumbnailPositionPercent}:${target.width}x${target.height}"
+                    val key = "$url:${row.date}:smart:${target.width}x${target.height}"
                     val generation = LocalThumbnailCache.generation()
                     val cached = LocalThumbnailCache.get(key, generation)
                     if (cached != null) {
@@ -679,7 +708,7 @@ class LocalFragment : Fragment() {
                         val scope = viewLifecycleOwnerLiveData.value?.lifecycleScope ?: return@whenThumbnailLaidOut
                         holder.thumbnailJob = scope.launch {
                             val result = LocalThumbnailDecoder.load(context.applicationContext, Uri.parse(url),
-                                row.duration, settings.localThumbnailMode, settings.localThumbnailPositionPercent, target)
+                                row.duration, target)
                                 ?: return@launch
                             if (LocalThumbnailCache.put(key, result, generation)) {
                                 if (holder.thumbnail.tag === binding) holder.displayBitmap(result)
@@ -824,6 +853,10 @@ class LocalFragment : Fragment() {
             title.ellipsize = if (detail) TextUtils.TruncateAt.END else null
             title.textSize = if (folder) 17f else 16f
             title.typeface = Typeface.create(if (folder) "sans-serif" else "sans-serif-medium", Typeface.NORMAL)
+        }
+
+        fun setArtVisible(visible: Boolean) {
+            art.visibility = if (visible) View.VISIBLE else View.GONE
         }
 
         fun whenThumbnailLaidOut(block: (Int, Int) -> Unit) {
