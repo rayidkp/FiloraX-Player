@@ -48,6 +48,7 @@ class MainActivity : AppCompatActivity() {
                 if (className == "com.example.streamplayer.SamplesFragment") LocalFragment()
                 else super.instantiate(classLoader, className)
         }
+        if (store.ready.value) delegate.localNightMode = appearanceNightMode(store.state.value.settings)
         super.onCreate(savedInstanceState)
         appliedPalette = StreamPalette.effective(store.state.value.settings.palette)
         appliedHighContrast = store.state.value.settings.highContrastDark
@@ -56,6 +57,12 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_shell)
         nav = findViewById(R.id.bottom_nav)
         StreamPalette.applyChrome(this, nav)
+        if (usesBlackShell()) {
+            val content = findViewById<android.view.ViewGroup>(android.R.id.content)
+            content.getChildAt(0)?.setBackgroundColor(android.graphics.Color.BLACK)
+            window.statusBarColor = android.graphics.Color.BLACK
+            window.navigationBarColor = android.graphics.Color.BLACK
+        }
         val firstFrame = window.decorView.viewTreeObserver
         firstFrame.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
@@ -158,6 +165,7 @@ class MainActivity : AppCompatActivity() {
     private fun updateAppearance(settings: AppSettings) {
         val mode = appearanceNightMode(settings)
         if (AppCompatDelegate.getDefaultNightMode() != mode) AppCompatDelegate.setDefaultNightMode(mode)
+        if (delegate.localNightMode != mode) delegate.localNightMode = mode
         window.decorView.postInvalidateOnAnimation()
         if (needsPaletteUpdate(settings) && !paletteRecreationPosted) {
             paletteRecreationPosted = true
@@ -177,6 +185,9 @@ class MainActivity : AppCompatActivity() {
         "system" -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
         else -> AppCompatDelegate.MODE_NIGHT_YES
     }
+
+    private fun usesBlackShell(): Boolean = appliedHighContrast &&
+        appliedNightConfig == Configuration.UI_MODE_NIGHT_YES
 
     private fun needsPaletteUpdate(settings: AppSettings): Boolean =
         StreamPalette.effective(settings.palette) != appliedPalette || settings.highContrastDark != appliedHighContrast ||
@@ -240,7 +251,8 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.library_play).isVisible = home && openFolder == null
         findViewById<View>(R.id.tab_dock_container).apply {
             isVisible = !settings && !locked && openFolder == null
-            val surface = MaterialColors.getColor(this, if (home) MaterialR.attr.colorSurfaceContainerLowest else MaterialR.attr.colorSurface)
+            val surface = if (usesBlackShell()) android.graphics.Color.BLACK else
+                MaterialColors.getColor(this, if (home) MaterialR.attr.colorSurfaceContainerLowest else MaterialR.attr.colorSurface)
             setBackgroundColor(surface)
             window.navigationBarColor = surface
             WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars =

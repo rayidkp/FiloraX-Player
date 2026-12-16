@@ -104,8 +104,10 @@ class SettingsRestartAuditTest {
             eventually("Restored AMOLED applies a true-black surface after cold start") {
                 var black = false
                 activity.onActivity { host ->
-                    black = MaterialColors.getColor(host.window.decorView, MaterialR.attr.colorSurface) == Color.BLACK &&
-                        host.window.statusBarColor == Color.BLACK && host.window.navigationBarColor == Color.BLACK
+                    val shell = host.findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
+                    val surface = (shell.background as? android.graphics.drawable.ColorDrawable)?.color
+                    black = surface == Color.BLACK && host.window.statusBarColor == Color.BLACK &&
+                        host.window.navigationBarColor == Color.BLACK
                 }
                 black && hasNightMode(activity, Configuration.UI_MODE_NIGHT_YES)
             }

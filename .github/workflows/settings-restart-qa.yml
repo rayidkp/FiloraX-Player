@@ -2,7 +2,7 @@ name: Settings process restart QA
 on:
   workflow_dispatch:
   push:
-    branches: ['streamplayer-v1.12-settings-test']
+    branches: ['streamplayer-v1.13-stream-test']
 permissions:
   contents: read
 jobs:
