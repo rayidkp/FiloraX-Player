@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   workflow_call:
   push:
-    branches: ['streamplayer-v1.*', '!streamplayer-v1.14-player-test', '!streamplayer-v1.15-player-test', '!streamplayer-v1.16-player-test',  '!streamplayer-v1.17-player-test', '!streamplayer-v1.18-player-test', '!streamplayer-v1.19-player-test']
+    branches: ['streamplayer-v1.*', '!streamplayer-v1.14-player-test', '!streamplayer-v1.15-player-test', '!streamplayer-v1.16-player-test',  '!streamplayer-v1.17-player-test', '!streamplayer-v1.18-player-test', '!streamplayer-v1.19-player-test', '!streamplayer-v1.20-player-test']
 permissions:
   contents: read
 jobs:
@@ -102,14 +102,14 @@ jobs:
           "$adb" logcat -d -t 6000 > app/build/outputs/androidTest-results/streaming-logcat.txt || true
           "$adb" pull "/sdcard/Android/data/com.filorax.player/files/streaming-network-failure.png" app/build/outputs/androidTest-results/ || true
           "$adb" shell am force-stop com.filorax.player
-          "$adb" shell am instrument -w -r -e class com.example.streamplayer.UpstreamPlaybackTest,com.example.streamplayer.HomeLibraryFirstLaunchTest#freshHomePromptsAndShowsActualFolderWithoutScanStrip,com.example.streamplayer.AppearanceRegressionTest,com.example.streamplayer.LibraryNavigationTest,com.example.streamplayer.LockedFolderTest,com.example.streamplayer.PlaybackFilenameTest com.filorax.player.test/androidx.test.runner.AndroidJUnitRunner \
+          "$adb" shell am instrument -w -r -e class com.example.streamplayer.UpstreamPlaybackTest,com.example.streamplayer.HomeLibraryFirstLaunchTest#freshHomePromptsAndShowsActualFolderWithoutScanStrip,com.example.streamplayer.AppearanceRegressionTest,com.example.streamplayer.LibraryNavigationTest,com.example.streamplayer.LockedFolderTest,com.example.streamplayer.PlaybackFilenameTest,com.example.streamplayer.LocalRowRenderingTest#portraitLongMkvFilenameHasVisibleGlyphsWithoutBadgesInFolderAndGrid com.filorax.player.test/androidx.test.runner.AndroidJUnitRunner \
             | tee app/build/outputs/androidTest-results/instrumentation.txt
-          for screenshot in controller-portrait controller-landscape library-local library-playlist library-first-launch library-folders library-folder-detail gesture-brightness gesture-landscape gesture-volume gesture-seek; do
+          for screenshot in controller-portrait controller-landscape library-local library-playlist library-first-launch library-folders library-folder-detail local-portrait-default-title local-portrait-large-title gesture-brightness gesture-landscape gesture-volume gesture-seek; do
             "$adb" pull "/sdcard/Android/data/com.filorax.player/files/$screenshot.png" app/build/outputs/androidTest-results/ || true
           done
           "$adb" logcat -d -t 1500 > app/build/outputs/androidTest-results/logcat.txt || true
           grep -E '^OK \(1 test\)' app/build/outputs/androidTest-results/streaming-instrumentation.txt
-          grep -E '^OK \(8 tests\)' app/build/outputs/androidTest-results/instrumentation.txt
+          grep -E '^OK \(9 tests\)' app/build/outputs/androidTest-results/instrumentation.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

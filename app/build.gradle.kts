@@ -16,14 +16,14 @@ android {
         version = release(37) { minorApiLevel = 0 }
     }
     defaultConfig {
-        applicationId = if (filoraxPreview) "com.filorax.player.v119test" else "com.filorax.player"
-        manifestPlaceholders["filoraxLabel"] = if (filoraxPreview) "FiloraX Test" else "@string/app_name"
+        applicationId = if (filoraxPreview) "com.filorax.player.v120test" else "com.filorax.player"
+        manifestPlaceholders["filoraxLabel"] = if (filoraxPreview) "FiloraX Test 1.20" else "@string/app_name"
         if (filoraxArm64Preview) ndk { abiFilters += "arm64-v8a" }
         minSdk = 24
         targetSdk = 34
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 23
-        versionName = "1.19"
+        versionCode = 24
+        versionName = "1.20"
     }
     packaging {
         resources.excludes.addAll(setOf("META-INF/AL2.0", "META-INF/LGPL2.1"))

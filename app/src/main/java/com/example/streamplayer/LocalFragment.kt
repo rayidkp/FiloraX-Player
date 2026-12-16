@@ -11,39 +11,33 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
-import android.graphics.Bitmap
 import android.graphics.Typeface
-import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.text.InputType
-import android.text.TextUtils
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewConfiguration
 import android.widget.*
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.core.content.ContextCompat
-import androidx.core.view.doOnLayout
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.button.MaterialButton
-import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.google.android.material.R as MaterialR
@@ -52,6 +46,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
+import dev.anilbeesetti.nextplayer.core.model.ApplicationPreferences
+import dev.anilbeesetti.nextplayer.core.model.Folder
+import dev.anilbeesetti.nextplayer.core.model.MediaLayoutMode
+import dev.anilbeesetti.nextplayer.core.model.Video
+import java.util.Date
 import java.util.Locale
 
 class LocalFragment : Fragment() {
@@ -69,7 +68,12 @@ class LocalFragment : Fragment() {
     )
     private var query = ""
     private var directory = ""
-    private lateinit var grid: GridView
+    private val presentation = mutableStateOf<LocalLibraryPresentation?>(null)
+    private var libraryReady = false
+    private var visibleRows = emptyList<Row>()
+    private var pullRefreshing = false
+    internal var completedPullRefreshes = 0
+        private set
     private lateinit var location: TextView
     private var files = emptyList<Row>()
     private var heldSettings: AppSettings? = null
@@ -77,7 +81,6 @@ class LocalFragment : Fragment() {
     private val host get() = requireActivity() as MainActivity
     private val picked = mutableSetOf<String>()
     private var selecting = false
-    private var adapter: Rows? = null
     private var reload: Job? = null
     private var libraryBack: OnBackPressedCallback? = null
     private lateinit var selectionChrome: LocalSelectionChrome
@@ -87,8 +90,6 @@ class LocalFragment : Fragment() {
     private lateinit var folderPlay: FloatingActionButton
     private lateinit var accessButton: MaterialButton
     private var loading = true
-    private var libraryTouchActive = false
-    private var renderPending = false
 
     private data class PendingRename(val url: String, val name: String)
     private var pendingRename: PendingRename? = null
@@ -186,115 +187,20 @@ class LocalFragment : Fragment() {
             setOnClickListener { backUp() }
         }
         surface.addView(location)
-        val rows = Rows(c)
-        adapter = rows
-        grid = object : GridView(c) {
-            private var touchSequence = 0
-            private val slop = ViewConfiguration.get(c).scaledTouchSlop
-            private val bounds = Rect()
-            private var pressedCard: MaterialCardView? = null
-            private var downX = 0f
-            private var downY = 0f
-            private var pendingHold: Runnable? = null
-            private var consumedHold = false
-
-            private fun endFeedback() {
-                pendingHold?.let { removeCallbacks(it) }
-                pendingHold = null
-                pressedCard?.isPressed = false
-                pressedCard = null
-            }
-
-            private fun cancelChildPress(downTime: Long, inputSource: Int) {
-                val cancel = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(),
-                    MotionEvent.ACTION_CANCEL, downX, downY, 0).apply { source = inputSource }
-                try { super.dispatchTouchEvent(cancel) } finally { cancel.recycle() }
-            }
-
-            override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-                val action = event.actionMasked
-                if (action == MotionEvent.ACTION_DOWN) {
-                    endFeedback()
-                    consumedHold = false
-                    touchSequence++
-                    libraryTouchActive = true
-                    downX = event.x
-                    downY = event.y
-                    val index = pointToPosition(downX.toInt(), downY.toInt()) - firstVisiblePosition
-                    val row = if (index in 0 until childCount) getChildAt(index) else null
-                    val card = (row?.tag as? Holder)?.card
-                    if (row != null && card != null) {
-                        card.getDrawingRect(bounds)
-                        offsetDescendantRectToMyCoords(card, bounds)
-                        pressedCard = card
-                        card.drawableHotspotChanged(
-                            (downX - bounds.left).coerceIn(0f, card.width.toFloat()),
-                            (downY - bounds.top).coerceIn(0f, card.height.toFloat()),
-                        )
-                        card.isPressed = true
-                        if (row.isLongClickable) {
-                            val start = event.downTime
-                            val source = event.source
-                            val sequence = touchSequence
-                            val hold = Runnable {
-                                if (touchSequence != sequence || pressedCard !== card || row.parent !== this ||
-                                    this@LocalFragment.adapter !== rows) return@Runnable
-                                // The grid owns row press feedback and stationary holds. Cancel the underlying
-                                // child gesture so lifting after selection cannot replay its ordinary click.
-                                cancelChildPress(start, source)
-                                consumedHold = true
-                                pendingHold = null
-                                row.performLongClick()
-                            }
-                            pendingHold = hold
-                            postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
-                        }
-                    }
-                } else if (action == MotionEvent.ACTION_MOVE) {
-                    val dx = event.x - downX
-                    val dy = event.y - downY
-                    if (dx * dx + dy * dy > slop * slop) endFeedback()
-                } else if (action == MotionEvent.ACTION_POINTER_DOWN ||
-                    action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                    endFeedback()
+        val content = FrameLayout(c)
+        val mediaList = ComposeView(c).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                presentation.value?.let { state ->
+                    LocalLibraryContent(
+                        host = this, state = state, onRefresh = ::pullToRefresh,
+                        onOpen = { key -> visibleRows.firstOrNull { it.item.id == key }?.let(::activateRow) },
+                        onSelect = { key -> visibleRows.firstOrNull { it.item.id == key }?.let(::selectRow) },
+                    )
                 }
-                val handled = if (consumedHold) true else super.dispatchTouchEvent(event)
-                if (!handled && action == MotionEvent.ACTION_DOWN) endFeedback()
-                if ((!handled && action == MotionEvent.ACTION_DOWN) ||
-                    action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                    val sequence = touchSequence
-                    // Let any framework click finish before a deferred refresh can replace the row.
-                    postDelayed({
-                        if (sequence == touchSequence && this@LocalFragment.adapter === rows) {
-                            libraryTouchActive = false
-                            if (renderPending) render()
-                        }
-                    }, ViewConfiguration.getPressedStateDuration().toLong() + 16L)
-                }
-                return handled
-            }
-
-            override fun onDetachedFromWindow() {
-                endFeedback()
-                super.onDetachedFromWindow()
-            }
-        }.apply {
-            this.adapter = rows
-            numColumns = 1
-            horizontalSpacing = dp(8)
-            stretchMode = GridView.STRETCH_COLUMN_WIDTH
-            setSelector(android.R.color.transparent)
-            clipToPadding = false
-            setPadding(0, 0, 0, dp(20))
-            isVerticalScrollBarEnabled = false
-            // Keep AdapterView's activation path for keyboard and accessibility events.
-            setOnItemClickListener { _, _, i, _ -> rows.items.getOrNull(i)?.let { activateRow(rows, it) } }
-            setOnItemLongClickListener { _, _, i, _ ->
-                rows.items.getOrNull(i)?.let(::selectRow) ?: false
             }
         }
-        val content = FrameLayout(c)
-        content.addView(grid, FrameLayout.LayoutParams(-1, -1))
+        content.addView(mediaList, FrameLayout.LayoutParams(-1, -1))
         folderPlay = FloatingActionButton(c).apply {
             contentDescription = "Play folder"
             setImageResource(R.drawable.ic_play)
@@ -335,11 +241,11 @@ class LocalFragment : Fragment() {
         surface.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
         box.addView(surface, LinearLayout.LayoutParams(-1, 0, 1f))
         box.addView(selectionChrome.bottom, LinearLayout.LayoutParams(-1, -2))
+        libraryReady = true
         return box
     }
 
-    private fun activateRow(rows: Rows, row: Row) {
-        if (adapter !== rows) return
+    private fun activateRow(row: Row) {
         if (row.members != null && !selecting) {
             directory = row.folder
             render()
@@ -349,14 +255,14 @@ class LocalFragment : Fragment() {
             if (picked.containsAll(ids)) picked.removeAll(ids) else picked.addAll(ids)
             syncSelection()
         } else {
-            val queue = rows.items.filter { it.members == null }.map { it.item }
+            val queue = visibleRows.filter { it.members == null }.map { it.item }
             val start = queue.indexOfFirst { it.url == row.item.url }
             if (start >= 0) host.playEntries(queue, startIndex = start)
         }
     }
 
     private fun selectableVideos(): List<Row> {
-        val candidates = adapter?.items.orEmpty().flatMap { it.members ?: listOf(it) }
+        val candidates = visibleRows.flatMap { it.members ?: listOf(it) }
         val allowed = includedFiles(store.state.value.settings).mapTo(HashSet()) { it.item.url }
         return candidates.filter { it.video && it.item.url in allowed && ordinaryUri(it.item.url) != null }
             .distinctBy { it.item.url }
@@ -542,7 +448,7 @@ class LocalFragment : Fragment() {
         libraryBack = object : OnBackPressedCallback(false) {
             override fun handleOnBackPressed() { backUp() }
         }.also { requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, it) }
-        syncSelection()
+        render()
         val mediaChanges = LocalMediaChanges.observe(requireContext())
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -572,9 +478,10 @@ class LocalFragment : Fragment() {
     override fun onDestroyView() {
         reload?.cancel()
         reload = null
-        adapter = null
-        libraryTouchActive = false
-        renderPending = false
+        libraryReady = false
+        pullRefreshing = false
+        visibleRows = emptyList()
+        presentation.value = null
         libraryBack = null
         (activity as? MainActivity)?.updateLibraryFolder(null)
         super.onDestroyView()
@@ -603,7 +510,7 @@ class LocalFragment : Fragment() {
 
     internal fun playOpenFolder(): Boolean {
         if (directory.isEmpty()) return false
-        val queue = adapter?.items.orEmpty().filter { it.members == null }.map { it.item }
+        val queue = visibleRows.filter { it.members == null }.map { it.item }
         if (queue.isEmpty()) return false
         host.playEntries(queue, startIndex = 0)
         return true
@@ -622,8 +529,8 @@ class LocalFragment : Fragment() {
         render()
     }
 
-    private fun syncSelection(updateRows: Boolean = true) {
-        if (adapter == null) return
+    private fun syncSelection() {
+        if (!libraryReady) return
         libraryBack?.isEnabled = selecting || query.isNotEmpty() || directory.isNotEmpty()
         val visible = if (selecting) selectableVideos() else emptyList()
         val chosen = visible.filter { it.item.url in picked }
@@ -632,15 +539,20 @@ class LocalFragment : Fragment() {
             canShare = chosen.isNotEmpty() && chosen.all { ordinaryUri(it.item.url)?.scheme == "content" })
         host.updateLibraryFolder(openFolderTitle)
         folderPlay.visibility = if (!selecting && directory.isNotEmpty() &&
-            adapter?.items?.any { it.members == null } == true) View.VISIBLE else View.GONE
-        val bottomPadding = dp(if (folderPlay.visibility == View.VISIBLE) 84 else 22)
-        if (grid.paddingBottom != bottomPadding) grid.setPadding(0, 0, 0, bottomPadding)
-        if (updateRows) adapter?.notifyDataSetChanged()
+            visibleRows.any { it.members == null }) View.VISIBLE else View.GONE
+        updatePresentation(folderPlay.visibility == View.VISIBLE)
+    }
+
+    private fun pullToRefresh() {
+        if (!libraryReady || pullRefreshing) return
+        pullRefreshing = true
+        updatePresentation(folderPlay.visibility == View.VISIBLE)
+        refresh()
     }
 
     private fun refresh() {
         val c = context?.applicationContext ?: return
-        if (adapter == null) return
+        if (!libraryReady) return
         val state = store.state.value
         reload?.cancel()
         reload = viewLifecycleOwner.lifecycleScope.launch {
@@ -660,6 +572,8 @@ class LocalFragment : Fragment() {
             }
             files = rows
             loading = false
+            if (pullRefreshing) completedPullRefreshes++
+            pullRefreshing = false
             heldSettings = store.state.value.settings
             render()
         }
@@ -703,12 +617,7 @@ class LocalFragment : Fragment() {
     }
 
     private fun render() {
-        val a = adapter ?: return
-        if (libraryTouchActive) {
-            renderPending = true
-            return
-        }
-        renderPending = false
+        if (!libraryReady) return
         val state = store.state.value
         val settings = state.settings
         val filtered = includedFiles(settings).filter {
@@ -729,33 +638,20 @@ class LocalFragment : Fragment() {
             settings.localView == "videos" -> visibleFiles.filter { it.video }
             else -> localRows(visibleFiles, settings.localView == "tree", order)
         }
-        if (a.renderedDirectory != directory) {
-            // A folder click swaps the list while the old ripple is still fading.
-            // Finish that screen's ripples before Android can reuse any of its children.
-            for (i in 0 until grid.childCount) (grid.getChildAt(i).tag as? Holder)?.clearFeedback()
-        }
-        val updateRows = a.items != items || a.renderedSettings != settings ||
-            a.renderedHistory != state.history || a.renderedDirectory != directory
-        a.items = items
-        a.updateLastLocal(state.history, includedFiles(settings))
-        a.renderedSettings = settings
-        a.renderedHistory = state.history
-        a.renderedDirectory = directory
-        val columns = if (directory.isEmpty() && settings.localLayout == "grid") if (resources.configuration.screenWidthDp >= 600) 3 else 2 else 1
-        if (grid.numColumns != columns) grid.numColumns = columns
+        visibleRows = items
         location.visibility = if (query.isEmpty()) View.GONE else View.VISIBLE
         location.text = "‹  $query"
         val c = requireContext()
         val anyAccess = hasVideoAccess(c) || mediaPermissions().any { allowed(c, it) }
         val canRequestMore = mediaPermissions().any { !allowed(c, it) }
-        emptyState.visibility = if (!loading && a.items.isEmpty()) View.VISIBLE else View.GONE
+        emptyState.visibility = if (!loading && visibleRows.isEmpty()) View.VISIBLE else View.GONE
         accessButton.visibility = if (canRequestMore && query.isBlank()) View.VISIBLE else View.GONE
         emptyTitle.text = when {
             query.isNotBlank() -> "No matching media"
             anyAccess -> "No media found"
             else -> "Local media"
         }
-        syncSelection(updateRows)
+        syncSelection()
     }
 
     private fun localRows(input: List<Row>, tree: Boolean, order: Comparator<Row>): List<Row> {
@@ -862,275 +758,67 @@ class LocalFragment : Fragment() {
     private fun allowed(context: Context, permission: String) =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
-    private fun localFill(view: View) = MaterialColors.layer(view, MaterialR.attr.colorSurface, MaterialR.attr.colorOnSurface, 0.045f)
-
-    private fun localStroke(view: View) = MaterialColors.layer(view, MaterialR.attr.colorSurface, MaterialR.attr.colorOnSurface, 0.09f)
-
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
 
-    private inner class Rows(private val context: Context) : BaseAdapter() {
-        var items: List<Row> = emptyList()
-        var renderedSettings: AppSettings? = null
-        var renderedHistory = store.state.value.history
-        var renderedDirectory = ""
-        private var lastLocalUrl: String? = null
-        fun updateLastLocal(history: List<HistoryEntry>, visible: List<Row>) {
-            val eligible = visible.mapTo(HashSet()) { it.item.url }
-            lastLocalUrl = history.firstOrNull { it.entry.url in eligible }?.entry?.url
-        }
-        private val fallbackVideo = android.R.drawable.ic_media_play
-        private val fallbackAudio = android.R.drawable.ic_lock_silent_mode_off
-
-        override fun getCount() = items.size
-        override fun getItem(position: Int) = items[position]
-        override fun getItemId(position: Int) = position.toLong()
-        override fun getViewTypeCount() = 2
-        override fun getItemViewType(position: Int) = if (getItem(position).members != null) 0 else 1
-
-        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-            val holder = (convertView?.tag as? Holder) ?: Holder(context)
-            val row = getItem(position)
-            holder.bindFeedback(row.item.id)
-            // Use one real clickable surface for touch; don't depend on GridView's deferred click.
-            // GridView still intercepts scrolling and cancels the child on drag.
-            holder.root.setOnClickListener { activateRow(this, row) }
-            holder.root.setOnLongClickListener { adapter === this && selectRow(row) }
-            holder.root.isFocusable = false
-            holder.title.text = row.item.title.ifBlank { if (row.members == null) "Video" else "Folder" }
-            val seconds = row.duration / 1000
-            val durationText = if (seconds >= 3600) String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
-                else String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60)
-            val settings = store.state.value.settings
-            val folder = row.members != null
-            val detail = directory.isNotEmpty() && !folder
-            holder.layout(directory.isEmpty() && settings.localLayout == "grid", folder, detail)
-            val fields = settings.localFields
-            val history = store.state.value.history.firstOrNull { it.entry.url == row.item.url }
-            val last = row.item.url == lastLocalUrl
-            val ext = row.item.title.substringAfterLast('.', "")
-            holder.duration.text = buildList {
-                if ((!detail || "thumbnail" !in fields) && row.members == null && "duration" in fields) add(durationText)
-                if (!detail && row.members == null && "size" in fields && row.bytes > 0) add(android.text.format.Formatter.formatShortFileSize(context, row.bytes))
-                if ("extension" in fields && row.members == null && ext.isNotEmpty()) add(ext.uppercase(Locale.ROOT))
-                if ("path" in fields && row.path.isNotEmpty()) add(row.path.trimEnd('/'))
-                if (!detail && "resolution" in fields && row.resolution.isNotEmpty()) add(row.resolution)
-                if ((!detail || "thumbnail" !in fields) && "playedProgress" in fields && history != null && row.duration > 0)
-                    add("${((history.positionMs.toDouble() / row.duration) * 100).toInt().coerceIn(0, 100)}% played")
-                if (last && settings.localLastPlayed) add("Last played")
-            }.joinToString(" · ")
-            holder.duration.visibility = if (holder.duration.text.isBlank()) View.GONE else View.VISIBLE
-            holder.folderDuration.text = durationText
-            holder.folderDuration.visibility = if (seconds > 0 &&
-                (detail && "duration" in fields || folder && "folderDuration" in fields)) View.VISIBLE else View.GONE
-            holder.playedProgress.visibility = if (detail && "playedProgress" in fields && history != null && history.positionMs > 0 && row.duration > 0) View.VISIBLE else View.GONE
-            holder.playedProgress.progress = if (history != null && row.duration > 0)
-                ((history.positionMs.toDouble() / row.duration) * 1000).toInt().coerceIn(0, 1000) else 0
-            holder.folderStats(buildList {
-                if (row.members != null) {
-                    val noun = if (row.members.all { it.video }) "video" else "file"
-                    add("${row.members.size} $noun" + if (row.members.size == 1) "" else "s")
-                    if (row.bytes > 0) add(android.text.format.Formatter.formatShortFileSize(context, row.bytes))
-                } else if (detail) {
-                    if ("size" in fields && row.bytes > 0) add(android.text.format.Formatter.formatShortFileSize(context, row.bytes))
-                    if ("resolution" in fields && row.resolution.isNotBlank()) add(row.resolution)
-                }
-            })
-            holder.check.visibility = if (selecting) View.VISIBLE else View.GONE
-            holder.check.isChecked = (row.members ?: listOf(row)).all { it.item.url in picked }
-            holder.card.setCardBackgroundColor(if (holder.check.isChecked) {
-                MaterialColors.layer(holder.card, MaterialR.attr.colorSurface, androidx.appcompat.R.attr.colorPrimary, 0.14f)
-            } else if (folder || detail) android.graphics.Color.TRANSPARENT else localFill(holder.card))
-            holder.card.strokeWidth = if (folder || detail) 0 else dp(1)
-            val url = row.item.url
-            val binding = Any()
-            holder.thumbnail.tag = binding
-            holder.thumbnailJob?.cancel()
-            val thumbnail = row.members != null || "thumbnail" in fields
-            holder.setArtVisible(thumbnail)
-            holder.thumbnail.visibility = if (thumbnail) View.VISIBLE else View.GONE
-            holder.thumbnail.setImageResource(if (row.members != null) R.drawable.ic_local_folder_tile else if (row.video) fallbackVideo else fallbackAudio)
-            holder.thumbnail.scaleType = if (folder) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_INSIDE
-            holder.thumbnail.background.alpha = if (folder) 0 else 255
-            holder.thumbnail.setColorFilter(MaterialColors.getColor(holder.thumbnail,
-                if (folder) MaterialR.attr.colorSurfaceContainerHigh else MaterialR.attr.colorOnSurfaceVariant))
-            if (row.video && !folder && thumbnail && settings.localGenerateThumbnails) {
-                holder.whenThumbnailLaidOut { width, height ->
-                    if (holder.thumbnail.tag !== binding || width < 1 || height < 1) return@whenThumbnailLaidOut
-                    val target = ThumbnailSizing.target(width, height)
-                    val key = "$url:${row.date}:smart:${target.width}x${target.height}"
-                    val generation = LocalThumbnailCache.generation()
-                    val cached = LocalThumbnailCache.get(key, generation)
-                    if (cached != null) {
-                        holder.displayBitmap(cached)
-                    } else {
-                        val scope = viewLifecycleOwnerLiveData.value?.lifecycleScope ?: return@whenThumbnailLaidOut
-                        holder.thumbnailJob = scope.launch {
-                            val result = LocalThumbnailDecoder.load(context.applicationContext, Uri.parse(url),
-                                row.duration, target)
-                                ?: return@launch
-                            if (LocalThumbnailCache.put(key, result, generation)) {
-                                if (holder.thumbnail.tag === binding) holder.displayBitmap(result)
-                            } else result.recycle()
-                        }
-                    }
-                }
-            }
-            return holder.root
-        }
-    }
-
-    private inner class Holder(context: Context) {
-        val root = object : FrameLayout(context) {
-            // AbsListView also posts a pressed state for its selector; don't replay the row ripple.
-            override fun dispatchSetPressed(pressed: Boolean) = Unit
-        }
-        val card = MaterialCardView(context)
-        private val content = LinearLayout(context)
-        private val labels = LinearLayout(context)
-        private val badges = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-        private val badgeViews = List(3) {
-            TextView(context).apply badge@ {
-                maxLines = 1
-                textSize = 11f
-                setPaddingRelative(dp(4), dp(2), dp(4), dp(2))
-                setTextColor(MaterialColors.getColor(this, MaterialR.attr.colorOnSurface))
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(3).toFloat()
-                    setColor(MaterialColors.getColor(this@badge, MaterialR.attr.colorSurfaceContainerHigh))
-                }
-                badges.addView(this, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(4) })
+    private fun updatePresentation(folderAction: Boolean) {
+        val state = store.state.value
+        val settings = state.settings
+        val columns = if (directory.isEmpty() && settings.localLayout == "grid") {
+            if (resources.configuration.screenWidthDp >= 600) 3 else 2
+        } else 1
+        val fields = settings.localFields
+        val preferences = ApplicationPreferences(
+            mediaLayoutMode = if (columns > 1) MediaLayoutMode.GRID else MediaLayoutMode.LIST,
+            markLastPlayedMedia = settings.localLastPlayed,
+            showDurationField = "duration" in fields,
+            showFolderDurationField = "folderDuration" in fields,
+            showExtensionField = "extension" in fields,
+            showPathField = "path" in fields,
+            showResolutionField = "resolution" in fields,
+            showSizeField = "size" in fields,
+            showThumbnailField = "thumbnail" in fields && settings.localGenerateThumbnails,
+            filoraxLibraryFields = true,
+            filoraxShowArtwork = "thumbnail" in fields,
+            showPlayedProgress = "playedProgress" in fields,
+            newVideoThresholdDays = 0,
+        )
+        val indexedHistory = state.history.associateBy { it.entry.url }
+        val eligible = includedFiles(settings).mapTo(HashSet()) { it.item.url }
+        val last = state.history.firstOrNull { it.entry.url in eligible }?.entry?.url
+        val cells = visibleRows.map { row ->
+            val id = row.item.id
+            val filename = row.item.title.ifBlank { if (row.members != null) "Folder" else "Video" }
+            val children = row.members
+            val selected = selecting && (children ?: listOf(row)).all { it.item.url in picked }
+            if (children != null) {
+                LocalLibraryCell(
+                    key = id, selected = selected, recent = children.any { it.item.url == last },
+                    folder = Folder(filename, row.folder.trimEnd('/'), row.date, totalSize = row.bytes,
+                        totalDuration = row.duration, videosCount = children.size),
+                )
+            } else {
+                val history = indexedHistory[row.item.url]
+                LocalLibraryCell(
+                    key = id, selected = selected, recent = row.item.url == last,
+                    video = Video(
+                        id = row.item.url.hashCode().toLong(),
+                        path = row.path.trimEnd('/') + "/" + filename,
+                        parentPath = row.path.trimEnd('/'),
+                        duration = row.duration,
+                        uriString = row.item.url,
+                        nameWithExtension = filename,
+                        width = row.resolution.substringBefore('×').toIntOrNull() ?: 0,
+                        height = row.resolution.substringAfter('×', "").toIntOrNull() ?: 0,
+                        size = row.bytes,
+                        playbackPosition = history?.positionMs,
+                        lastPlayedAt = history?.let { Date(it.playedAt) },
+                        formattedDuration = formatPlayerTime(row.duration),
+                        formattedFileSize = if (row.bytes > 0L)
+                            android.text.format.Formatter.formatShortFileSize(requireContext(), row.bytes) else "",
+                    ),
+                )
             }
         }
-        val thumbnail = ImageView(context)
-        var thumbnailJob: Job? = null
-        private val art = FrameLayout(context)
-        val folderDuration = TextView(context).apply {
-            visibility = View.GONE
-            maxLines = 1
-            textSize = 11f
-            setPaddingRelative(dp(4), dp(2), dp(4), dp(2))
-            setTextColor(android.graphics.Color.WHITE)
-            background = GradientDrawable().apply { cornerRadius = dp(5).toFloat(); setColor(0xD9100D0C.toInt()) }
-        }
-        val playedProgress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 1000
-            visibility = View.GONE
-            progressTintList = ColorStateList.valueOf(MaterialColors.getColor(this, androidx.appcompat.R.attr.colorPrimary))
-            progressBackgroundTintList = ColorStateList.valueOf(MaterialColors.getColor(this, MaterialR.attr.colorSurfaceContainerHigh))
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-        val title = TextView(context)
-        val duration = TextView(context)
-        val check = CheckBox(context)
-        init {
-            root.tag = this
-            root.setPadding(0, 0, 0, dp(9))
-            card.radius = dp(16).toFloat()
-            card.cardElevation = 0f
-            card.strokeWidth = dp(1)
-            card.setStrokeColor(localStroke(card))
-            root.addView(card, FrameLayout.LayoutParams(-1, -2))
-            card.addView(content, FrameLayout.LayoutParams(-1, -2))
-            val ripple = ColorStateList.valueOf(
-                androidx.core.graphics.ColorUtils.setAlphaComponent(
-                    MaterialColors.getColor(card, MaterialR.attr.colorOnSurface), 42))
-            card.foreground = RippleDrawable(ripple, null, GradientDrawable().apply {
-                cornerRadius = dp(16).toFloat()
-                setColor(android.graphics.Color.WHITE)
-            })
-            content.gravity = Gravity.CENTER_VERTICAL
-            content.minimumHeight = dp(64)
-            content.setPaddingRelative(dp(14), dp(9), dp(12), dp(9))
-            thumbnail.background = GradientDrawable().apply {
-                cornerRadius = dp(10).toFloat()
-                setColor(MaterialColors.layer(card, MaterialR.attr.colorSurface, MaterialR.attr.colorOnSurface, 0.10f))
-            }
-            thumbnail.clipToOutline = true
-            thumbnail.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            art.addView(thumbnail, FrameLayout.LayoutParams(-1, -1))
-            art.addView(folderDuration, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
-                marginEnd = dp(8)
-                bottomMargin = dp(7)
-            })
-            art.addView(playedProgress, FrameLayout.LayoutParams(-1, dp(4), Gravity.BOTTOM))
-            content.addView(art, LinearLayout.LayoutParams(dp(58), dp(46)))
-            labels.orientation = LinearLayout.VERTICAL
-            labels.setPaddingRelative(dp(12), 0, 0, 0)
-            title.textSize = 16f
-            title.maxLines = 2
-            title.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            title.setTextColor(MaterialColors.getColor(title, MaterialR.attr.colorOnSurface))
-            duration.textSize = 12f
-            duration.setTextColor(MaterialColors.getColor(duration, MaterialR.attr.colorOnSurfaceVariant))
-            labels.addView(title, LinearLayout.LayoutParams(-1, -2))
-            labels.addView(duration, LinearLayout.LayoutParams(-1, -2))
-            // Badges are labels, not a competing horizontal touch target.
-            badges.setPadding(0, dp(5), 0, 0)
-            labels.addView(badges, LinearLayout.LayoutParams(-1, -2))
-            content.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
-            check.isClickable = false
-            check.isFocusable = false
-            content.addView(check)
-        }
-
-        private var feedbackId: String? = null
-
-        fun bindFeedback(id: String) {
-            if (feedbackId != id) {
-                clearFeedback()
-                feedbackId = id
-            }
-        }
-
-        fun clearFeedback() {
-            card.isPressed = false
-            card.foreground?.jumpToCurrentState()
-        }
-
-        fun folderStats(values: List<String>) {
-            // Only the optional badge row may disappear. The parent also owns the filename.
-            badges.visibility = if (values.isEmpty()) View.GONE else View.VISIBLE
-            badgeViews.forEachIndexed { index, badge ->
-                val value = values.getOrNull(index)
-                badge.text = value.orEmpty()
-                badge.visibility = if (value == null) View.GONE else View.VISIBLE
-            }
-        }
-
-        fun layout(grid: Boolean, folder: Boolean, detail: Boolean) {
-            content.orientation = if (grid) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-            content.gravity = if (grid) Gravity.START else Gravity.CENTER_VERTICAL
-            content.setPaddingRelative(dp(if (folder || detail) 2 else 14), dp(5), dp(8), dp(5))
-            labels.setPaddingRelative(if (grid) 0 else dp(12), if (grid) dp(7) else 0, 0, 0)
-            // Budget the preview against the actual row. A fixed minimum based on
-            // screen width can use up a narrow window before the title gets measured.
-            val rowWidth = this@LocalFragment.grid.let { list -> list.width - list.paddingLeft - list.paddingRight }
-                .takeIf { it > 0 } ?: dp(resources.configuration.screenWidthDp)
-            val previewWidth = (rowWidth * .42f).toInt().coerceIn(1, dp(160))
-            art.layoutParams = if (detail) LinearLayout.LayoutParams(previewWidth, (previewWidth * .625f).toInt().coerceAtLeast(1))
-                else if (grid) LinearLayout.LayoutParams(-1, dp(88))
-                else if (folder) LinearLayout.LayoutParams(dp(104), dp(78))
-                else LinearLayout.LayoutParams(dp(58), dp(46))
-            labels.layoutParams = if (grid) LinearLayout.LayoutParams(-1, -2) else LinearLayout.LayoutParams(0, -2, 1f)
-            title.visibility = View.VISIBLE
-            title.maxLines = 2
-            title.ellipsize = TextUtils.TruncateAt.END
-            title.textSize = if (folder) 17f else 16f
-            title.typeface = Typeface.create(if (folder) "sans-serif" else "sans-serif-medium", Typeface.NORMAL)
-        }
-
-        fun setArtVisible(visible: Boolean) {
-            art.visibility = if (visible) View.VISIBLE else View.GONE
-        }
-
-        fun whenThumbnailLaidOut(block: (Int, Int) -> Unit) {
-            art.doOnLayout { block(thumbnail.width, thumbnail.height) }
-        }
-
-        fun displayBitmap(bitmap: Bitmap) {
-            thumbnail.clearColorFilter()
-            thumbnail.scaleType = ImageView.ScaleType.CENTER_CROP
-            thumbnail.setImageBitmap(bitmap)
-        }
+        presentation.value = LocalLibraryPresentation(cells, preferences, directory, columns, folderAction, pullRefreshing)
     }
 }

@@ -2,7 +2,20 @@ package com.example.streamplayer
 
 import android.app.Application
 import android.content.Context
+import android.net.Uri
 import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.decode.ContentMetadata
+import coil3.decode.Decoder
+import coil3.fetch.SourceFetchResult
+import coil3.request.Options
+import coil3.disk.DiskCache
+import coil3.disk.directory
+import coil3.toAndroidUri
+import dev.anilbeesetti.nextplayer.ThumbnailStrategy
+import dev.anilbeesetti.nextplayer.VideoThumbnailDecoder
+import org.koin.android.ext.android.inject
 import dev.anilbeesetti.nextplayer.core.common.di.DispatchersModule
 import dev.anilbeesetti.nextplayer.core.data.repository.PreferencesRepository
 import dev.anilbeesetti.nextplayer.core.model.ApplicationPreferences
@@ -34,11 +47,34 @@ class FiloraXPlayerModule {
     @Single fun preferences(context: Context): PreferencesRepository =
         (context.applicationContext as FiloraXApplication).playerPreferences
 
-    @Single fun playerImageLoader(context: Context): ImageLoader = ImageLoader.Builder(context).build()
+    @Single fun playerImageLoader(context: Context): ImageLoader {
+        val native = VideoThumbnailDecoder.Factory { ThumbnailStrategy.Hybrid() }
+        return ImageLoader.Builder(context)
+            .components {
+                add(object : Decoder.Factory {
+                    override fun create(result: SourceFetchResult, options: Options, imageLoader: ImageLoader): Decoder? {
+                        if (result.mimeType?.startsWith("video/") != true) return null
+                        val source = result.source
+                        val uri = (source.metadata as? ContentMetadata)?.uri?.toAndroidUri()
+                            ?: runCatching { Uri.fromFile(source.file().toFile()) }.getOrNull()
+                            ?: return null
+                        // The library's thumbnail cache never contains locked video frames.
+                        return if (PrivateVault.isVaultUri(context, uri)) null else native.create(result, options, imageLoader)
+                    }
+                })
+            }
+            .diskCache { DiskCache.Builder().directory(context.cacheDir.resolve("nextplayer-thumbnails"))
+                .maxSizeBytes(48L * 1024 * 1024).build() }
+            .build()
+    }
 }
 
 @KoinApplication(modules = [FiloraXPlayerModule::class])
-class FiloraXApplication : Application() {
+class FiloraXApplication : Application(), SingletonImageLoader.Factory {
+    private val thumbnailLoader: ImageLoader by inject()
+
+    override fun newImageLoader(context: PlatformContext): ImageLoader = thumbnailLoader
+
     internal val playbackInput = LinkedHashMap<String, StreamEntry>()
     internal lateinit var playerPreferences: FiloraXPreferences
         private set

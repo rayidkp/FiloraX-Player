@@ -1,16 +1,23 @@
 package com.example.streamplayer
 
+import android.content.ContentValues
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.view.View
 import android.view.ViewGroup
 import android.view.inspector.WindowInspector
-import android.widget.GridView
 import android.widget.TextView
 import androidx.annotation.OptIn
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
@@ -26,6 +33,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -35,6 +43,7 @@ import java.nio.ByteOrder
 /** Opt-in. Run on a disposable emulator, using two instrumentation sessions with a force-stop. */
 @RunWith(AndroidJUnit4::class)
 class SettingsRestartAuditTest {
+    @get:Rule val compose = createEmptyComposeRule()
     private val runner get() = InstrumentationRegistry.getInstrumentation()
     private val store get() = StreamStore.get(runner.targetContext)
 
@@ -110,76 +119,114 @@ class SettingsRestartAuditTest {
         requirePhase("verify")
         eventually("DataStore reloaded in a new process") { store.ready.value }
         assertEquals(expected, store.state.value.settings)
-        ActivityScenario.launch(MainActivity::class.java).use { activity ->
-            eventually("Restored Dark applies the Ocean theme after cold start") {
-                var match = false
-                activity.onActivity { host ->
-                    val nav = host.findViewById<View>(R.id.bottom_nav)
-                    val themePrimary = MaterialColors.getColor(nav, androidx.appcompat.R.attr.colorPrimary)
-                    val oceanPrimary = MaterialColors.getColor(
-                        android.view.ContextThemeWrapper(host, R.style.StreamPalette_Ocean),
-                        androidx.appcompat.R.attr.colorPrimary, 0,
-                    )
-                    match = themePrimary == oceanPrimary
+        withLocalVideos { fixtureNames ->
+            ActivityScenario.launch(MainActivity::class.java).use { activity ->
+                eventually("Restored Dark applies the Ocean theme after cold start") {
+                    var match = false
+                    activity.onActivity { host ->
+                        val nav = host.findViewById<View>(R.id.bottom_nav)
+                        val themePrimary = MaterialColors.getColor(nav, androidx.appcompat.R.attr.colorPrimary)
+                        val oceanPrimary = MaterialColors.getColor(
+                            android.view.ContextThemeWrapper(host, R.style.StreamPalette_Ocean),
+                            androidx.appcompat.R.attr.colorPrimary, 0,
+                        )
+                        match = themePrimary == oceanPrimary
+                    }
+                    match && hasNightMode(activity, Configuration.UI_MODE_NIGHT_YES)
                 }
-                match && hasNightMode(activity, Configuration.UI_MODE_NIGHT_YES)
-            }
-            eventually("Restored Grid drives actual column count") {
-                var match = false
-                activity.onActivity { host ->
-                    val grid = walk(host.window.decorView).filterIsInstance<GridView>().firstOrNull { it.isShown }
-                    match = grid?.numColumns == if (host.resources.configuration.screenWidthDp >= 600) 3 else 2
+                // Exercise the visible layout after process restart, rather than checking an XML
+                // GridView that no longer owns this tab. A list would place these on different rows.
+                compose.waitUntil(timeoutMillis = 10_000) {
+                    fixtureNames.all { name ->
+                        compose.onAllNodesWithText(name, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                    }
                 }
-                match
-            }
-            openSettings(activity)
-            openCategory(activity, "Appearance")
-            onMainAfterIdle(activity) {
-                findText("Dark")
-                findText("Ocean")
-                assertFalse(windows().any { it.contentDescription == "AMOLED Black" })
-            }
-            if (DynamicColors.isDynamicColorAvailable()) {
-                onMainAfterIdle(activity) { assertTrue(findText("Color palette").clickRow()) }
+                compose.onNodeWithTag("localLibraryGrid").assertIsDisplayed()
+                val (first, second) = fixtureNames.map { name ->
+                    compose.onNodeWithText(name, useUnmergedTree = true)
+                        .assertIsDisplayed().getUnclippedBoundsInRoot()
+                }
+                assertEquals(first.top, second.top)
+                assertTrue("Restored Grid places both videos side by side", first.left != second.left)
+                openSettings(activity)
+                openCategory(activity, "Appearance")
                 onMainAfterIdle(activity) {
-                    findText("Dynamic Color")
-                    assertTrue(findText("Cancel").performClick())
+                    findText("Dark")
+                    findText("Ocean")
+                    assertFalse(windows().any { it.contentDescription == "AMOLED Black" })
                 }
-            }
-            backInSettings(activity)
-            openCategory(activity, "Media library")
-            onMainAfterIdle(activity) {
-                assertFalse(switch("Show last-played marker").isChecked)
-                assertFalse(switch("Include network media").isChecked)
-                assertFalse(switch("Generate thumbnails").isChecked)
-                assertFalse(windows().filterIsInstance<TextView>().any { it.isShown && it.text == "Mark newly added media" })
-            }
-            backInSettings(activity)
-            openCategory(activity, "Player")
-            onMainAfterIdle(activity) {
-                findText("Always")
-                assertTrue(switch("Material 3 player controls").isChecked)
-                findText("1.25×")
-                findText("Portrait")
-                assertFalse(switch("Autoplay next").isChecked)
-                assertTrue(switch("Automatic picture-in-picture").isChecked)
-                assertTrue(switch("Background play").isChecked)
-            }
-            backInSettings(activity)
-            openCategory(activity, "Audio")
-            onMainAfterIdle(activity) {
-                findText(preferredLanguageLabel("ml"))
-                assertTrue(switch("Enable volume boost").isChecked)
-            }
-            backInSettings(activity)
-            openCategory(activity, "Subtitles")
-            onMainAfterIdle(activity) {
-                findText(preferredLanguageLabel("en"))
-                findText("32 sp")
-                assertTrue(switch("Subtitle background").isChecked)
+                if (DynamicColors.isDynamicColorAvailable()) {
+                    onMainAfterIdle(activity) { assertTrue(findText("Color palette").clickRow()) }
+                    onMainAfterIdle(activity) {
+                        findText("Dynamic Color")
+                        assertTrue(findText("Cancel").performClick())
+                    }
+                }
+                backInSettings(activity)
+                openCategory(activity, "Media library")
+                onMainAfterIdle(activity) {
+                    assertFalse(switch("Show last-played marker").isChecked)
+                    assertFalse(switch("Include network media").isChecked)
+                    assertFalse(switch("Generate thumbnails").isChecked)
+                    assertFalse(windows().filterIsInstance<TextView>().any { it.isShown && it.text == "Mark newly added media" })
+                }
+                backInSettings(activity)
+                openCategory(activity, "Player")
+                onMainAfterIdle(activity) {
+                    findText("Always")
+                    assertTrue(switch("Material 3 player controls").isChecked)
+                    findText("1.25×")
+                    findText("Portrait")
+                    assertFalse(switch("Autoplay next").isChecked)
+                    assertTrue(switch("Automatic picture-in-picture").isChecked)
+                    assertTrue(switch("Background play").isChecked)
+                }
+                backInSettings(activity)
+                openCategory(activity, "Audio")
+                onMainAfterIdle(activity) {
+                    findText(preferredLanguageLabel("ml"))
+                    assertTrue(switch("Enable volume boost").isChecked)
+                }
+                backInSettings(activity)
+                openCategory(activity, "Subtitles")
+                onMainAfterIdle(activity) {
+                    findText(preferredLanguageLabel("en"))
+                    findText("32 sp")
+                    assertTrue(switch("Subtitle background").isChecked)
+                }
             }
         }
         verifyPlayerEffects()
+    }
+
+    private fun withLocalVideos(block: (List<String>) -> Unit) {
+        val context = runner.targetContext
+        val permission = if (Build.VERSION.SDK_INT >= 33) "android.permission.READ_MEDIA_VIDEO"
+            else "android.permission.READ_EXTERNAL_STORAGE"
+        runner.uiAutomation.grantRuntimePermission(context.packageName, permission)
+        val resolver = context.contentResolver
+        val fixtures = mutableListOf<Uri>()
+        val names = listOf("AuditA.mkv", "AuditB.mkv")
+        try {
+            names.forEach { name ->
+                val uri = checkNotNull(resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
+                    put(MediaStore.Video.Media.DISPLAY_NAME, name)
+                    put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/FiloraX Restart Audit")
+                    put(MediaStore.Video.Media.MIME_TYPE, "video/x-matroska")
+                    put(MediaStore.Video.Media.IS_PENDING, 1)
+                }))
+                fixtures.add(uri)
+                checkNotNull(resolver.openOutputStream(uri)).use { output ->
+                    runner.context.assets.open("track-timing-fixture.mkv").use { it.copyTo(output) }
+                }
+                assertEquals(1, resolver.update(uri, ContentValues().apply {
+                    put(MediaStore.Video.Media.IS_PENDING, 0)
+                }, null, null))
+            }
+            block(names.map { it.substringBeforeLast('.') })
+        } finally {
+            fixtures.forEach { resolver.delete(it, null, null) }
+        }
     }
 
     @OptIn(UnstableApi::class)

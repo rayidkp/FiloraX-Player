@@ -23,6 +23,8 @@ with zipfile.ZipFile(io.BytesIO(data)) as z:
         if not name.startswith(prefix) or name.endswith("/"):
             continue
         local = name[len(prefix):]
+        if local == "app/src/main/java/dev/anilbeesetti/nextplayer/VideoThumbnailDecoder.kt":
+            local = "feature/videopicker/src/main/java/dev/anilbeesetti/nextplayer/VideoThumbnailDecoder.kt"
         if not (local.startswith(("core/", "feature/player/", "feature/videopicker/", "gradle/")) or local == "LICENSE"):
             continue
         path = dest / local
@@ -38,6 +40,10 @@ def change(file, old, new):
 
 ns = "feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/"
 # Host the real upstream vault with one FiloraX-only gallery entry point.
+change("feature/videopicker/build.gradle.kts",
+       "    implementation(libs.coil.compose)",
+       "    implementation(libs.coil.compose)\n    implementation(libs.github.anilbeesetti.nextlib.mediainfo)")
+
 vault_sources = "feature/videopicker/src/main/java/dev/anilbeesetti/nextplayer/feature/videopicker/screens/vault/"
 vault_screen = vault_sources + "VaultScreen.kt"
 change(vault_screen, "fun VaultScreen(viewModel: VaultViewModel) {",
@@ -319,4 +325,5 @@ change(ns + "PlayerActivity.kt", """        val mediaItemIndexToPlay = playlist.
             ?: 0""")
 subprocess.run(["git", "apply", str(root / "tools/nextplayer-network-back.patch")], cwd=root, check=True)
 exec(compile((root / 'tools/nextplayer-vault-storage.py').read_text(), 'nextplayer-vault-storage.py', 'exec'))
+exec(compile((root / "tools/nextplayer-library-fields.py").read_text(), "nextplayer-library-fields.py", "exec"))
 print(f"Prepared verified Next Player {pin} modules")
