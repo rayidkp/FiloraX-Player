@@ -162,8 +162,15 @@ class LocalRowRenderingTest {
                 assertFilenamePixels(label)
             }
         } finally {
-            publishedOnRefresh?.let { resolver.delete(it, null, null) }
-            resolver.delete(media, null, null)
+            // The MediaStore ownership can be revoked after fixture publication on
+            // a disposable emulator. Cleanup must not mask the assertion in the test.
+            listOfNotNull(publishedOnRefresh, media).forEach { fixture ->
+                try {
+                    resolver.delete(fixture, null, null)
+                } catch (error: SecurityException) {
+                    android.util.Log.w("FiloraXTest", "Could not remove disposable media fixture", error)
+                }
+            }
             store.mutate { state -> state.copy(settings = state.settings.copy(
                 theme = old.theme, localView = old.localView, localLayout = old.localLayout, localFields = old.localFields)) }
             waitFor {

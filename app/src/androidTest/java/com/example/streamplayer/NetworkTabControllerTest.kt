@@ -80,10 +80,10 @@ class NetworkTabControllerTest {
                 }
                 val checkpoints = mutableListOf<String>()
                 try {
-                    // Android can resume the Activity before the cold media service connects.
-                    // Ignore only the recognized emulator System UI dialog, not an app error.
-                    await(40_000L, "HLS segment request") {
-                        waitForEmulatorSystemUi()
+                    // rememberMediaController updates Compose state asynchronously and
+                    // the next composition starts the media queue. Advance Compose's test
+                    // clock while waiting, instead of polling a socket with a frozen frame.
+                    compose.waitUntil(timeoutMillis = 30_000L) {
                         server.requests.any { it.path.substringBefore('?').endsWith(".ts") }
                     }
                     // This landscape fixture starts in the device orientation, then the player
