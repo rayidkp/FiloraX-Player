@@ -57,9 +57,9 @@ object StreamJson {
         put("networkWatchHistory", s.networkWatchHistory)
     }
     private fun settings(o: JSONObject) = AppSettings(
-        theme = o.option("theme", "dark", "light", "system"),
+        theme = o.option("theme", "system", "dark", "light"),
         autoplayNext = o.optBoolean("autoplayNext", true),
-        backgroundPlay = o.optBoolean("backgroundPlay", false), subtitleLanguage = o.optString("subtitleLanguage"),
+        backgroundPlay = o.optBoolean("backgroundPlay", false), subtitleLanguage = o.optString("subtitleLanguage", "en"),
         audioLanguage = o.optString("audioLanguage"),
         subtitlePreferences = o.optJSONObject("subtitlePreferences")?.let {
             SubtitlePreferences(
@@ -79,7 +79,12 @@ object StreamJson {
                 if (o.optInt("controllerLayoutVersion") == 2 && hidden.isEmpty()) defaultHiddenPlayerShortcuts else emptySet())
         } ?: defaultHiddenPlayerShortcuts,
         playerInteraction = PlayerInteractionSettings.fromJson(o.optJSONObject("playerInteraction")),
-        resumeMode = o.option("resumeMode", if (o.optBoolean("resumePlayback", true)) "ask" else "never", "ask", "always", "never"),
+        resumeMode = o.option(
+            "resumeMode",
+            // Preserve legacy explicit choices, but resume automatically on fresh installs.
+            if (!o.has("resumePlayback")) "always" else if (o.optBoolean("resumePlayback")) "ask" else "never",
+            "ask", "always", "never",
+        ),
         defaultPlaybackSpeed = o.optDouble("defaultPlaybackSpeed", 1.0).takeIf { it.isFinite() }
             ?.coerceIn(0.25, 2.0)?.toFloat() ?: 1f,
         autoPip = o.optBoolean("autoPip", false),

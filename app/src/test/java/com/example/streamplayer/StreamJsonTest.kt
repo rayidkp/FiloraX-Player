@@ -12,6 +12,21 @@ class StreamJsonTest {
         subtitleUri = "content://test/subtitle.vtt"
     )
     private val playlist = StreamPlaylist(id = "playlist-1", name = "Watch later", items = listOf(episode))
+    @Test fun systemThemeIsDefaultButSavedExplicitAppearanceIsPreserved() {
+        assertEquals("system", AppSettings().theme)
+        fun restore(theme: String?): String {
+            val settings = org.json.JSONObject()
+            if (theme != null) settings.put("theme", theme)
+            val backup = org.json.JSONObject().put("version", 1)
+                .put("settings", settings).put("playlists", org.json.JSONArray())
+            return StreamJson.restoreBackup(backup, LibraryState()).settings.theme
+        }
+        assertEquals("system", restore(null))
+        assertEquals("system", restore("outdated"))
+        assertEquals("dark", restore("dark"))
+        assertEquals("light", restore("light"))
+    }
+
     @Test fun fullStatePreservesPlaybackAndLibrary() {
         val state = LibraryState(settings = AppSettings(theme = "light"),
             playlists = listOf(playlist), history = listOf(HistoryEntry(episode, 123L, 17_000L)),

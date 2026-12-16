@@ -13,13 +13,13 @@ android {
         version = release(36) { minorApiLevel = 1 }
     }
     defaultConfig {
-        applicationId = if (filoraxPreview) "com.filorax.player.v114test" else "com.filorax.player"
+        applicationId = if (filoraxPreview) "com.filorax.player.v115test" else "com.filorax.player"
         manifestPlaceholders["filoraxLabel"] = if (filoraxPreview) "FiloraX Test" else "@string/app_name"
         minSdk = 24
         targetSdk = 34
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 18
-        versionName = "1.14"
+        versionCode = 19
+        versionName = "1.15"
     }
     buildTypes {
         release {

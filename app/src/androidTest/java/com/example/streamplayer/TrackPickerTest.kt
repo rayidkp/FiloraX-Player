@@ -28,7 +28,7 @@ import java.util.Locale
 @RunWith(AndroidJUnit4::class)
 @OptIn(UnstableApi::class)
 class TrackPickerTest {
-    @Test fun landscapePanelLeavesVideoVisibleAndTrackDisableIsAppliedToMedia3() {
+    @Test fun landscapeAudioPanelShowsOnlyTheSelectedMedia3Tracks() {
         ActivityScenario.launch(PlayerActivity::class.java).use { scenario ->
             scenario.onActivity {
                 if (it.resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE) it.rotatePlayback()
@@ -43,11 +43,11 @@ class TrackPickerTest {
             scenario.onActivity { host ->
                 val player = ExoPlayer.Builder(host).build()
                 try {
+                    val group = TrackGroup("audio", Format.Builder().setSampleMimeType("audio/mp4a-latm")
+                        .setId("en").setLanguage("en").build())
                     val synthetic = object : ForwardingPlayer(player) {
                         override fun getCurrentTracks(): Tracks = Tracks(listOf(Tracks.Group(
-                            TrackGroup("audio", Format.Builder().setSampleMimeType("audio/mp4a-latm")
-                                .setId("en").setLanguage("en").build()), false,
-                            intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(true),
+                            group, false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(true),
                         )))
                     }
                     val audio = AudioTrackPicker.show(host, synthetic, C.TRACK_TYPE_AUDIO)
@@ -56,10 +56,12 @@ class TrackPickerTest {
                     assertTrue("Window must not cover the left video", window.attributes.width < width * .60f)
                     assertEquals(Gravity.RIGHT, window.attributes.gravity and Gravity.HORIZONTAL_GRAVITY_MASK)
                     val radios = descendants(window.decorView).filterIsInstance<MaterialRadioButton>().toList()
-                    assertTrue("Auto stays selected for Media3 language-based selection", radios.single { it.text == "Auto" }.isChecked)
-                    val choice = radios.first { it.text == "Disable" }
+                    val choice = radios.single()
+                    assertEquals(TrackLabels.audio(group.getFormat(0), 1), choice.text.toString())
+                    assertTrue("The media default is already selected", choice.isChecked)
                     assertTrue(choice.performClick())
-                    assertTrue(C.TRACK_TYPE_AUDIO in player.trackSelectionParameters.disabledTrackTypes)
+                    assertFalse(C.TRACK_TYPE_AUDIO in player.trackSelectionParameters.disabledTrackTypes)
+                    assertTrue(group in player.trackSelectionParameters.overrides)
                 } finally {
                     player.release()
                 }
@@ -116,10 +118,17 @@ class TrackPickerTest {
                     assertFalse("No hosted subtitles or file picker when import is unavailable", labels.any {
                         it in setOf("Translate subtitles", "Search online subtitles", "Open local subtitle", "API key")
                     })
-                    val track = views.filterIsInstance<MaterialRadioButton>()
-                        .single { it.text == TrackLabels.subtitle(group.getFormat(0), 1) }
-                    assertTrue(track.performClick())
+                    val radios = views.filterIsInstance<MaterialRadioButton>()
+                    assertEquals(2, radios.size)
+                    assertTrue(radios.single { it.text == "Off" }.isChecked)
+                    assertTrue(radios.single { it.text == TrackLabels.subtitle(group.getFormat(0), 1) }.performClick())
                     assertTrue(group in player.trackSelectionParameters.overrides)
+                    val offPicker = AudioTrackPicker.show(host, synthetic, C.TRACK_TYPE_TEXT)
+                    val off = descendants(requireNotNull(offPicker.window).decorView).filterIsInstance<MaterialRadioButton>()
+                        .single { it.text == "Off" }
+                    assertFalse(off.isChecked)
+                    assertTrue(off.performClick())
+                    assertTrue(C.TRACK_TYPE_TEXT in player.trackSelectionParameters.disabledTrackTypes)
                 } finally {
                     player.release()
                 }

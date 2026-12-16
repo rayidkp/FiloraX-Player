@@ -3,7 +3,6 @@ package com.example.streamplayer
 import android.content.Intent
 import android.net.Uri
 import android.view.View
-import android.view.ViewTreeObserver
 import androidx.core.view.isVisible
 import android.os.Bundle
 import android.os.SystemClock
@@ -13,10 +12,11 @@ import androidx.core.view.WindowCompat
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.R as MaterialR
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.app.AppCompatDelegate
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentFactory
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -43,8 +43,8 @@ class MainActivity : AppCompatActivity() {
     private var resumePrompt: Dialog? = null
     private var launchPendingUntil = 0L
     private var pausedForLaunch = false
-    private var appliedPalette = "classic"
-    private var paletteRecreationPosted = false
+    private lateinit var appliedAppearance: AppearanceSnapshot
+    private var appearanceRelaunchRequested = false
     override fun onCreate(savedInstanceState: Bundle?) {
         // A restored task from an earlier version may still reference the removed Samples screen.
         supportFragmentManager.fragmentFactory = object : FragmentFactory() {
@@ -52,23 +52,13 @@ class MainActivity : AppCompatActivity() {
                 if (className == "com.example.streamplayer.SamplesFragment") LocalFragment()
                 else super.instantiate(classLoader, className)
         }
-        if (store.ready.value) delegate.localNightMode = appearanceNightMode(store.state.value.settings)
+        appliedAppearance = AppearanceSnapshot.from(store.state.value.settings)
+        delegate.localNightMode = appliedAppearance.nightMode
         super.onCreate(savedInstanceState)
-        appliedPalette = StreamPalette.effective(store.state.value.settings.palette)
-        StreamPalette.apply(this, appliedPalette)
+        StreamPalette.apply(this, appliedAppearance.palette)
         setContentView(R.layout.activity_shell)
         nav = findViewById(R.id.bottom_nav)
         StreamPalette.applyChrome(this, nav)
-        val firstFrame = window.decorView.viewTreeObserver
-        firstFrame.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
-            override fun onPreDraw(): Boolean {
-                val settings = store.state.value.settings
-                if (!store.ready.value || needsPaletteUpdate(settings) ||
-                    AppCompatDelegate.getDefaultNightMode() != appearanceNightMode(settings)) return false
-                if (firstFrame.isAlive) firstFrame.removeOnPreDrawListener(this)
-                return true
-            }
-        })
         val dockContainer = findViewById<View>(R.id.tab_dock_container)
         val dock = findViewById<View>(R.id.tab_dock)
         dockContainer.addOnLayoutChangeListener { view, left, _, right, _, oldLeft, _, oldRight, _ ->
@@ -114,7 +104,18 @@ class MainActivity : AppCompatActivity() {
         else updateHeader()
         lifecycleScope.launch {
             store.ready.first { it }
-            store.state.map { it.settings }.distinctUntilChanged().collect(::updateAppearance)
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                store.state.map { AppearanceSnapshot.from(it.settings) }.distinctUntilChanged().collect {
+                    if (it != appliedAppearance && !appearanceRelaunchRequested &&
+                        !isFinishing && !isDestroyed && !isChangingConfigurations
+                    ) {
+                        // Apply both resources together on the next Activity. Mixing global mode,
+                        // local mode and a separately posted palette recreation can queue duplicates.
+                        appearanceRelaunchRequested = true
+                        recreate()
+                    }
+                }
+            }
         }
         if (savedInstanceState == null) handleIncoming(intent)
     }
@@ -158,33 +159,6 @@ class MainActivity : AppCompatActivity() {
             showEntry(StreamEntry(url = url))
         }
     }
-    private fun updateAppearance(settings: AppSettings) {
-        val mode = appearanceNightMode(settings)
-        if (AppCompatDelegate.getDefaultNightMode() != mode) AppCompatDelegate.setDefaultNightMode(mode)
-        if (delegate.localNightMode != mode) delegate.localNightMode = mode
-        window.decorView.postInvalidateOnAnimation()
-        if (needsPaletteUpdate(settings) && !paletteRecreationPosted) {
-            paletteRecreationPosted = true
-            // A simultaneous theme change may already have asked AppCompat to recreate us.
-            // React to the latest persisted palette rather than a stale intermediate choice.
-            nav.postOnAnimation {
-                paletteRecreationPosted = false
-                if (!isFinishing && !isDestroyed && !isChangingConfigurations &&
-                    needsPaletteUpdate(store.state.value.settings)) {
-                    recreate()
-                }
-            }
-        }
-    }
-    private fun appearanceNightMode(settings: AppSettings): Int = when (settings.theme) {
-        "light" -> AppCompatDelegate.MODE_NIGHT_NO
-        "system" -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
-        else -> AppCompatDelegate.MODE_NIGHT_YES
-    }
-
-    private fun needsPaletteUpdate(settings: AppSettings): Boolean =
-        StreamPalette.effective(settings.palette) != appliedPalette
-
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("primary_tab", when (selectedTab) {
             R.id.tab_home -> "network"

@@ -40,17 +40,17 @@ internal val playerPaletteLabels = linkedMapOf(
 )
 
 data class AppSettings(
-    val theme: String = "dark",
+    val theme: String = "system",
     val autoplayNext: Boolean = true,
     val backgroundPlay: Boolean = false,
-    val subtitleLanguage: String = "",
+    val subtitleLanguage: String = "en",
     val subtitlePreferences: SubtitlePreferences = SubtitlePreferences(),
     val audioLanguage: String = "",
     val localSort: String = "name",
     val palette: String = "classic",
     val hiddenPlayerShortcuts: Set<String> = defaultHiddenPlayerShortcuts,
     val playerInteraction: PlayerInteractionSettings = PlayerInteractionSettings(),
-    val resumeMode: String = "ask",
+    val resumeMode: String = "always",
     val defaultPlaybackSpeed: Float = 1f,
     val autoPip: Boolean = false,
     val rememberTracks: Boolean = false,

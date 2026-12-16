@@ -166,11 +166,14 @@ class PlaybackService : MediaSessionService() {
         val previous = appliedAudioPolicy
         if (previous?.boost != policy.boost && !policy.boost) effects.apply(100, null)
         appliedAudioPolicy = policy
-        if (previous?.audioLanguage != policy.audioLanguage || previous?.subtitleLanguage != policy.subtitleLanguage) {
-            val parameters = engine.trackSelectionParameters
-            val changed = parameters.withLanguagePreferences(policy.audioLanguage, policy.subtitleLanguage)
-            if (parameters != changed) engine.trackSelectionParameters = changed
-        }
+        applyTrackLanguages(policy)
+    }
+
+    private fun applyTrackLanguages(policy: AudioPolicy = store.state.value.settings.audioPolicy()) {
+        val parameters = engine.trackSelectionParameters
+        val explicitSidecar = !engine.currentMediaItem?.requestedEntry()?.subtitleUri.isNullOrBlank()
+        val changed = parameters.withLanguagePreferences(policy.audioLanguage, policy.subtitleLanguage, explicitSidecar)
+        if (parameters != changed) engine.trackSelectionParameters = changed
     }
 
     private fun writeBookmark(force: Boolean = false) {
@@ -205,6 +208,7 @@ class PlaybackService : MediaSessionService() {
         override fun onEvents(player: Player, events: Player.Events) {
             if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
                 HlsPreviewCatalog.refresh(player)
+                applyTrackLanguages()
             }
             if (!trackSelectionPending ||
                 !events.containsAny(Player.EVENT_TRACKS_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION) ||

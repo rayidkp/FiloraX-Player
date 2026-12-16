@@ -62,7 +62,9 @@ internal class PlaybackTrackMemory(context: Context) {
             val key = key(entry, type) ?: continue
             val value = prefs.getString(key, null)?.substringAfter(':') ?: continue
             if (value == OFF) {
-                next.clearOverridesOfType(type).setTrackTypeDisabled(type, true)
+                // Old versions let users disable audio. Restore the media default instead;
+                // an explicit per-file subtitle Off remains valid.
+                next.clearOverridesOfType(type).setTrackTypeDisabled(type, type == C.TRACK_TYPE_TEXT)
                 continue
             }
             val match = player.currentTracks.groups.asSequence().filter { it.type == type }.mapNotNull { group ->

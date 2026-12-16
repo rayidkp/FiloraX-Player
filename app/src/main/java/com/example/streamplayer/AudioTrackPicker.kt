@@ -60,17 +60,17 @@ internal object AudioTrackPicker {
                     add(Item(if (text) TrackLabels.subtitle(format, ordinal) else TrackLabels.audio(format, ordinal), group, i))
                 }
             }
-            if (isNotEmpty()) {
-                add(Item("Disable", disable = true))
-                add(Item("Auto"))
-            }
+            if (text && isNotEmpty()) add(Item("Off", disable = true))
         }
         val params = player.trackSelectionParameters
         val override = params.overrides.values.firstOrNull { it.mediaTrackGroup.type == type }
-        val checked = if (type in params.disabledTrackTypes) items.indexOfFirst { it.disable } else items.indexOfFirst {
+        // Show Media3's actual automatic/default selection, not a separate Auto row.
+        val selected = if (type in params.disabledTrackTypes) -1 else items.indexOfFirst {
             val group = it.group ?: return@indexOfFirst false
-            override != null && group.mediaTrackGroup == override.mediaTrackGroup && it.index in override.trackIndices
-        }.takeIf { it >= 0 } ?: items.lastIndex
+            if (override == null) group.isTrackSelected(it.index)
+            else group.mediaTrackGroup == override.mediaTrackGroup && it.index in override.trackIndices
+        }
+        val checked = if (selected >= 0) selected else items.indexOfFirst { it.disable }
 
         val title = when {
             text && items.isEmpty() -> "Subtitle options"
