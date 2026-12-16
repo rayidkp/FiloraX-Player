@@ -19,12 +19,17 @@ internal fun filoraXColorScheme(host: View): ColorScheme {
             .takeUnless { it == Color.Transparent } ?: fallback
     val surface = color(MaterialR.attr.colorSurface, defaults.surface)
     val onSurface = color(MaterialR.attr.colorOnSurface, defaults.onSurface)
+    val primary = color(androidx.appcompat.R.attr.colorPrimary, defaults.primary)
     return defaults.copy(
         background = surface,
         onBackground = onSurface,
         surface = surface,
         onSurface = onSurface,
-        primary = color(androidx.appcompat.R.attr.colorPrimary, defaults.primary),
+        primary = primary,
+        surfaceTint = primary,
+        inverseSurface = color(MaterialR.attr.colorSurfaceInverse, defaults.inverseSurface),
+        inverseOnSurface = color(MaterialR.attr.colorOnSurfaceInverse, defaults.inverseOnSurface),
+        inversePrimary = color(MaterialR.attr.colorPrimaryInverse, defaults.inversePrimary),
         onPrimary = color(MaterialR.attr.colorOnPrimary, defaults.onPrimary),
         primaryContainer = color(MaterialR.attr.colorPrimaryContainer, defaults.primaryContainer),
         onPrimaryContainer = color(MaterialR.attr.colorOnPrimaryContainer, defaults.onPrimaryContainer),
@@ -36,6 +41,7 @@ internal fun filoraXColorScheme(host: View): ColorScheme {
         onTertiary = color(MaterialR.attr.colorOnTertiary, defaults.onTertiary),
         tertiaryContainer = color(MaterialR.attr.colorTertiaryContainer, defaults.tertiaryContainer),
         onTertiaryContainer = color(MaterialR.attr.colorOnTertiaryContainer, defaults.onTertiaryContainer),
+        error = color(androidx.appcompat.R.attr.colorError, defaults.error),
         onError = color(MaterialR.attr.colorOnError, defaults.onError),
         errorContainer = color(MaterialR.attr.colorErrorContainer, defaults.errorContainer),
         onErrorContainer = color(MaterialR.attr.colorOnErrorContainer, defaults.onErrorContainer),

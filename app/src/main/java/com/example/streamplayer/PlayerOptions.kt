@@ -1,5 +1,6 @@
 package com.example.streamplayer
 
+import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
@@ -11,6 +12,8 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import com.google.android.material.R as MaterialR
+import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 @OptIn(UnstableApi::class)
@@ -192,14 +195,24 @@ internal class PlayerOptions(
     }
 
     fun audio() {
-        val area = LinearLayout(host).apply {
+        val dialog = MaterialAlertDialogBuilder(host).setTitle("Equalizer")
+        val context = dialog.context
+        val primary = MaterialColors.getColor(context, androidx.appcompat.R.attr.colorPrimary, android.graphics.Color.GRAY)
+        val active = ColorStateList.valueOf(primary)
+        val inactive = ColorStateList.valueOf(MaterialColors.getColor(context, MaterialR.attr.colorOutlineVariant, primary))
+        val textFallback = TextView(context).currentTextColor
+        val textColor = MaterialColors.getColor(context, MaterialR.attr.colorOnSurface, textFallback)
+        val area = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             val pad = (24 * resources.displayMetrics.density).toInt()
             setPadding(pad, 0, pad, 0)
         }
         fun seekBar(label: String, min: Int, max: Int, value: Int, unit: String): SeekBar {
-            val title = TextView(host)
-            val seek = SeekBar(host).apply {
+            val title = TextView(context).apply { setTextColor(textColor) }
+            val seek = SeekBar(context).apply {
+                progressTintList = active
+                thumbTintList = active
+                progressBackgroundTintList = inactive
                 this.max = max - min
                 progress = value - min
                 contentDescription = label
@@ -221,8 +234,8 @@ internal class PlayerOptions(
         } else null
         val frequencies = arrayOf("60 Hz", "230 Hz", "910 Hz", "3.6 kHz", "14 kHz")
         val bands = Array(5) { index -> seekBar(frequencies[index], -12, 12, equalizer[index], " dB") }
-        val scroll = ScrollView(host).apply { addView(area) }
-        MaterialAlertDialogBuilder(host).setTitle("Equalizer").setView(scroll)
+        val scroll = ScrollView(context).apply { addView(area) }
+        dialog.setView(scroll)
             .setNeutralButton("Reset") { _, _ ->
                 boost = 100
                 equalizer = IntArray(5)

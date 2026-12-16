@@ -35,6 +35,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +47,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -60,6 +64,7 @@ import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.VideoListItem
 import java.text.DateFormat
 import java.util.Date
+import kotlin.math.abs
 
 /** Next Player v0.21 History presentation, hosted under FiloraX's existing tab and vault shortcut. */
 @Composable
@@ -192,13 +197,34 @@ private fun HistoryRow(
     })
     val video = remember(row.entry, row.playedAt) { row.asHistoryVideo() }
     val date = remember(row.playedAt) { DateFormat.getDateTimeInstance().format(Date(row.playedAt)) }
+    val swiping by remember(dismiss) {
+        derivedStateOf {
+            // The anchors are not installed until layout; do not paint an action color
+            // before the first offset exists, or at the settled zero offset.
+            val offset = runCatching { dismiss.requireOffset() }.getOrDefault(0f)
+            offset.isFinite() && abs(offset) > 0.5f
+        }
+    }
     SwipeToDismissBox(
         state = dismiss,
-        modifier = Modifier.testTag("historyRow"),
-        backgroundContent = { Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.errorContainer)
-            .padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-            Text("Remove", color = MaterialTheme.colorScheme.onErrorContainer)
-        } },
+        modifier = Modifier.testTag("historyRow").semantics {
+            customActions = listOf(CustomAccessibilityAction("Remove from history") {
+                currentRemove()
+                true
+            })
+        },
+        backgroundContent = {
+            if (swiping) {
+                Box(
+                    Modifier.fillMaxSize().clip(MaterialTheme.shapes.large)
+                        .background(MaterialTheme.colorScheme.secondaryContainer).padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("Remove", color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.clearAndSetSemantics {})
+                }
+            }
+        },
     ) {
         Box {
             CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {

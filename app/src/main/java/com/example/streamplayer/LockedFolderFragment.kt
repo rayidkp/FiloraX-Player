@@ -4,7 +4,6 @@ import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
-import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
@@ -20,10 +19,8 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import com.google.android.material.R as MaterialR
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
-import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -262,10 +259,7 @@ class LockedFolderFragment : Fragment(R.layout.fragment_locked_folder) {
     }
 
     private fun styleCard(card: MaterialCardView) {
-        val surface = MaterialColors.getColor(card, MaterialR.attr.colorSurface)
-        val foreground = MaterialColors.getColor(card, MaterialR.attr.colorOnSurface)
-        card.setCardBackgroundColor(MaterialColors.layer(surface, foreground, .045f))
-        card.setStrokeColor(ColorStateList.valueOf(MaterialColors.layer(surface, foreground, .09f)))
+        card.applyVaultCardColors()
         card.strokeWidth = resources.displayMetrics.density.toInt().coerceAtLeast(1)
     }
 

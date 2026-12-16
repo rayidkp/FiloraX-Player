@@ -26,6 +26,11 @@
         <item name="colorSurfaceContainerHighest">#DEE3EA</item>
         <item name="colorSurfaceDim">#D6DCE5</item>
         <item name="colorSurfaceBright">#F6F9FF</item>
+        <item name="colorSurfaceInverse">#272D33</item>
+        <item name="colorOnSurfaceInverse">#DFE5ED</item>
+        <item name="colorPrimaryInverse">#99CBFF</item>
+        <item name="colorOnBackground">?attr/colorOnSurface</item>
+        <item name="android:colorBackground">?attr/colorSurface</item>
     </style>
     <style name="StreamPalette.Forest" parent="">
         <item name="colorPrimary">#2E683D</item>
@@ -53,6 +58,11 @@
         <item name="colorSurfaceContainerHighest">#DCE5DA</item>
         <item name="colorSurfaceDim">#D4DED3</item>
         <item name="colorSurfaceBright">#F6FBF4</item>
+        <item name="colorSurfaceInverse">#252D25</item>
+        <item name="colorOnSurfaceInverse">#DFE9DF</item>
+        <item name="colorPrimaryInverse">#9BD7A7</item>
+        <item name="colorOnBackground">?attr/colorOnSurface</item>
+        <item name="android:colorBackground">?attr/colorSurface</item>
     </style>
     <style name="StreamPalette.Lavender" parent="">
         <item name="colorPrimary">#6750A4</item>
@@ -80,5 +90,10 @@
         <item name="colorSurfaceContainerHighest">#E4DFEB</item>
         <item name="colorSurfaceDim">#DCD7E4</item>
         <item name="colorSurfaceBright">#FCF8FF</item>
+        <item name="colorSurfaceInverse">#2D2733</item>
+        <item name="colorOnSurfaceInverse">#E8E1EF</item>
+        <item name="colorPrimaryInverse">#CEB9FF</item>
+        <item name="colorOnBackground">?attr/colorOnSurface</item>
+        <item name="android:colorBackground">?attr/colorSurface</item>
     </style>
 </resources>

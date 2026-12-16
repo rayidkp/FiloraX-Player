@@ -24,6 +24,7 @@ import dev.anilbeesetti.nextplayer.core.model.PlayerPreferences
 import dev.anilbeesetti.nextplayer.core.model.Resume
 import dev.anilbeesetti.nextplayer.core.model.ScreenOrientation
 import dev.anilbeesetti.nextplayer.core.model.ThemeConfig
+import dev.anilbeesetti.nextplayer.feature.player.FiloraXPlaybackPalette
 import dev.anilbeesetti.nextplayer.feature.player.PlayerModule
 import dev.anilbeesetti.nextplayer.feature.player.service.FiloraXPlaybackEvents
 import dev.anilbeesetti.nextplayer.feature.player.service.FiloraXSourcePolicy
@@ -95,6 +96,7 @@ class FiloraXApplication : Application(), SingletonImageLoader.Factory {
         FiloraXSourcePolicy.drm = { uri, token ->
             NetworkPlaybackSessions.find(token, uri)?.drmConfiguration()
         }
+        FiloraXPlaybackPalette.colorScheme = { context -> filoraXPlaybackColors(context) }
         FiloraXSeekPreview.enabled = { store.state.value.settings.playerInteraction.seekBarPreview }
         FiloraXSeekPreview.allowLocalFrame = { context, uri -> !PrivateVault.isVaultUri(context, uri) }
         FiloraXPlaybackEvents.onProgress = progress@{ source, title, position, started ->

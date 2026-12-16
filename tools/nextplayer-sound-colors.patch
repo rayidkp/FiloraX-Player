@@ -1,0 +1,52 @@
+--- a/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ui/VerticalProgressView.kt
++++ b/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ui/VerticalProgressView.kt
+@@ -36,7 +36,7 @@
+  * @param value Current value (0 to maxValue)
+  * @param maxValue Maximum value (100 for normal, 200 for boosted volume)
+  * @param icon Icon to display at the bottom
+- * @param boostColor Optional color for the boost portion (above 100%)
++ * @param boostColor Theme role for boosted volume (above 100%)
+  */
+ @Composable
+ fun VerticalProgressView(
+@@ -48,7 +48,7 @@
+         to = 200,
+     ) value: Int,
+     maxValue: Int = NORMAL_MAX_PERCENTAGE,
+-    boostColor: Color = Color(color = 0xFFFC6E6E),
++    boostColor: Color = MaterialTheme.colorScheme.error,
+ ) {
+     val normalizedValue = value.coerceIn(
+         minimumValue = 0,
+--- a/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ui/PlayerFeedback.kt
++++ b/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ui/PlayerFeedback.kt
+@@ -25,6 +25,7 @@
+ import androidx.compose.runtime.Composable
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.testTag
+ import androidx.compose.ui.draw.rotate
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.res.painterResource
+@@ -173,6 +174,7 @@
+             exit = fadeOut(),
+         ) {
+             VerticalProgressView(
++                modifier = Modifier.testTag("playerVolumeHud"),
+                 value = volumePercentage,
+                 maxValue = maxVolumePercentage,
+                 icon = painterResource(coreUiR.drawable.ic_volume),
+--- a/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ui/controls/ControlsBottomView.kt
++++ b/feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ui/controls/ControlsBottomView.kt
+@@ -293,10 +293,8 @@
+                         }
+                     }) {
+                         Icon(
+-                            painter = painterResource(R.drawable.ic_volume),
++                            painter = painterResource(if (volume > 0f) R.drawable.ic_volume else R.drawable.ic_mute),
+                             contentDescription = if (volume > 0f) "Mute" else "Unmute",
+-                            tint = if (volume > 0f) androidx.compose.ui.graphics.Color.White
+-                                else MaterialTheme.colorScheme.primary,
+                         )
+                     }
+                 }

@@ -31,8 +31,8 @@ android {
         minSdk = 24
         targetSdk = 34
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 26
-        versionName = "1.22"
+        versionCode = 27
+        versionName = "1.23"
     }
     packaging {
         resources.excludes.addAll(setOf("META-INF/AL2.0", "META-INF/LGPL2.1"))

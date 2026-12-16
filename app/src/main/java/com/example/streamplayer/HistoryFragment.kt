@@ -1,6 +1,5 @@
 package com.example.streamplayer
 
-import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.View
@@ -23,16 +22,12 @@ class HistoryFragment : Fragment(R.layout.fragment_history) {
         locked.radius = dp(20)
         locked.cardElevation = 0f
         locked.strokeWidth = dp(1).toInt()
-        locked.setCardBackgroundColor(MaterialColors.layer(locked, MaterialR.attr.colorSurface, MaterialR.attr.colorOnSurface, 0.045f))
-        locked.setStrokeColor(MaterialColors.layer(locked, MaterialR.attr.colorSurface, MaterialR.attr.colorOnSurface, 0.09f))
-        locked.rippleColor = ColorStateList.valueOf(
-            MaterialColors.layer(locked, MaterialR.attr.colorSurface, androidx.appcompat.R.attr.colorPrimary, 0.11f)
-        )
+        locked.applyVaultCardColors()
         locked.contentDescription = view.findViewById<TextView>(R.id.historyLockedLabel).text
         locked.setOnClickListener { host.openLockedFolder() }
         view.findViewById<View>(R.id.historyLockedIcon).background = GradientDrawable().apply {
             cornerRadius = dp(14)
-            setColor(MaterialColors.layer(locked, MaterialR.attr.colorSurface, androidx.appcompat.R.attr.colorPrimary, 0.13f))
+            setColor(MaterialColors.getColor(locked, MaterialR.attr.colorPrimaryContainer))
         }
         val compose = view.findViewById<ComposeView>(R.id.historyContent)
         compose.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)

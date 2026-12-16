@@ -333,6 +333,18 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
         }
         val control = Slider(context).apply {
             contentDescription = preference.label
+            // Keep the native slider in the selected palette, including inside its dialog overlay.
+            val primary = MaterialColors.getColor(this, androidx.appcompat.R.attr.colorPrimary)
+            val onPrimary = MaterialColors.getColor(this, MaterialR.attr.colorOnPrimary)
+            val inactive = MaterialColors.getColor(this, MaterialR.attr.colorSecondaryContainer)
+            val onInactive = MaterialColors.getColor(this, MaterialR.attr.colorOnSecondaryContainer)
+            fun tint(color: Int) = android.content.res.ColorStateList.valueOf(color)
+            trackActiveTintList = tint(primary)
+            trackInactiveTintList = tint(inactive)
+            thumbTintList = tint(primary)
+            haloTintList = tint(primary)
+            tickActiveTintList = tint(onPrimary)
+            tickInactiveTintList = tint(onInactive)
             valueFrom = minValue
             valueTo = maxValue
             stepSize = step

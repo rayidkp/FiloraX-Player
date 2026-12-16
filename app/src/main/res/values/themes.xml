@@ -32,5 +32,12 @@
         <item name="android:colorBackground">#FFF8F6</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
+        <item name="colorSurfaceInverse">#2B1F1C</item>
+        <item name="colorOnSurfaceInverse">#F5DFDA</item>
+        <item name="colorPrimaryInverse">#F6B3A9</item>
+        <item name="colorOnBackground">?attr/colorOnSurface</item>
+        <item name="colorAccent">?attr/colorPrimary</item>
+        <item name="android:colorAccent">?attr/colorPrimary</item>
+        <item name="colorControlActivated">?attr/colorPrimary</item>
     </style>
 </resources>

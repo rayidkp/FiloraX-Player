@@ -16,6 +16,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeRight
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -105,13 +107,22 @@ class HistoryTabTest {
                         }
                         matches
                     }
+                    var historyBackground = 0
                     scenario.onActivity { host ->
                         host.findViewById<BottomNavigationView>(R.id.bottom_nav).selectedItemId = R.id.tab_history
+                        historyBackground = filoraXColorScheme(host.findViewById<View>(R.id.historyContent)).background.toArgb()
                     }
                     assertContrast(theme, "header", compose.onNodeWithText(context.getString(NextR.string.history)))
                     assertContrast(theme, "overflow", compose.onNodeWithTag("historyMenu"), minRatio = 3f)
                     assertContrast(theme, "row", compose.onNodeWithText("History contrast fixture", useUnmergedTree = true))
-                    store.mutate { current -> current.copy(history = emptyList()) }
+                    val swipeRow = compose.onNodeWithTag("historyRow")
+                    val rowPixels = swipeRow.captureToImage().toPixelMap()
+                    listOf(1 to 1, rowPixels.width - 2 to 1, 1 to rowPixels.height - 2,
+                        rowPixels.width - 2 to rowPixels.height - 2).forEach { (x, y) ->
+                        assertEquals("$theme history card corner should show the screen background",
+                            historyBackground, rowPixels[x, y].toArgb())
+                    }
+                    swipeRow.performTouchInput { swipeRight() }
                     compose.waitUntil(10_000) {
                         compose.onAllNodesWithText(context.getString(NextR.string.no_watch_history)).fetchSemanticsNodes().isNotEmpty()
                     }

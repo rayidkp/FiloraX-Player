@@ -9,9 +9,11 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -57,53 +59,55 @@ internal fun LocalLibraryContent(
 ) {
     val haptic = LocalHapticFeedback.current
     MaterialTheme(colorScheme = filoraXColorScheme(host)) {
-        key(state.route, state.columns) {
-            val successContent: @Composable () -> Unit = {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(state.columns),
-                    modifier = Modifier.fillMaxSize().testTag(
-                        if (state.columns == 1) "localLibraryList" else "localLibraryGrid",
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = if (state.folderAction) 84.dp else 22.dp),
-                ) {
-                    itemsIndexed(state.cells, key = { _, cell -> cell.key },
-                        contentType = { _, cell -> cell.folder != null }) { index, cell ->
-                        val first = state.columns > 1 || index == 0
-                        val last = state.columns > 1 || index == state.cells.lastIndex
-                        val row = Modifier.fillMaxWidth().animateItem().testTag(
-                            if (cell.folder != null) "localFolderRow" else "localVideoRow",
-                        )
-                        val click = { onOpen(cell.key) }
-                        val hold = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onSelect(cell.key)
-                        }
-                        if (cell.folder != null) {
-                            FolderItem(cell.folder, cell.recent, state.preferences, row, first, last,
-                                cell.selected, click, hold)
-                        } else if (cell.video != null) {
-                            val preferences = if (cell.video.displayName.isBlank()) {
-                                state.preferences.copy(showExtensionField = true)
-                            } else state.preferences
-                            VideoItem(cell.video, cell.recent, preferences, row, first, last,
-                                cell.selected, click, hold)
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+            key(state.route, state.columns) {
+                val successContent: @Composable () -> Unit = {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(state.columns),
+                        modifier = Modifier.fillMaxSize().testTag(
+                            if (state.columns == 1) "localLibraryList" else "localLibraryGrid",
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(bottom = if (state.folderAction) 84.dp else 22.dp),
+                    ) {
+                        itemsIndexed(state.cells, key = { _, cell -> cell.key },
+                            contentType = { _, cell -> cell.folder != null }) { index, cell ->
+                            val first = state.columns > 1 || index == 0
+                            val last = state.columns > 1 || index == state.cells.lastIndex
+                            val row = Modifier.fillMaxWidth().animateItem().testTag(
+                                if (cell.folder != null) "localFolderRow" else "localVideoRow",
+                            )
+                            val click = { onOpen(cell.key) }
+                            val hold = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onSelect(cell.key)
+                            }
+                            if (cell.folder != null) {
+                                FolderItem(cell.folder, cell.recent, state.preferences, row, first, last,
+                                    cell.selected, click, hold)
+                            } else if (cell.video != null) {
+                                val preferences = if (cell.video.displayName.isBlank()) {
+                                    state.preferences.copy(showExtensionField = true)
+                                } else state.preferences
+                                VideoItem(cell.video, cell.recent, preferences, row, first, last,
+                                    cell.selected, click, hold)
+                            }
                         }
                     }
                 }
-            }
-            // This is the handheld/TV split in upstream MediaPickerScreen.
-            if (host.context.isTelevision) {
-                successContent()
-            } else {
-                PullToRefreshBox(
-                    isRefreshing = state.refreshing,
-                    onRefresh = onRefresh,
-                    modifier = Modifier.fillMaxSize().then(
-                        if (state.refreshing) Modifier.testTag("localLibraryRefresh") else Modifier,
-                    ),
-                ) { successContent() }
+                // This is the handheld/TV split in upstream MediaPickerScreen.
+                if (host.context.isTelevision) {
+                    successContent()
+                } else {
+                    PullToRefreshBox(
+                        isRefreshing = state.refreshing,
+                        onRefresh = onRefresh,
+                        modifier = Modifier.fillMaxSize().then(
+                            if (state.refreshing) Modifier.testTag("localLibraryRefresh") else Modifier,
+                        ),
+                    ) { successContent() }
+                }
             }
         }
     }

@@ -326,4 +326,6 @@ change(ns + "PlayerActivity.kt", """        val mediaItemIndexToPlay = playlist.
 subprocess.run(["git", "apply", str(root / "tools/nextplayer-network-back.patch")], cwd=root, check=True)
 exec(compile((root / 'tools/nextplayer-vault-storage.py').read_text(), 'nextplayer-vault-storage.py', 'exec'))
 exec(compile((root / "tools/nextplayer-library-fields.py").read_text(), "nextplayer-library-fields.py", "exec"))
+exec(compile((root / "tools/nextplayer-playback-palette.py").read_text(), "nextplayer-playback-palette.py", "exec"))
+subprocess.run(["git", "apply", "--directory=.nextplayer", str(root / "tools/nextplayer-sound-colors.patch")], cwd=root, check=True)
 print(f"Prepared verified Next Player {pin} modules")

@@ -2,6 +2,10 @@ package com.example.streamplayer
 
 import android.app.KeyguardManager
 import android.content.ContentValues
+import android.content.res.Configuration
+import android.graphics.drawable.GradientDrawable
+import android.view.ContextThemeWrapper
+import android.widget.ImageView
 import android.os.Build
 import android.os.SystemClock
 import android.provider.MediaStore
@@ -17,7 +21,10 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.core.graphics.ColorUtils
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.lifecycle.ViewModelProvider
 import dev.anilbeesetti.nextplayer.feature.videopicker.screens.vault.VaultStage
@@ -27,7 +34,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.google.android.material.R as MaterialR
 import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.google.android.material.card.MaterialCardView
+import com.google.android.material.color.DynamicColors
+import com.google.android.material.color.MaterialColors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -43,6 +54,7 @@ class LockedFolderTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.runOnMainSync { AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES) }
         val context = instrumentation.targetContext
+        instrumentation.runOnMainSync { assertVaultPaletteRoles(context) }
         val id = java.util.UUID.randomUUID().toString()
         val record = File(context.noBackupFilesDir, "streamplayer_locked_v1/$id")
         check(record.mkdirs())
@@ -60,7 +72,15 @@ class LockedFolderTest {
                 assertEquals(Lifecycle.State.RESUMED, scenario.state)
                 scenario.onActivity { host ->
                     host.findViewById<BottomNavigationView>(R.id.bottom_nav).selectedItemId = R.id.tab_history
-                    host.findViewById<View>(R.id.historyLockedCard).performClick()
+                    val card = host.findViewById<MaterialCardView>(R.id.historyLockedCard)
+                    val badge = host.findViewById<ImageView>(R.id.historyLockedIcon)
+                    assertEquals(MaterialColors.getColor(card, MaterialR.attr.colorSurfaceContainerLow),
+                        card.cardBackgroundColor.defaultColor)
+                    assertEquals(MaterialColors.getColor(badge, MaterialR.attr.colorPrimaryContainer),
+                        (badge.background as GradientDrawable).color?.defaultColor)
+                    assertEquals(MaterialColors.getColor(badge, MaterialR.attr.colorOnPrimaryContainer),
+                        badge.imageTintList?.defaultColor)
+                    card.performClick()
                 }
                 assertTrue("The legacy folder must remain reachable if it contains media", waitFor {
                     instrumentation.uiAutomation.rootInActiveWindow
@@ -76,6 +96,9 @@ class LockedFolderTest {
                     val secure = host.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
                     val expected = if (secure) "Locked" else "Set a screen lock in Android Settings"
                     assertEquals(expected, host.findViewById<TextView>(R.id.vault_gate_status).text.toString())
+                    val gate = host.findViewById<MaterialCardView>(R.id.vault_lock_card)
+                    assertEquals(MaterialColors.getColor(gate, MaterialR.attr.colorSurfaceContainerLow),
+                        gate.cardBackgroundColor.defaultColor)
                     assertEquals(View.GONE, host.findViewById<View>(R.id.vault_rows).visibility)
                     assertFalse(host.findViewById<View>(R.id.vault_import).isShown)
                     assertTrue(host.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
@@ -137,6 +160,7 @@ class LockedFolderTest {
                         .fetchSemanticsNodes().any { it.boundsInWindow.width > 0 }
                 }.getOrDefault(false)
                 compose.waitUntil(8_000L) { hasTextNode("Set vault PIN") || hasTextNode("Enter PIN") }
+                compose.onNodeWithTag("nextVaultPaletteSurface").assertExists()
                 assertFalse("A locked vault must not render the imported filename", hasTextNode(name))
             }
         } finally {
@@ -188,6 +212,33 @@ class LockedFolderTest {
             }
         } finally {
             runBlocking { store.mutateAndAwait { it.copy(settings = saved) } }
+        }
+    }
+
+    private fun assertVaultPaletteRoles(context: android.content.Context) {
+        val modes = listOf("light" to Configuration.UI_MODE_NIGHT_NO, "dark" to Configuration.UI_MODE_NIGHT_YES)
+        val overlays = linkedMapOf("classic" to 0, "ocean" to R.style.StreamPalette_Ocean,
+            "forest" to R.style.StreamPalette_Forest, "lavender" to R.style.StreamPalette_Lavender)
+        if (StreamPalette.wallpaperAvailable()) overlays["dynamic"] = 0
+        for ((mode, mask) in modes) {
+            val config = Configuration(context.resources.configuration).apply {
+                uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or mask
+            }
+            for ((palette, overlay) in overlays) {
+                val basic = ContextThemeWrapper(context.createConfigurationContext(config), R.style.Theme_App)
+                if (overlay != 0) basic.theme.applyStyle(overlay, true)
+                val themed = if (palette == "dynamic") DynamicColors.wrapContextIfAvailable(basic) else basic
+                val card = MaterialCardView(themed).apply { applyVaultCardColors() }
+                val scheme = resolvePlaybackColors(context,
+                    AppearanceSnapshot.from(AppSettings(theme = mode, palette = palette)), config)
+                fun role(attr: Int) = MaterialColors.getColor(card, attr)
+                assertEquals(role(MaterialR.attr.colorSurfaceContainerLow), card.cardBackgroundColor.defaultColor)
+                assertEquals(role(MaterialR.attr.colorSurfaceContainer), scheme.surfaceContainer.toArgb())
+                assertEquals(role(MaterialR.attr.colorOnSurface), scheme.onSurface.toArgb())
+                assertEquals(role(MaterialR.attr.colorOnPrimaryContainer), scheme.onPrimaryContainer.toArgb())
+                assertTrue(ColorUtils.calculateContrast(scheme.onSurface.toArgb(), scheme.surfaceContainerHigh.toArgb()) >= 4.5)
+                assertTrue(ColorUtils.calculateContrast(scheme.onPrimaryContainer.toArgb(), scheme.primaryContainer.toArgb()) >= 4.5)
+            }
         }
     }
 

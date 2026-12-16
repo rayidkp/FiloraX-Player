@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.drawable.ColorDrawable
 import androidx.core.content.ContextCompat
 import android.os.Bundle
 import android.os.SystemClock
@@ -16,11 +17,20 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.view.WindowCompat
 import com.google.android.material.color.MaterialColors
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.ViewModelProvider
@@ -123,17 +133,14 @@ class NextVaultActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        val appearance = AppearanceSnapshot.from(StreamStore.get(this).state.value.settings)
+        val store = StreamStore.get(this)
+        val appearance = AppearanceSnapshot.from(store.state.value.settings)
         delegate.localNightMode = appearance.nightMode
         super.onCreate(savedInstanceState)
         StreamPalette.apply(this, appearance.palette)
         enableEdgeToEdge()
-        val palette = filoraXColorScheme(window.decorView)
-        val lightBars = MaterialColors.isColorLight(palette.surfaceContainer.toArgb())
-        WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = lightBars
-            isAppearanceLightNavigationBars = lightBars
-        }
+        // Set the launch window’s palette too, before the secure Compose surface draws.
+        applyVaultWindowColors(filoraXColorScheme(window.decorView).surfaceContainer.toArgb())
 
         pickerSession = ViewModelProvider(this, viewModelFactory {
             initializer { PickerSession() }
@@ -175,12 +182,39 @@ class NextVaultActivity : AppCompatActivity() {
         }
 
         setContent {
-            // Retain Next Player's typography and motion, but use FiloraX's actual palette.
-            NextPlayerTheme(darkTheme = !lightBars, dynamicColor = false) {
+            val ready by store.ready.collectAsStateWithLifecycle()
+            val state by store.state.collectAsStateWithLifecycle()
+            val savedAppearance = AppearanceSnapshot.from(state.settings)
+            val configuration = LocalConfiguration.current
+            val palette = remember(savedAppearance, configuration) {
+                resolvePlaybackColors(this, savedAppearance, configuration)
+            }
+            val container = palette.surfaceContainer.toArgb()
+            LaunchedEffect(container) { applyVaultWindowColors(container) }
+
+            // Keep upstream layout, typography, and motion. The secure surface supplies both the
+            // backdrop and the content color for keypad, PIN/setup, dialogs, and gallery.
+            NextPlayerTheme(darkTheme = !MaterialColors.isColorLight(container), dynamicColor = false) {
                 MaterialTheme(colorScheme = palette) {
-                    VaultScreen(viewModel = vault, onAddVideos = ::addVideos)
+                    Surface(
+                        modifier = Modifier.fillMaxSize().testTag("nextVaultPaletteSurface"),
+                        color = palette.surfaceContainer,
+                        contentColor = palette.onSurface,
+                    ) {
+                        // Startup restoration must not render the default palette before DataStore loads.
+                        if (ready) VaultScreen(viewModel = vault, onAddVideos = ::addVideos)
+                    }
                 }
             }
+        }
+    }
+
+    private fun applyVaultWindowColors(container: Int) {
+        window.setBackgroundDrawable(ColorDrawable(container))
+        val light = MaterialColors.isColorLight(container)
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light
         }
     }
 

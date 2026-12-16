@@ -16,7 +16,7 @@ import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 internal object SettingsAbout {
-    private const val REPO = "https://github.com/rayidkp/StreamPlayer"
+    private const val REPO = "https://github.com/rayidkp/FiloraX-Player"
     private const val UPDATES_HANDLE = "tgfiloraX"
     private const val UPDATES = "https://t.me/$UPDATES_HANDLE"
 
