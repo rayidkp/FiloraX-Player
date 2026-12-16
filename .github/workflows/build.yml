@@ -1,7 +1,7 @@
 name: build
 on:
   push:
-    branches-ignore: [qa/next-player-settings-v124]
+    branches-ignore: [qa/next-player-settings-v124, qa/ns-network-parity-v124]
   workflow_dispatch:
 concurrency:
   group: filorax-build-${{ github.ref }}

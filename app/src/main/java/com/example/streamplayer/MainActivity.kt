@@ -33,6 +33,8 @@ internal fun validStreamUrl(value: String): Boolean {
     if (raw.isBlank()) return false
     return when (value.substringBefore(':').lowercase(Locale.US)) {
         "http", "https" -> Uri.parse(value).let { !it.host.isNullOrBlank() && it.userInfo == null }
+        "rtsp" -> isPlainNetworkTransportUri(value, "rtsp")
+        "rtmp" -> BuildConfig.RTMP_QA && isPlainNetworkTransportUri(value, "rtmp")
         "content", "file" -> true
         else -> false
     }
@@ -328,7 +330,9 @@ class MainActivity : AppCompatActivity() {
     fun playFromHome(entry: StreamEntry) {
         if (!isOrdinaryEntry(entry)) return
         showEntry(entry)
-        playEntries(listOf(entry))
+        val local = Uri.parse(entry.url).scheme?.lowercase(Locale.US) in setOf("content", "file")
+        // Saved network history reopens the stream controls, but no cookies or DRM credentials are saved.
+        playEntries(listOf(entry), fromNetworkTab = !local)
     }
     internal fun playEntries(entries: List<StreamEntry>, startIndex: Int = 0, shuffle: Boolean = false,
         repeatMode: Int = 0, offerResume: Boolean = true, fromNetworkTab: Boolean = false, explicitQueue: Boolean = false,

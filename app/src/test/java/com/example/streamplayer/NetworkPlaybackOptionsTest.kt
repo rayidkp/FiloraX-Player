@@ -42,4 +42,12 @@ class NetworkPlaybackOptionsTest {
         assertNull(NetworkPlaybackSessions.find(token, "https://other.example.test/video.mpd?variant=1"))
         assertNull(NetworkPlaybackSessions.find(null, media))
     }
+    @Test fun unsupportedDrmHasDeviceSpecificMessageButPlainStreamsAreUnaffected() {
+        assertNull(NetworkPlaybackOptions().drmDeviceError { error("Plain streams do not query Android DRM") })
+        val playReady = NetworkPlaybackOptions(
+            drmLicenseUrl = "https://license.example.test/request", drmScheme = "playready",
+        )
+        assertNotNull(playReady.drmDeviceError { false })
+        assertNull(playReady.drmDeviceError { scheme -> scheme == androidx.media3.common.C.PLAYREADY_UUID })
+    }
 }

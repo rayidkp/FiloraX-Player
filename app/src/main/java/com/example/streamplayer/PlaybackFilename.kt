@@ -26,7 +26,7 @@ internal object PlaybackFilename {
             "file" -> tail ?: given
             "content" -> given?.takeUnless { it.equals(tail, true) && !hasExtension(it) }
                 ?: tail?.takeIf(::hasExtension)
-            "http", "https" -> given?.takeUnless { '?' in it || '#' in it } ?: tail?.takeUnless {
+            "http", "https", "rtsp", "rtmp" -> given?.takeUnless { '?' in it || '#' in it } ?: tail?.takeUnless {
                 it.lowercase(Locale.ROOT) in genericNetworkFiles || !hasExtension(it)
             } ?: uri.host?.let(::clean)
             else -> given

@@ -72,7 +72,11 @@ class HomeFragment : Fragment(R.layout.activity_main) {
         touched = true
         customLayout.visibility = if (ua.text.toString() == "Custom") View.VISIBLE else View.GONE
         val state = gather()
-        if (!isLockedEntry(state)) host.store.mutate { it.copy(home = state) }
+        val nativeTransport = state.url.substringBefore(':').lowercase(java.util.Locale.ROOT) in setOf("rtsp", "rtmp")
+        // Don't autosave malformed native transport drafts (they may contain rejected credentials).
+        val invalidDraft = nativeTransport && !validStreamUrl(state.url)
+        inputs[0].isSaveEnabled = !invalidDraft
+        if (!invalidDraft && !isLockedEntry(state)) host.store.mutate { it.copy(home = state) }
     }
     private fun gather(): StreamEntry {
         fun field(i: Int) = inputs[i].text.toString().trim()
@@ -94,7 +98,9 @@ class HomeFragment : Fragment(R.layout.activity_main) {
                 drmLicenseUrl = drmLicense.text.toString().trim(),
                 drmScheme = drmScheme.text.toString().takeIf { it in DRM_SCHEMES } ?: DRM_SCHEMES.first(),
             )
-            val error = options.validationError(entry.url)
+            val error = options.validationError(entry.url) ?: options.drmDeviceError { scheme ->
+                runCatching { android.media.MediaDrm.isCryptoSchemeSupported(scheme) }.getOrDefault(false)
+            }
             if (error != null) {
                 Toast.makeText(requireContext(), error, Toast.LENGTH_SHORT).show()
                 return@withValid

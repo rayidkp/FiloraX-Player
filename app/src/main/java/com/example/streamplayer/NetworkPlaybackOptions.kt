@@ -29,6 +29,19 @@ internal class NetworkPlaybackOptions(
         return null
     }
 
+    // A valid license URL cannot make an unsupported Android DRM plug-in available.
+    fun drmDeviceError(isSupported: (UUID) -> Boolean): String? {
+        if (drmLicenseUrl.isBlank()) return null
+        val scheme = schemeId() ?: return null // The form has its own validation for this.
+        if (isSupported(scheme)) return null
+        val name = when (drmScheme) {
+            "widevine" -> "Widevine"
+            "playready" -> "PlayReady"
+            else -> "ClearKey"
+        }
+        return "$name is not supported on this Android device"
+    }
+
     fun drmConfiguration(): MediaItem.DrmConfiguration? {
         val scheme = schemeId() ?: return null
         if (!isSecureNetworkUri(drmLicenseUrl)) return null
@@ -45,6 +58,16 @@ internal class NetworkPlaybackOptions(
         "clearkey" -> C.CLEARKEY_UUID
         else -> null
     }
+}
+
+/** Native cleartext streaming protocols must never receive persisted sign-in data or options. */
+internal fun isPlainNetworkTransportUri(value: String, expectedScheme: String): Boolean {
+    if (value.isBlank() || value.any { it.isWhitespace() || it.isISOControl() || it == '\\' }) return false
+    val uri = runCatching { URI(value) }.getOrNull() ?: return false
+    return uri.scheme == expectedScheme && !uri.host.isNullOrBlank() &&
+        (uri.port == -1 || uri.port in 1..65535) &&
+        uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null &&
+        uri.path?.none { it.isWhitespace() || it.isISOControl() || it == '\\' } == true
 }
 
 private fun isSecureNetworkUri(value: String): Boolean {

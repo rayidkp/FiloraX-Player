@@ -1,11 +1,11 @@
 name: FiloraX Next Player UI QA
 on:
   push:
-    branches: ['qa/next-player-settings-v124']
+    branches: ['qa/ns-network-parity-v124']
 permissions:
   contents: read
 concurrency:
-  group: filorax-next-player-settings
+  group: filorax-next-player-settings-and-network
   cancel-in-progress: true
 jobs:
   android-ui:
@@ -51,3 +51,70 @@ jobs:
             printf '%s\n' 'Signature does not match v1.23. This QA build cannot replace the published APK in place.'
           fi
           cat "$RUNNER_TEMP/filorax-signing.txt"
+  rtmp-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      FILORAX_USE_CENTRAL_MIRROR: "true"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.9.0
+      - name: Prepare pinned RTMP source and 16 KB Android emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/bootstrap-nextplayer.py
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          manager="$(find "$sdk/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)"
+          "$manager" --sdk_root="$sdk" --list > "$RUNNER_TEMP/qa-sdk.txt"
+          image="$(awk -F ' *[|] *' '/system-images;android-(35|36);[^;]*ps16k[^;]*;x86_64/ {gsub(/^[[:space:]]+|[[:space:]]+$/, "", $1); print $1}' "$RUNNER_TEMP/qa-sdk.txt" | sort -Vr | head -1)"
+          test -n "$image" || { echo "No 16 KB x86_64 image in this Android SDK catalog"; exit 1; }
+          "$manager" --sdk_root="$sdk" --install 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;28.2.13676358' 'emulator' 'platform-tools' "$image"
+          curl -fLsS --retry 2 https://codeload.github.com/mcxinyu/LibRtmp-Client-for-Android/tar.gz/refs/tags/v3.2.0.m2 -o "$RUNNER_TEMP/rtmp-source.tar.gz"
+          ANDROID_NDK_HOME="$sdk/ndk/28.2.13676358" bash tools/stage-rtmp-qa.sh "$RUNNER_TEMP/rtmp-source.tar.gz"
+          sudo chmod a+rw /dev/kvm
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/filorax-rtmp-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          "$(dirname "$manager")/avdmanager" create avd --force --name filorax_rtmp --package "$image" --device pixel_6 </dev/null
+          nohup "$sdk/emulator/emulator" -avd filorax_rtmp -no-window -no-audio -no-snapshot -gpu swiftshader -cores 4 -memory 4096 > "$RUNNER_TEMP/rtmp-emulator.log" 2>&1 &
+      - name: Run the separate RTMP preview on real 16 KB x86_64 Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export PATH="$sdk/platform-tools:$PATH"
+          gradle --no-daemon -PfiloraxPreview=true -PfiloraxRtmpQa=true :app:assembleDebug :app:assembleDebugAndroidTest
+          timeout 180 adb wait-for-device
+          timeout 150 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
+          test "$(adb shell getconf PAGE_SIZE | tr -d '\r')" = 16384
+          test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get -o Acquire::Retries=3 update
+            sudo apt-get -o Acquire::Retries=3 install --no-install-recommends -y ffmpeg
+          fi
+          ENABLE_RTMP_FIXTURE=true bash .github/scripts/start-rtsp-test-fixture.sh
+          adb reverse tcp:11935 tcp:11935
+          adb shell input keyevent 82
+          adb shell settings put secure immersive_mode_confirmations confirmed
+          adb install -t app/build/outputs/apk/debug/app-debug.apk
+          adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          adb shell am instrument -w -r -e syntheticRtmp rtmp://127.0.0.1:11935/fixture -e class com.example.streamplayer.RtmpQaPlaybackTest \
+             com.filorax.player.v121test.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/rtmp-test-result.txt"
+          grep -E '^OK \(1 test\)' "$RUNNER_TEMP/rtmp-test-result.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rtmp-qa-logs
+          path: |
+            ${{ runner.temp }}/rtmp-test-result.txt
+            ${{ runner.temp }}/rtmp-emulator.log
+            ${{ runner.temp }}/filorax-local-stream-fixture/*.log
+          if-no-files-found: ignore

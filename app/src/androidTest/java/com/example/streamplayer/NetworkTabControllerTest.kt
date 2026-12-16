@@ -172,6 +172,35 @@ class NetworkTabControllerTest {
         }
     }
 
+    @Test fun dashAndSmoothStreamingRequestAudioAndVideoChunks() {
+        val runner = InstrumentationRegistry.getInstrumentation()
+        val context = runner.targetContext
+        listOf("/dash/fixture.mpd", "/smooth.ism/Manifest").forEach { manifest ->
+            FixtureServer().use { server ->
+                val url = server.origin + manifest
+                ActivityScenario.launch<PlayerActivity>(PlayerActivity.intent(context,
+                    listOf(StreamEntry(url = url)), 0, 0L, false, 0, fromNetworkTab = true)).use {
+                    await(15_000L, "$manifest media chunks") {
+                        val requests = server.requests.map { request -> request.path }
+                        manifest in requests && if (manifest.endsWith(".mpd")) {
+                            requests.any { it.startsWith("/dash/chunk-0-") } &&
+                                requests.any { it.startsWith("/dash/chunk-1-") }
+                        } else {
+                            requests.any { it.contains("/Fragments(video=") } &&
+                                requests.any { it.contains("/Fragments(audio=") }
+                        }
+                    }
+                    await(12_000L, "$manifest plays through the network route") {
+                        StreamStore.get(context).state.value.history.any { entry -> entry.entry.url == url }
+                    }
+                }
+                StreamStore.get(context).mutate { state ->
+                    state.copy(history = state.history.filterNot { it.entry.url == url })
+                }
+            }
+        }
+    }
+
     @Test fun sameHttpMediaDoesNotSelectNetworkProfileWithoutTabOrigin() {
         FixtureServer().use { server ->
             val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -353,9 +382,17 @@ class NetworkTabControllerTest {
                             }
                             return@runCatching
                         }
-                        if (!name.matches(Regex("[a-z0-9-]+\\.(m3u8|ts)"))) return@runCatching
+                        val mime = when {
+                            name.matches(Regex("""[a-z0-9-]+[.]m3u8""")) -> "application/vnd.apple.mpegurl"
+                            name.matches(Regex("""[a-z0-9-]+[.]ts""")) -> "video/mp2t"
+                            name == "dash/fixture.mpd" -> "application/dash+xml"
+                            name.matches(Regex("""dash/[a-z0-9-]+[.]m4s""")) -> "application/octet-stream"
+                            name == "smooth.ism/Manifest" -> "application/vnd.ms-sstr+xml"
+                            name.matches(Regex("""smooth[.]ism/QualityLevels[(][0-9]+[)]/Fragments[(](video|audio)=[0-9]+[)]""")) ->
+                                "application/octet-stream"
+                            else -> return@runCatching
+                        }
                         val bytes = assets.open("network-controller/$name").use { it.readBytes() }
-                        val mime = if (name.endsWith(".m3u8")) "application/vnd.apple.mpegurl" else "video/mp2t"
                         val headers = "HTTP/1.1 200 OK\r\nContent-Type: $mime\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
                         socket.getOutputStream().apply { write(headers.toByteArray(Charsets.US_ASCII)); write(bytes); flush() }
                     }

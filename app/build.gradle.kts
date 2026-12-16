@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.security.MessageDigest
 
 plugins {
     id("com.android.application")
@@ -18,15 +19,31 @@ require(!filoraxArm64Preview || filoraxAbi == null || filoraxAbi == "arm64-v8a")
 }
 val selectedFiloraxAbi = filoraxAbi ?: "arm64-v8a".takeIf { filoraxArm64Preview }
 
+val filoraxRtmpQa = providers.gradleProperty("filoraxRtmpQa").orNull == "true"
+val stagedRtmp = layout.buildDirectory.file("rtmp-qa/rtmp-client.aar")
+if (filoraxRtmpQa) {
+    require(filoraxPreview) { "RTMP QA is only available in the separate FiloraX preview application." }
+    val aar = stagedRtmp.get().asFile
+    val checksum = aar.resolveSibling("${aar.name}.sha256")
+    require(aar.isFile && checksum.isFile) { "Run tools/stage-rtmp-qa.sh first." }
+    val actual = MessageDigest.getInstance("SHA-256").digest(aar.readBytes()).joinToString("") { "%02x".format(it) }
+    require(actual == checksum.readText().trim()) { "Staged RTMP AAR checksum mismatch." }
+}
+
 android {
     namespace = "com.example.streamplayer"
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     compileSdk {
         version = release(37) { minorApiLevel = 0 }
     }
     defaultConfig {
+        buildConfigField("boolean", "RTMP_QA", filoraxRtmpQa.toString())
         applicationId = if (filoraxPreview) "com.filorax.player.v121test" else "com.filorax.player"
-        manifestPlaceholders["filoraxLabel"] = if (filoraxPreview) "FiloraX Test 1.21" else "@string/app_name"
+        manifestPlaceholders["filoraxLabel"] = when {
+            filoraxRtmpQa -> "FiloraX RTMP QA"
+            filoraxPreview -> "FiloraX Test 1.21"
+            else -> "@string/app_name"
+        }
         selectedFiloraxAbi?.let { abi -> ndk { abiFilters += abi } }
         minSdk = 24
         targetSdk = 34
@@ -88,10 +105,15 @@ dependencies {
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     val media3 = "1.11.1"
+    if (filoraxRtmpQa) {
+        implementation("androidx.media3:media3-datasource-rtmp:$media3") { exclude("io.antmedia", "rtmp-client") }
+        implementation(files(stagedRtmp))
+    }
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-exoplayer-hls:$media3")
     implementation("androidx.media3:media3-exoplayer-dash:$media3")
+    implementation("androidx.media3:media3-exoplayer-smoothstreaming:$media3")
     implementation("androidx.media3:media3-ui:$media3")
     implementation("androidx.media3:media3-session:$media3")
     implementation("androidx.media3:media3-inspector-frame:$media3")

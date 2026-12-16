@@ -165,6 +165,8 @@ change(ns + "service/ApiMediaSourceFactory.kt", "/** Creates independent sources
 object FiloraXSourcePolicy {
     var factory: ((Context, android.net.Uri, Map<String, String>, String?) -> DataSource.Factory)? = null
     var drm: ((android.net.Uri, String?) -> MediaItem.DrmConfiguration?)? = null
+    var localSubtitle: ((Context, android.net.Uri, android.net.Uri) -> MediaItem.SubtitleConfiguration?)? = null
+    var withLocalSubtitles: ((Context, MediaItem, MediaSource.Factory) -> MediaSource)? = null
 }
 
 /** Creates independent sources""")
@@ -177,10 +179,72 @@ change(ns + "service/ApiMediaSourceFactory.kt", """        return DefaultMediaSo
             FiloraXSourcePolicy.drm?.invoke(uri, sessionToken)
         }
         val configuredMedia = mediaItem.buildUpon().setDrmConfiguration(drmConfiguration).build()
-        return DefaultMediaSourceFactory(
+        val primary = DefaultMediaSourceFactory(
 """)
 change(ns + "service/ApiMediaSourceFactory.kt", """            .createMediaSource(mediaItem)""",
-       """            .createMediaSource(configuredMedia)""")
+       """        return FiloraXSourcePolicy.withLocalSubtitles?.invoke(context, configuredMedia, primary)
+            ?: primary.createMediaSource(configuredMedia)""")
+change(ns + "service/PlayerService.kt", '''                    val newSubConfiguration = uriToSubtitleConfiguration(''',
+       '''                    val playback = session.player
+                    val currentItem = playback.currentMediaItem ?: return@future SessionResult(SessionError.ERROR_INVALID_STATE)
+                    val mediaUri = currentItem.localConfiguration?.uri
+                    if (mediaUri?.scheme?.lowercase(java.util.Locale.ROOT) in setOf("http", "https", "rtsp", "rtmp", "rtmps")) {
+                        if (controller.uid != applicationInfo.uid || mediaUri == null) {
+                            return@future SessionResult(SessionError.ERROR_BAD_VALUE)
+                        }
+                        val attached = withContext(Dispatchers.IO) {
+                            FiloraXSourcePolicy.localSubtitle?.invoke(this@PlayerService, mediaUri, subtitleUri)
+                        } ?: return@future SessionResult(SessionError.ERROR_BAD_VALUE)
+                        // The picker may complete after the queue advances; never attach to the next video.
+                        if (playback.currentMediaItem?.localConfiguration?.uri != mediaUri) {
+                            return@future SessionResult(SessionError.ERROR_INVALID_STATE)
+                        }
+                        if (currentItem.localConfiguration?.subtitleConfigurations?.none { it.uri == attached.uri } == true) {
+                            playback.addAdditionalSubtitleConfiguration(attached)
+                        }
+                        return@future SessionResult(SessionResult.RESULT_SUCCESS)
+                    }
+                    val newSubConfiguration = uriToSubtitleConfiguration(''')
+change(ns + "service/PlayerService.kt", "val subConfigurations = (localSubs + externalSubs).map",
+       "val subConfigurations = (localSubs + externalSubs.takeUnless { isNetwork }.orEmpty()).map")
+change(ns + "PlayerActivity.kt", '''    private fun selectSubtitle() {
+        lifecycleScope.launch {
+            val uri''', '''    private fun selectSubtitle() {
+        lifecycleScope.launch {
+            val controller = snapshotFlow { mediaController }.filterNotNull().first()
+            val originalUri = controller.currentMediaItem?.localConfiguration?.uri ?: return@launch
+            val uri''')
+change(ns + "PlayerActivity.kt", '''            contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+            snapshotFlow { mediaController }.filterNotNull().first().addSubtitleTrack(uri = uri)''',
+       '''            if (controller.currentMediaItem?.localConfiguration?.uri != originalUri) return@launch
+            val granted = try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                true
+            } catch (_: SecurityException) {
+                false
+            }
+            if (!granted || !controller.addSubtitleTrack(uri = uri)) {
+                Toast.makeText(this@PlayerActivity, "Unable to open subtitle", Toast.LENGTH_SHORT).show()
+            }''')
+change(ns + "service/CustomCommands.kt", "fun MediaController.addSubtitleTrack(uri: Uri) {",
+       "suspend fun MediaController.addSubtitleTrack(uri: Uri): Boolean {")
+change(ns + "service/CustomCommands.kt", '''    sendCustomCommand(
+        CustomCommands.ADD_SUBTITLE_TRACK.sessionCommand,
+        args,
+    )''', '''    return sendCustomCommand(
+        CustomCommands.ADD_SUBTITLE_TRACK.sessionCommand,
+        args,
+    ).await().resultCode == SessionResult.RESULT_SUCCESS''')
+change(ns + "PlayerActivity.kt", "val apiSubs = request.getSubs().map { subtitle ->",
+       """val apiSubs = request.getSubs().filter { subtitle ->
+            val scheme = android.net.Uri.parse(playlist.getOrElse(mediaItemIndexToPlay) { uri.toString() })
+                .scheme?.lowercase(java.util.Locale.ROOT)
+            scheme !in setOf("http", "https", "rtsp", "rtmp", "rtmps") ||
+                subtitle.uri.scheme in setOf("http", "https")
+        }.map { subtitle ->""")
 change(ns + "utils/PlayerApi.kt", """                            if (index == selectedIndex &&
                                 hasPosition
 """, """                            if (index == selectedIndex && filoraxNetworkPlayback) {

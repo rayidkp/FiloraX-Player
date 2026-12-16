@@ -266,10 +266,19 @@ internal fun nextPlayerSources(
     }
     val ua = headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value ?: "FiloraX Player"
     val http = DataSource.Factory { OriginHttpDataSource(mediaUri, compat, ua, 15_000) }
-    return ResolvingDataSource.Factory(DefaultDataSource.Factory(context, http)) { spec ->
+    return ResolvingDataSource.Factory(DefaultDataSource.Factory(context, http)) resolver@{ spec ->
         if (sessionToken != null && session == null) throw IOException("Reopen the stream and enter its Network options again")
         val uri = spec.uri
         if (PrivateVault.isVaultUri(context, uri)) throw IOException("Media is unavailable")
+        if (mediaUri.scheme == "rtmp") {
+            if (!BuildConfig.RTMP_QA || uri != mediaUri ||
+                !isPlainNetworkTransportUri(uri.toString(), "rtmp") || sessionToken != null ||
+                spec.httpMethod != DataSpec.HTTP_METHOD_GET || spec.httpBody != null
+            ) throw IOException("Use one direct RTMP URL without sign-in details")
+            // DefaultDataSource selects the installed AndroidX RTMP implementation. It
+            // must never receive HTTP options or a subresource from another protocol.
+            return@resolver spec.withRequestHeaders(emptyMap())
+        }
         when (uri.scheme?.lowercase(java.util.Locale.ROOT)) {
             "http", "https" -> {
                 if (uri.userInfo != null || uri.host.isNullOrBlank() || spec.httpBody != null ||
@@ -278,7 +287,9 @@ internal fun nextPlayerSources(
                 spec.withRequestHeaders(noCredentialHeaders(spec.httpRequestHeaders, sameOrigin(mediaUri, uri)))
             }
             "file", "content", "asset", "rawresource" -> {
-                if (mediaUri.scheme in setOf("http", "https")) throw IOException("Remote media cannot load local files")
+                if (mediaUri.scheme?.lowercase(java.util.Locale.ROOT) in setOf("http", "https", "rtsp")) {
+                    throw IOException("Remote media cannot load local files")
+                }
                 spec
             }
             else -> throw IOException("Unsupported media URL")

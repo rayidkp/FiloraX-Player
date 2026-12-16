@@ -93,6 +93,8 @@ class FiloraXApplication : Application(), SingletonImageLoader.Factory {
             store.state.map { it.settings }.distinctUntilChanged().collect(bridge::apply)
         }
         FiloraXSourcePolicy.factory = ::nextPlayerSources
+        FiloraXSourcePolicy.localSubtitle = NetworkLocalSubtitles::attach
+        FiloraXSourcePolicy.withLocalSubtitles = NetworkLocalSubtitles::create
         FiloraXSourcePolicy.drm = { uri, token ->
             NetworkPlaybackSessions.find(token, uri)?.drmConfiguration()
         }

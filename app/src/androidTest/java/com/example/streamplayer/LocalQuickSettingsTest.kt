@@ -19,6 +19,10 @@ class LocalQuickSettingsTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.runOnMainSync { AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES) }
         val store = StreamStore.get(instrumentation.targetContext)
+        val deadline = SystemClock.uptimeMillis() + 5_000
+        while (!store.ready.value && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(50)
+        assertTrue(store.ready.value)
+        val saved = store.state.value.settings
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { host ->
                 assertTrue(host.findViewById<View>(R.id.toolbar_quick_settings).performClick())
@@ -28,6 +32,11 @@ class LocalQuickSettingsTest {
                 listOf("Quick Settings", "Tree", "Folders", "Videos", "List", "Grid", "Fields").forEach { label ->
                     assertTrue("Missing Quick Settings control: $label", visibleText(label) != null)
                 }
+                val duration = preferenceButton("Duration") ?: error("Missing Duration sort option")
+                duration.performClick()
+                assertTrue(preferenceButton("Shortest") != null)
+                assertTrue(preferenceButton("Longest")?.performClick() == true)
+                assertTrue(preferenceButton("Longest")?.isChecked == true)
                 val grid = visibleText("Grid") as? com.google.android.material.button.MaterialButton
                     ?: error("Missing Grid segment")
                 grid.performClick()
@@ -38,11 +47,20 @@ class LocalQuickSettingsTest {
             while (store.state.value.settings.localLayout != "grid" && SystemClock.uptimeMillis() < until) SystemClock.sleep(50)
             try {
                 assertTrue(store.state.value.settings.localLayout == "grid")
+                assertTrue(store.state.value.settings.localSort == "duration")
+                assertTrue(store.state.value.settings.localDescending)
             } finally {
-                store.mutate { it.copy(settings = it.settings.copy(localLayout = "list")) }
+                store.mutate { it.copy(settings = it.settings.copy(
+                    localLayout = saved.localLayout, localSort = saved.localSort,
+                    localDescending = saved.localDescending)) }
             }
         }
     }
+    private fun preferenceButton(label: String): com.google.android.material.button.MaterialButton? =
+        WindowInspector.getGlobalWindowViews().asSequence().flatMap(::views)
+            .filterIsInstance<com.google.android.material.button.MaterialButton>()
+            .firstOrNull { it.isShown && it.text.toString() == label }
+
     private fun visibleText(label: String): TextView? = WindowInspector.getGlobalWindowViews().asSequence()
         .flatMap(::views).filterIsInstance<TextView>().firstOrNull { it.isShown && it.text.toString() == label }
     private fun views(view: View): Sequence<View> = sequence {

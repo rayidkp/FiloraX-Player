@@ -79,6 +79,7 @@ jobs:
               -hls_time 4 -hls_list_size 0 -hls_segment_filename "$assets/network-controller/$quality-%d.ts" \
               "$assets/network-controller/$quality.m3u8"
           done
+          python3 .github/scripts/make-adaptive-test-media.py "$assets/network-controller"
           # Signal the profile and level actually encoded in both variants.
           sed -i -E 's/avc1\.42c00[cd]/avc1.42c01e/g' "$assets/network-controller/fixture.m3u8"
           gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
@@ -102,16 +103,26 @@ jobs:
           "$adb" logcat -d -t 6000 > app/build/outputs/androidTest-results/streaming-logcat.txt || true
           "$adb" pull "/sdcard/Android/data/com.filorax.player/files/streaming-network-failure.png" app/build/outputs/androidTest-results/ || true
           "$adb" shell am force-stop com.filorax.player
+          "$adb" shell am instrument -w -r -e class com.example.streamplayer.NetworkTabControllerTest#dashAndSmoothStreamingRequestAudioAndVideoChunks com.filorax.player.test/androidx.test.runner.AndroidJUnitRunner \
+            | tee app/build/outputs/androidTest-results/adaptive-formats.txt
+          "$adb" shell am force-stop com.filorax.player
           "$adb" shell am instrument -w -r -e class com.example.streamplayer.UpstreamPlaybackTest,com.example.streamplayer.HomeLibraryFirstLaunchTest#freshHomePromptsAndShowsActualFolderWithoutScanStrip,com.example.streamplayer.AppearanceRegressionTest,com.example.streamplayer.LibraryNavigationTest,com.example.streamplayer.LockedFolderTest,com.example.streamplayer.PlaybackFilenameTest,com.example.streamplayer.LocalRowRenderingTest#portraitLongMkvFilenameHasVisibleGlyphsWithoutBadgesInFolderAndGrid com.filorax.player.test/androidx.test.runner.AndroidJUnitRunner \
             | tee app/build/outputs/androidTest-results/instrumentation.txt
           "$adb" shell am force-stop com.filorax.player
           "$adb" shell am instrument -w -r -e class com.example.streamplayer.LocalVaultImportTest,com.example.streamplayer.HistoryTabTest,com.example.streamplayer.LibrarySettingsTest,com.example.streamplayer.ShellPaletteTest,com.example.streamplayer.PlaybackPaletteTest,com.example.streamplayer.VolumeHudPaletteTest com.filorax.player.test/androidx.test.runner.AndroidJUnitRunner \
             | tee app/build/outputs/androidTest-results/history-vault-instrumentation.txt
+          "$adb" shell am force-stop com.filorax.player
+          bash .github/scripts/start-rtsp-test-fixture.sh
+          "$adb" reverse tcp:18554 tcp:18554
+          "$adb" shell am instrument -w -r -e syntheticRtsp rtsp://127.0.0.1:18554/fixture -e class com.example.streamplayer.LocalQuickSettingsTest,com.example.streamplayer.SubtitleSettingsTest,com.example.streamplayer.RtspPlaybackTest com.filorax.player.test/androidx.test.runner.AndroidJUnitRunner \
+            | tee app/build/outputs/androidTest-results/settings-presentation.txt
           for screenshot in controller-portrait controller-landscape library-local library-playlist library-first-launch library-folders library-folder-detail local-portrait-default-title local-portrait-large-title gesture-brightness gesture-landscape gesture-volume gesture-seek; do
             "$adb" pull "/sdcard/Android/data/com.filorax.player/files/$screenshot.png" app/build/outputs/androidTest-results/ || true
           done
           "$adb" logcat -d -t 1500 > app/build/outputs/androidTest-results/logcat.txt || true
           grep -E '^OK \(1 test\)' app/build/outputs/androidTest-results/streaming-instrumentation.txt
+          grep -E '^OK \(1 test\)' app/build/outputs/androidTest-results/adaptive-formats.txt
+          grep -E '^OK \(4 tests\)' app/build/outputs/androidTest-results/settings-presentation.txt
           grep -E '^OK \(10 tests\)' app/build/outputs/androidTest-results/instrumentation.txt
           grep -E '^OK \(10 tests\)' app/build/outputs/androidTest-results/history-vault-instrumentation.txt
       - uses: actions/upload-artifact@v4
