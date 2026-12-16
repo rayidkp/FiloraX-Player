@@ -1,4 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
 <bitmap xmlns:android="http://schemas.android.com/apk/res/android"
-    android:src="@drawable/filorax_launcher_art"
+    android:src="@drawable/filorax_uploaded_logo"
     android:gravity="fill"
     android:filter="true" />

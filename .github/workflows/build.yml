@@ -7,10 +7,10 @@ permissions:
   contents: read
 jobs:
   android-ui:
-    if: github.ref_name == 'streamplayer-v1.21-player-test'
+    if: github.ref_name == 'streamplayer-v1.21-player-test' || github.ref_name == 'filorax-beta-v1.22'
     uses: ./.github/workflows/android-smoke.yml
   settings-restart:
-    if: github.ref_name == 'streamplayer-v1.21-player-test'
+    if: github.ref_name == 'streamplayer-v1.21-player-test' || github.ref_name == 'filorax-beta-v1.22'
     uses: ./.github/workflows/settings-restart-qa.yml
   apk:
     # Produce an installable private preview while instrumentation runs independently.
@@ -49,6 +49,32 @@ jobs:
           "$aapt" dump badging app/build/outputs/apk/release/app-release.apk | tee apk-badging.txt
           grep -F "package: name='com.filorax.player'" apk-badging.txt
           grep -F "application-label:'FiloraX Player'" apk-badging.txt
+      - name: Verify and stage Beta release files
+        if: github.repository == 'rayidkp/StreamPlayer' && github.ref_name == 'filorax-beta-v1.22'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          buildtools="$(dirname "$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -1)")"
+          apk=app/build/outputs/apk/release/app-release.apk
+          "$buildtools/apksigner" verify --verbose --print-certs "$apk"
+          "$buildtools/zipalign" -c -P 16 4 "$apk"
+          grep -F "versionCode='26' versionName='1.22'" apk-badging.txt
+          unzip -l "$apk" | grep -F 'filorax_uploaded_logo'
+          mkdir -p beta-release
+          cp "$apk" beta-release/FiloraX-Player-1.22.apk
+          src="$RUNNER_TEMP/FiloraX-Player-1.22"
+          mkdir -p "$src"
+          git archive "$GITHUB_SHA" | tar -xf - -C "$src"
+          cp -a .nextplayer "$src"/
+          tar -czf beta-release/FiloraX-Player-1.22-source.tar.gz -C "$RUNNER_TEMP" FiloraX-Player-1.22
+          (cd beta-release && sha256sum FiloraX-Player-1.22.apk FiloraX-Player-1.22-source.tar.gz > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        if: github.repository == 'rayidkp/StreamPlayer' && github.ref_name == 'filorax-beta-v1.22'
+        with:
+          name: FiloraX-Beta-release-files
+          path: beta-release/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: github.ref_name != 'streamplayer-v1.21-player-test'
         with:
@@ -86,3 +112,21 @@ jobs:
           name: unit-test-results
           path: app/build/test-results/**/*.xml
           if-no-files-found: ignore
+  publish-beta:
+    if: github.repository == 'rayidkp/StreamPlayer' && github.ref_name == 'filorax-beta-v1.22'
+    needs: [apk, android-ui, settings-restart]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: FiloraX-Beta-release-files
+          path: beta-release
+      - name: Publish Beta and retire previous release listings
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/publish-filorax-beta.sh

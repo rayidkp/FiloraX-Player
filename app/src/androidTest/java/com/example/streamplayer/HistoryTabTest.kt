@@ -1,7 +1,13 @@
 package com.example.streamplayer
 
+import android.content.res.Configuration
 import android.view.View
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import dev.anilbeesetti.nextplayer.core.ui.R as NextR
@@ -74,6 +80,72 @@ class HistoryTabTest {
                 networkWatchHistory = initial.settings.networkWatchHistory,
             ), history = initial.history) }
         }
+    }
+
+    @Test fun historyHeaderOverflowRowsAndEmptyStatesHaveRenderedContrastInDarkAndLight() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = StreamStore.get(context)
+        compose.waitUntil(10_000) { store.ready.value }
+        val initial = store.state.value
+        val row = HistoryEntry(StreamEntry(url = "https://example.test/history.mp4",
+            title = "History contrast fixture"), 1L, 0L)
+        try {
+            listOf("dark", "light").forEach { theme ->
+                store.mutate { current -> current.copy(
+                    settings = current.settings.copy(theme = theme, palette = "ocean", localWatchHistory = true),
+                    history = listOf(row),
+                ) }
+                compose.waitUntil(10_000) { store.state.value.settings.theme == theme && store.state.value.history == listOf(row) }
+                ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                    val expected = if (theme == "dark") Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+                    compose.waitUntil(10_000) {
+                        var matches = false
+                        scenario.onActivity { host ->
+                            matches = (host.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == expected
+                        }
+                        matches
+                    }
+                    scenario.onActivity { host ->
+                        host.findViewById<BottomNavigationView>(R.id.bottom_nav).selectedItemId = R.id.tab_history
+                    }
+                    assertContrast(theme, "header", compose.onNodeWithText(context.getString(NextR.string.history)))
+                    assertContrast(theme, "overflow", compose.onNodeWithTag("historyMenu"), minRatio = 3f)
+                    assertContrast(theme, "row", compose.onNodeWithText("History contrast fixture", useUnmergedTree = true))
+                    store.mutate { current -> current.copy(history = emptyList()) }
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodesWithText(context.getString(NextR.string.no_watch_history)).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    assertContrast(theme, "empty label", compose.onNodeWithText(context.getString(NextR.string.no_watch_history)))
+                    store.mutate { current -> current.copy(settings = current.settings.copy(localWatchHistory = false)) }
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodesWithText(context.getString(NextR.string.watch_history_turned_off)).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    assertContrast(theme, "paused label", compose.onNodeWithText(context.getString(NextR.string.watch_history_turned_off)))
+                }
+            }
+        } finally {
+            store.mutate { it.copy(settings = initial.settings, history = initial.history) }
+            compose.waitUntil(10_000) { store.state.value.settings == initial.settings && store.state.value.history == initial.history }
+        }
+    }
+
+    private fun assertContrast(theme: String, label: String, node: SemanticsNodeInteraction, minRatio: Float = 4.5f) {
+        val pixels = node.assertIsDisplayed().captureToImage().toPixelMap()
+        // The bounds are just text or an icon button. The most frequent color is the
+        // actual painted background; require several solid, visible foreground pixels.
+        val colors = mutableMapOf<Int, Pair<Float, Int>>()
+        for (y in 1 until pixels.height - 1) for (x in 1 until pixels.width - 1) {
+            val color = pixels[x, y]
+            val argb = color.toArgb()
+            val existing = colors[argb]
+            colors[argb] = if (existing == null) color.luminance() to 1 else existing.first to existing.second + 1
+        }
+        val background = colors.values.maxBy { it.second }.first
+        val lit = colors.values.sumOf { (foreground, count) ->
+            val ratio = (maxOf(foreground, background) + .05f) / (minOf(foreground, background) + .05f)
+            if (ratio >= minRatio) count else 0
+        }
+        assertTrue("$theme $label had fewer than 12 rendered pixels at ${minRatio}:1 contrast", lit >= 12)
     }
 
     private fun openMenu() = compose.onNodeWithTag("historyMenu").performClick()

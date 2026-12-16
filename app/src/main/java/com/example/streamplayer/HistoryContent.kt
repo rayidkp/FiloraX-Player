@@ -25,13 +25,16 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,41 +78,57 @@ internal fun HistoryContent(
     var enableHistory by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var menu by remember { mutableStateOf(false) }
     MaterialTheme(colorScheme = filoraXColorScheme(host)) {
-        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer)) {
-            // The surrounding Activity already provides navigation, settings and status-bar insets.
-            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(NextR.string.history), Modifier.weight(1f).semantics { heading() },
-                    style = MaterialTheme.typography.titleLarge)
-                Box {
-                    IconButton(onClick = { menu = true }, enabled = ready,
-                        modifier = Modifier.tvFocusRing().testTag("historyMenu")) {
-                        Icon(NextIcons.MoreVert, contentDescription = stringResource(NextR.string.menu))
-                    }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(if (settings.localWatchHistory)
-                                NextR.string.turn_off_watch_history else NextR.string.turn_on_watch_history)) },
-                            onClick = { menu = false; enableHistory = !settings.localWatchHistory },
-                        )
-                        DropdownMenuItem(text = { Text(stringResource(NextR.string.clear_history)) },
-                            enabled = rows.isNotEmpty(), onClick = { menu = false; showClear = true })
+        val colors = MaterialTheme.colorScheme
+        // Modifier.background paints only pixels; it never supplies the matching content
+        // color. This ComposeView has no upstream Surface to set that default.
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = colors.surfaceContainer,
+            contentColor = colors.onSurface,
+        ) {
+            Column(Modifier.fillMaxSize()) {
+                // The surrounding Activity already provides navigation, settings and status-bar insets.
+                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(NextR.string.history), Modifier.weight(1f).semantics { heading() },
+                        style = MaterialTheme.typography.titleLarge, color = colors.onSurface)
+                    Box {
+                        IconButton(onClick = { menu = true }, enabled = ready,
+                            modifier = Modifier.tvFocusRing().testTag("historyMenu")) {
+                            Icon(NextIcons.MoreVert, contentDescription = stringResource(NextR.string.menu),
+                                tint = colors.onSurfaceVariant)
+                        }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(if (settings.localWatchHistory)
+                                    NextR.string.turn_off_watch_history else NextR.string.turn_on_watch_history)) },
+                                onClick = { menu = false; enableHistory = !settings.localWatchHistory },
+                            )
+                            DropdownMenuItem(text = { Text(stringResource(NextR.string.clear_history)) },
+                                enabled = rows.isNotEmpty(), onClick = { menu = false; showClear = true })
+                        }
                     }
                 }
-            }
-            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                .background(MaterialTheme.colorScheme.background)) {
-                when {
-                    !ready -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                    !settings.localWatchHistory -> HistoryEmpty(isOff = true)
-                    rows.isEmpty() -> HistoryEmpty(isOff = false)
-                    else -> LazyColumn(
-                        Modifier.fillMaxSize().testTag("historyList"),
-                        contentPadding = PaddingValues(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        itemsIndexed(rows, key = { index, _ -> index }, contentType = { _, _ -> "history" }) { index, row ->
-                            androidx.compose.runtime.key(row.entry.id, row.playedAt) {
-                                HistoryRow(row, settings, index == 0, index == rows.lastIndex, onPlay, onAdd, onRemove)
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                    color = colors.background,
+                    contentColor = colors.onBackground,
+                ) {
+                    Box(Modifier.fillMaxSize()) {
+                        when {
+                            !ready -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                            !settings.localWatchHistory -> HistoryEmpty(isOff = true)
+                            rows.isEmpty() -> HistoryEmpty(isOff = false)
+                            else -> LazyColumn(
+                                Modifier.fillMaxSize().testTag("historyList"),
+                                contentPadding = PaddingValues(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                itemsIndexed(rows, key = { index, _ -> index }, contentType = { _, _ -> "history" }) { index, row ->
+                                    androidx.compose.runtime.key(row.entry.id, row.playedAt) {
+                                        HistoryRow(row, settings, index == 0, index == rows.lastIndex, onPlay, onAdd, onRemove)
+                                    }
+                                }
                             }
                         }
                     }
@@ -150,7 +169,8 @@ private fun HistoryEmpty(isOff: Boolean) {
         }
         Spacer(Modifier.size(16.dp))
         Text(stringResource(if (isOff) NextR.string.watch_history_turned_off else NextR.string.no_watch_history),
-            style = MaterialTheme.typography.titleLargeEmphasized, textAlign = TextAlign.Center)
+            style = MaterialTheme.typography.titleLargeEmphasized, textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onBackground)
     }
 }
 
@@ -181,15 +201,17 @@ private fun HistoryRow(
         } },
     ) {
         Box {
-            VideoListItem(
-                video = video, isRecentlyPlayedVideo = false,
-                preferences = ApplicationPreferences(
-                    showExtensionField = true, showThumbnailField = settings.localGenerateThumbnails,
-                    showDurationField = false, showResolutionField = false, showSizeField = false, showPathField = false,
-                ),
-                isFirstItem = first, isLastItem = last,
-                onClick = { play(row) }, onLongClick = { menu = true },
-            )
+            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+                VideoListItem(
+                    video = video, isRecentlyPlayedVideo = false,
+                    preferences = ApplicationPreferences(
+                        showExtensionField = true, showThumbnailField = settings.localGenerateThumbnails,
+                        showDurationField = false, showResolutionField = false, showSizeField = false, showPathField = false,
+                    ),
+                    isFirstItem = first, isLastItem = last,
+                    onClick = { play(row) }, onLongClick = { menu = true },
+                )
+            }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text(if (row.positionMs >= 1000) "$date · ${libraryDuration(row.positionMs)}" else date) },
                     enabled = false, onClick = {})

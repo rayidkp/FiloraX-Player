@@ -75,6 +75,21 @@ class NetworkTabControllerTest {
                     await(12_000L, "HLS segment request") {
                         server.requests.any { it.path.substringBefore('?').endsWith(".ts") }
                     }
+                    // This landscape fixture starts in the device orientation, then the player
+                    // adopts the video orientation. Do not inject a portrait coordinate mid-rotation.
+                    await(12_000L, "landscape video layout") {
+                        var landscape = false
+                        runner.runOnMainSync {
+                            upstream = ActivityLifecycleMonitorRegistry.getInstance()
+                                .getActivitiesInStage(Stage.RESUMED).filterIsInstance<UpstreamActivity>().firstOrNull()
+                            val player = upstream
+                            val view = player?.window?.decorView
+                            landscape = player?.resources?.configuration?.orientation ==
+                                android.content.res.Configuration.ORIENTATION_LANDSCAPE &&
+                                view != null && view.isLaidOut && view.width > view.height && view.hasWindowFocus()
+                        }
+                        landscape
+                    }
                     val tracks = "Streaming tracks"
                     // Wait for the actual a11y target; if the real controls timed out, a
                     // tap away from the transport buttons reveals them without pausing.
