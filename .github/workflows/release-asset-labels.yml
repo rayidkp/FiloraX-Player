@@ -1,48 +1,24 @@
-name: Highlight Beta features
+name: Remove the superseded Beta release
 on:
   push:
     branches: ['release/v1.23-asset-labels']
 permissions:
   contents: write
 jobs:
-  notes:
+  retire:
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Update the notes without changing any downloads
+      - name: Remove only the superseded release and leave tags intact
         shell: bash
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = 'rayidkp/FiloraX-Player'
           repo="repos/$GITHUB_REPOSITORY"
-          release="$(gh api "$repo/releases/tags/v1.23-beta")"
-          test "$(jq -r '.id' <<<"$release")" = '485009632'
-          cat > "$RUNNER_TEMP/filorax-beta-notes.md" <<'FILORAX_NOTES'
-          Play videos stored on your Android device or stream directly from a URL. No account required.
-          
-          ## App features
-          
-          - **Local library:** Browse by folder or video in list or grid view. Pull to refresh when you add new files.
-          - **Network streaming:** Play HLS and DASH streams. Pick video quality, audio, and subtitles when the stream offers them, or let Auto quality adapt to your connection.
-          - **Playback controls:** Swipe for brightness, volume, and seeking. Choose a controller style, or keep watching in picture-in-picture on supported devices.
-          - **Audio and subtitles:** Switch audio and subtitle tracks, or load a subtitle file from your device.
-          - **Playlists and history:** Queue videos, revisit what you watched, and resume where you left off.
-          - **Locked Folder:** Keep selected videos behind a PIN.
-          - **Themes:** Choose light, dark, or system mode and customise the colour palette.
-          
-          ## Choose one APK
-          
-          | Download | Device |
-          | --- | --- |
-          | [FiloraX-Player-1.23-universal.apk](https://github.com/rayidkp/FiloraX-Player/releases/download/v1.23-beta/FiloraX-Player-1.23-universal.apk) | All four architectures. Use this if you're unsure. |
-          | [FiloraX-Player-1.23-arm64-v8a.apk](https://github.com/rayidkp/FiloraX-Player/releases/download/v1.23-beta/FiloraX-Player-1.23-arm64-v8a.apk) | Most modern Android phones and tablets. |
-          | [FiloraX-Player-1.23-armeabi-v7a.apk](https://github.com/rayidkp/FiloraX-Player/releases/download/v1.23-beta/FiloraX-Player-1.23-armeabi-v7a.apk) | Devices running 32-bit ARM Android. |
-          | [FiloraX-Player-1.23-x86.apk](https://github.com/rayidkp/FiloraX-Player/releases/download/v1.23-beta/FiloraX-Player-1.23-x86.apk) | 32-bit Intel Android devices or emulators. |
-          | [FiloraX-Player-1.23-x86_64.apk](https://github.com/rayidkp/FiloraX-Player/releases/download/v1.23-beta/FiloraX-Player-1.23-x86_64.apk) | 64-bit Intel/AMD Android devices or emulators. |
-          
-          Requires Android 7.0 or later. The smaller APKs contain just the native libraries for their architecture. All APKs in this release use the same signing certificate. Android may reject an in-place update from an earlier build with a different certificate; uninstalling an earlier app removes its settings and private app data.
-          
-          The corresponding source and SHA-256 checksums are attached. Credits and GPL-3.0 notices are in the source archive. Updates: [@tgfiloraX](https://t.me/tgfiloraX).
-          FILORAX_NOTES
-          gh api --method PATCH "$repo/releases/485009632" -F "body=@$RUNNER_TEMP/filorax-beta-notes.md" --jq '.html_url'
+          current="$(gh api "$repo/releases/tags/v1.23-beta")"
+          jq -e '.id == 485009632 and (.draft | not) and (.assets | length == 7) and (.body | contains("## App features"))' <<<"$current" >/dev/null
+          old="$(gh api "$repo/releases/tags/v1.22-beta")"
+          jq -e '.id == 484909950 and .tag_name == "v1.22-beta"' <<<"$old" >/dev/null
+          gh api --method DELETE "$repo/releases/484909950"
+          gh api "$repo/releases" --jq '.[].tag_name'
