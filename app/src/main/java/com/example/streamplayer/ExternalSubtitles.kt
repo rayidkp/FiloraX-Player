@@ -180,7 +180,7 @@ internal class ExternalSubtitles(private val host: PlayerActivity, private val v
                 else require(data.lineSequence().any { TIMING.matches(it) })
                 val output = File(host.filesDir, "external-subtitles").apply { mkdirs() }
                 val key = java.security.MessageDigest.getInstance("SHA-256")
-                    .digest("$id|$source|$offset|$charset".toByteArray()).take(16)
+                    .digest("$id|$source|$offset|auto-utf8-v1".toByteArray()).take(16)
                     .joinToString("") { "%02x".format(it) }
                 File(output, "$key.$ext").apply {
                     writeText(if (offset == 0) data else shiftTimings(data, ext, offset))

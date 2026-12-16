@@ -564,7 +564,7 @@ internal class PlayerChrome(
             background = ripple(Color.WHITE, Color.TRANSPARENT, 28)
             setPadding(dp(8), dp(8), dp(8), dp(8))
             setOnClickListener {
-                handler.removeCallbacks(hide)
+                this@PlayerChrome.handler.removeCallbacks(hide)
                 click()
                 scheduleHide()
             }
