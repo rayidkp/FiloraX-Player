@@ -91,12 +91,8 @@ class SettingsRestartAuditTest {
 
             backInSettings(activity)
             openCategory(activity, "Player")
-            onMainAfterIdle(activity) {
-                val control = switch("Material 3 player controls")
-                assertFalse(control.isChecked)
-                assertTrue((control.parent as View).performClick())
-                assertTrue(control.isChecked)
-            }
+            assertFalse(store.state.value.settings.playerInteraction.material3Controls)
+            clickPlayerSetting("Material 3 player controls")
             eventually("Controller style UI enabled Material 3") { store.state.value.settings.playerInteraction.material3Controls }
 
             // Start a new ActivityScenario to return directly to Local without manipulating the
@@ -172,20 +168,31 @@ class SettingsRestartAuditTest {
                 }
                 backInSettings(activity)
                 openCategory(activity, "Player")
+                playerSetting("Always")
+                playerSetting("Material 3 player controls")
+                clickPlayerSetting("Gestures")
+                playerSetting("Seek swipe")
+                backInSettings(activity)
+                playerSetting("Always")
+                playerSetting("1.25×")
                 onMainAfterIdle(activity) {
-                    findText("Always")
-                    assertTrue(switch("Material 3 player controls").isChecked)
-                    findText("1.25×")
-                    findText("Portrait")
-                    assertFalse(switch("Autoplay next").isChecked)
-                    assertTrue(switch("Automatic picture-in-picture").isChecked)
-                    assertTrue(switch("Background play").isChecked)
+                    val scroll = it.findViewById<androidx.core.widget.NestedScrollView>(R.id.settings_scroll)
+                    scroll.scrollTo(0, scroll.getChildAt(0).height)
                 }
+                playerSetting("Portrait")
+                playerSetting("Autoplay next")
+                playerSetting("Automatic picture-in-picture")
+                playerSetting("Background play")
+                val playback = store.state.value.settings
+                assertTrue(playback.playerInteraction.material3Controls)
+                assertFalse(playback.autoplayNext)
+                assertTrue(playback.autoPip)
+                assertTrue(playback.backgroundPlay)
                 backInSettings(activity)
                 openCategory(activity, "Audio")
                 onMainAfterIdle(activity) {
                     findText(preferredLanguageLabel("ml"))
-                    assertTrue(switch("Enable volume boost").isChecked)
+                    assertTrue(switch("Volume boost").isChecked)
                 }
                 backInSettings(activity)
                 openCategory(activity, "Subtitles")
@@ -305,6 +312,28 @@ class SettingsRestartAuditTest {
         return matches
     }
 
+    private fun playerSetting(label: String): android.view.accessibility.AccessibilityNodeInfo {
+        var match: android.view.accessibility.AccessibilityNodeInfo? = null
+        fun search(node: android.view.accessibility.AccessibilityNodeInfo?): android.view.accessibility.AccessibilityNodeInfo? {
+            if (node == null) return null
+            if (node.isVisibleToUser && node.text?.lineSequence()?.any { it == label } == true) return node
+            for (index in 0 until node.childCount) {
+                search(node.getChild(index))?.let { return it }
+            }
+            return null
+        }
+        eventually("Player settings displays $label") {
+            match = search(runner.uiAutomation.rootInActiveWindow)
+            match != null
+        }
+        return requireNotNull(match)
+    }
+
+    private fun clickPlayerSetting(label: String) {
+        val row = generateSequence(playerSetting(label)) { it.parent }.first { it.isEnabled && it.isClickable }
+        assertTrue(row.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+    }
+
     private fun onMainAfterIdle(activity: ActivityScenario<MainActivity>, block: (MainActivity) -> Unit) {
         runner.waitForIdleSync()
         activity.onActivity { block(it) }
@@ -342,7 +371,7 @@ class SettingsRestartAuditTest {
         .first { it.isShown && it.text.toString() == value }
 
     private fun switch(label: String): MaterialSwitch = windows().filterIsInstance<MaterialSwitch>()
-        .first { it.isShown && it.contentDescription == label }
+        .first { it.isShown && (it.contentDescription == label || it.contentDescription?.startsWith("$label, ") == true) }
 
     private fun walk(view: View): Sequence<View> = sequence {
         yield(view)

@@ -34,11 +34,12 @@ import kotlin.math.roundToInt
 class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
     private val store get() = StreamStore.get(requireContext())
     private var section: SettingsSection? = null
-    internal val toolbarTitle: String? get() = section?.label
+    private var gesturesPage = false
+    internal val toolbarTitle: String? get() = if (gesturesPage) "Gestures" else section?.label
 
     internal fun goBackWithinSettings(): Boolean {
         if (section == null) return false
-        navigate(null, landingY)
+        if (gesturesPage) openGestures(false) else navigate(null, landingY)
         return true
     }
 
@@ -97,12 +98,13 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
     override fun onViewCreated(view: View, state: Bundle?) {
         super.onViewCreated(view, state)
         section = state?.getString(SECTION)?.let { saved -> SettingsSection.entries.firstOrNull { it.name == saved } }
+        gesturesPage = section == SettingsSection.PLAYBACK && state?.getBoolean(GESTURES_PAGE) == true
         landingY = state?.getInt(LANDING_Y) ?: 0
         scroll = view.findViewById(R.id.settings_scroll)
         pageMotion = SettingsPageMotion(view, requireNotNull(scroll))
         cards = SettingsCards(view.findViewById(R.id.settings_cards))
         back = object : OnBackPressedCallback(section != null) {
-            override fun handleOnBackPressed() = navigate(null, landingY)
+            override fun handleOnBackPressed() { goBackWithinSettings() }
         }.also { requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, it) }
         render(state?.getInt(SCROLL_Y) ?: 0)
         viewLifecycleOwner.lifecycleScope.launch {
@@ -117,6 +119,7 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(SECTION, section?.name)
+        outState.putBoolean(GESTURES_PAGE, gesturesPage)
         outState.putInt(LANDING_Y, landingY)
         outState.putInt(SCROLL_Y, scroll?.scrollY ?: 0)
     }
@@ -135,7 +138,9 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
         val category = section
         if (category == null) ui.landing { navigate(it, 0) }
         else if (category == SettingsSection.ABOUT) ui.about()
-        else ui.section(category, ::select, ::toggle)
+        else if (category == SettingsSection.PLAYBACK) {
+            ui.player(playerSettingsContent(requireView(), gesturesPage, ::select, ::toggle, ::update))
+        } else ui.section(category, ::select, ::toggle)
         (activity as? MainActivity)?.updateSettingsToolbar()
         ui.update(store.state.value.settings, ::toggle)
         scroll?.let { view -> view.post { if (scroll === view) view.scrollTo(0, y) } }
@@ -145,10 +150,19 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
         if (section == null && next != null) landingY = scroll?.scrollY ?: 0
         val update = {
             section = next
+            gesturesPage = false
             back?.isEnabled = next != null
             render(y)
         }
         pageMotion?.navigate(forward = next != null, showDestination = update) ?: update()
+    }
+
+    private fun openGestures(open: Boolean) {
+        val show = {
+            gesturesPage = open
+            render(0)
+        }
+        pageMotion?.navigate(forward = open, showDestination = show) ?: show()
     }
 
     private fun toggle(preference: SettingsPreference, enabled: Boolean) = update { old ->
@@ -186,9 +200,7 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
                 }
             }
             SettingsPreference.PLAYER_SHORTCUTS -> selectPlayerShortcuts(current.hiddenPlayerShortcuts)
-            SettingsPreference.GESTURES -> showPlayerGestures(
-                requireContext(), current, ::update,
-            )
+            SettingsPreference.GESTURES -> openGestures(true)
             SettingsPreference.DEFAULT_SPEED -> sliderSetting(
                 preference, current.defaultPlaybackSpeed, 0.25f, 2f, 0.05f, 1f,
                 { "%.2f×".format(java.util.Locale.getDefault(), it) },
@@ -402,6 +414,7 @@ class SettingsFragment : Fragment(R.layout.fragment_settings_cards) {
 
     private companion object {
         const val SECTION = "settings.section"
+        const val GESTURES_PAGE = "settings.gesturesPage"
         const val LANDING_Y = "settings.landingY"
         const val SCROLL_Y = "settings.scrollY"
     }

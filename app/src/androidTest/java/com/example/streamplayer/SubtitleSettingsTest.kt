@@ -22,11 +22,21 @@ class SubtitleSettingsTest {
                 cards.landing {}
                 assertFalse(container.descendants().any { it.contentDescription?.startsWith("Network,") == true })
 
+                cards.section(SettingsSection.LANGUAGES, {}, { _, _ -> })
+                cards.update(AppSettings()) { _, _ -> }
+                val audioLabels = container.descendants().filterIsInstance<TextView>().map { it.text.toString() }.toList()
+                assertTrue(audioLabels.indexOf("Playback") in 0 until audioLabels.indexOf("Preferred audio language"))
+                assertTrue("Volume boost" in audioLabels)
+
                 var colorOpened = false
                 cards.section(SettingsSection.SUBTITLES, { colorOpened = it == SettingsPreference.SUBTITLE_COLOR }, { _, _ -> })
                 val normal = AppSettings(subtitlePreferences = SubtitlePreferences(color = "cyan"))
                 cards.update(normal) { _, _ -> }
                 val labels = container.descendants().filterIsInstance<TextView>()
+                val texts = labels.map { it.text.toString() }.toList()
+                assertTrue(texts.indexOf("Playback") in 0 until texts.indexOf("Preferred subtitle language"))
+                assertTrue(texts.indexOf("Appearance") in 0 until texts.indexOf("System caption style"))
+                assertTrue("Subtitle text size" in texts)
                 val color = labels.first { it.text == "Subtitle color" }
                 val row = color.parent.parent as View
                 assertTrue(row.isEnabled)

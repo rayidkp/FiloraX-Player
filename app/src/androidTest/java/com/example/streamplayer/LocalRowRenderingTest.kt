@@ -143,6 +143,15 @@ class LocalRowRenderingTest {
                 // against the Light background just as it does against Dark.
                 assertFolderHeader(scenario, folder)
                 assertFilenamePixels(label)
+
+                // Exercise the same Quick Settings buttons a user sees inside a folder.
+                selectFolderLayout(scenario, "Grid")
+                compose.onNodeWithTag("localLibraryGrid").assertIsDisplayed()
+                assertFolderHeader(scenario, folder)
+                assertFilenamePixels(label)
+                selectFolderLayout(scenario, "List")
+                compose.onNodeWithTag("localLibraryList").assertIsDisplayed()
+                assertFolderHeader(scenario, folder)
                 scenario.onActivity { it.findViewById<android.view.View>(R.id.toolbar_folder_back).performClick() }
 
                 setLibrary(store, "light", "videos", "grid", emptySet())
@@ -167,6 +176,27 @@ class LocalRowRenderingTest {
                 shell("settings put system font_scale $originalScale")
             } else shell("settings delete system font_scale")
         }
+    }
+
+    private fun selectFolderLayout(scenario: ActivityScenario<MainActivity>, label: String) {
+        fun views(view: android.view.View): Sequence<android.view.View> = sequence {
+            yield(view)
+            if (view is android.view.ViewGroup) for (i in 0 until view.childCount) yieldAll(views(view.getChildAt(i)))
+        }
+        fun action(text: String): android.widget.TextView = android.view.inspector.WindowInspector
+            .getGlobalWindowViews().asSequence().flatMap(::views)
+            .filterIsInstance<android.widget.TextView>()
+            .first { it.isShown && it.text.toString() == text }
+        scenario.onActivity { host ->
+            assertTrue(host.findViewById<android.view.View>(R.id.toolbar_quick_settings).performClick())
+        }
+        scenario.onActivity {
+            assertTrue(action(label).performClick())
+            assertTrue(action("Done").performClick())
+        }
+        val store = StreamStore.get(InstrumentationRegistry.getInstrumentation().targetContext)
+        waitFor { store.state.value.settings.localLayout == label.lowercase(java.util.Locale.ROOT) }
+        compose.waitForIdle()
     }
 
     private fun assertFolderHeader(scenario: ActivityScenario<MainActivity>, name: String) {

@@ -1,0 +1,53 @@
+name: FiloraX Next Player UI QA
+on:
+  push:
+    branches: ['qa/next-player-settings-v124']
+permissions:
+  contents: read
+concurrency:
+  group: filorax-next-player-settings
+  cancel-in-progress: true
+jobs:
+  android-ui:
+    uses: ./.github/workflows/android-smoke.yml
+  settings-restart:
+    uses: ./.github/workflows/settings-restart-qa.yml
+  verification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      FILORAX_USE_CENTRAL_MIRROR: "true"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.9.0
+      - name: Verify and prepare pinned Next Player source
+        run: python3 tools/bootstrap-nextplayer.py
+      - name: Run unit tests and verify release signing compatibility
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          manager="$(find "$sdk/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)"
+          "$manager" --sdk_root="$sdk" --install 'platforms;android-37.0' 'build-tools;37.0.0'
+          gradle --no-daemon -PfiloraxAbi=arm64-v8a :app:test :app:assembleRelease
+          bin="$sdk/build-tools/37.0.0"
+          apk=app/build/outputs/apk/release/app-release.apk
+          "$bin/aapt" dump badging "$apk" | grep -F "package: name='com.filorax.player' versionCode='28' versionName='1.24'"
+          "$bin/zipalign" -c -P 16 4 "$apk"
+          "$bin/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/filorax-signing.txt"
+          cert="$(sed -n 's/^.*certificate SHA-256 digest: //p' "$RUNNER_TEMP/filorax-signing.txt")"
+          test -n "$cert"
+          if [ "$cert" = dbf1b1e80dae69466cbece657a95f521da973f686bdaca761f992b98ffd22390 ]; then
+            printf '%s\n' 'Signature matches the published v1.23. An on-device upgrade still needs verification.'
+          else
+            printf '%s\n' 'Signature does not match v1.23. This QA build cannot replace the published APK in place.'
+          fi
+          cat "$RUNNER_TEMP/filorax-signing.txt"

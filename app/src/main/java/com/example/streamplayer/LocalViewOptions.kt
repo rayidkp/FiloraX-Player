@@ -27,10 +27,17 @@ internal class LocalViewOptions(private val context: Context, settings: AppSetti
 
     init {
         group("Media view mode", listOf("tree" to "Tree", "folders" to "Folders", "videos" to "Videos"), mode) { mode = it }
-        group("Home layout", listOf("list" to "List", "grid" to "Grid"), layout) { layout = it }
-        group("Sort by", listOf("name" to "Title", "duration" to "Duration", "date" to "Date",
-            "size" to "Size", "location" to "Location"), sort) { sort = it }
-        group("Order", listOf("asc" to "Ascending", "desc" to "Descending"), if (descending) "desc" else "asc") {
+        group("Media layout", listOf("list" to "List", "grid" to "Grid"), layout) { layout = it }
+        var orderButtons = emptyMap<String, MaterialButton>()
+        group("Sort", listOf("name" to "Title", "duration" to "Duration", "date" to "Date",
+            "size" to "Size", "location" to "Location"), sort) {
+            sort = it
+            val (asc, desc) = localSortLabels(sort)
+            orderButtons["asc"]?.text = asc
+            orderButtons["desc"]?.text = desc
+        }
+        val (asc, desc) = localSortLabels(sort)
+        orderButtons = group("", listOf("asc" to asc, "desc" to desc), if (descending) "desc" else "asc") {
             descending = it == "desc"
         }
         heading("Fields")
@@ -65,14 +72,20 @@ internal class LocalViewOptions(private val context: Context, settings: AppSetti
         })
     }
 
-    private fun group(label: String, choices: List<Pair<String, String>>, value: String, change: (String) -> Unit) {
-        heading(label)
+    private fun group(
+        label: String,
+        choices: List<Pair<String, String>>,
+        value: String,
+        change: (String) -> Unit,
+    ): Map<String, MaterialButton> {
+        if (label.isNotEmpty()) heading(label)
         val c = body.context
         val group = MaterialButtonToggleGroup(c).apply {
             isSingleSelection = true
             isSelectionRequired = true
         }
         val values = mutableMapOf<Int, String>()
+        val buttons = linkedMapOf<String, MaterialButton>()
         choices.forEach { (key, title) ->
             val segment = MaterialButton(c, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
                 id = View.generateViewId()
@@ -82,6 +95,7 @@ internal class LocalViewOptions(private val context: Context, settings: AppSetti
                 minimumWidth = 0
             }
             values[segment.id] = key
+            buttons[key] = segment
             if (choices.size <= 3) group.addView(segment, LinearLayout.LayoutParams(0, -2, 1f))
             else group.addView(segment)
         }
@@ -92,5 +106,6 @@ internal class LocalViewOptions(private val context: Context, settings: AppSetti
             isHorizontalScrollBarEnabled = false
             addView(group)
         }, LinearLayout.LayoutParams(-1, -2))
+        return buttons
     }
 }

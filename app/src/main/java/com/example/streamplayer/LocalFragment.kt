@@ -50,6 +50,7 @@ import dev.anilbeesetti.nextplayer.core.model.ApplicationPreferences
 import dev.anilbeesetti.nextplayer.core.model.Folder
 import dev.anilbeesetti.nextplayer.core.model.MediaLayoutMode
 import dev.anilbeesetti.nextplayer.core.model.Video
+import dev.anilbeesetti.nextplayer.core.model.Sort
 import java.util.Date
 import java.util.Locale
 
@@ -634,19 +635,16 @@ class LocalFragment : Fragment() {
             query.isBlank() || (it.item.title.contains(query, true) || it.path.contains(query, true)) &&
                 (directory.isBlank() || it.path.startsWith(directory))
         }
-        val comparator = when (settings.localSort) {
-            "duration" -> compareBy<Row> { it.duration }
-            "date" -> compareBy<Row> { it.date }
-            "size" -> compareBy<Row> { it.bytes }
-            "location" -> compareBy<Row> { it.path.lowercase(Locale.ROOT) }
-            else -> compareBy<Row> { it.item.title.lowercase(Locale.ROOT) }
-        }.thenBy { it.item.title.lowercase(Locale.ROOT) }.thenBy { it.item.url }
-        val order = if (settings.localDescending) comparator.reversed() else comparator
-        val visibleFiles = filtered.sortedWith(order)
+        val sort = parseLocalSort(settings.localSort, settings.localDescending)
+        val videoOrder = sort.videoComparator()
+        val visibleFiles = filtered.map { it to it.asSortVideo() }
+            .sortedWith(compareBy(videoOrder) { pair: Pair<Row, Video> -> pair.second }
+                .thenBy { it.first.item.id })
+            .map { it.first }
         val items = when {
             query.isNotBlank() -> visibleFiles
             settings.localView == "videos" -> visibleFiles.filter { it.video }
-            else -> localRows(visibleFiles, settings.localView == "tree", order)
+            else -> localRows(visibleFiles, settings.localView == "tree", sort)
         }
         visibleRows = items
         location.visibility = if (query.isEmpty()) View.GONE else View.VISIBLE
@@ -664,7 +662,22 @@ class LocalFragment : Fragment() {
         syncSelection()
     }
 
-    private fun localRows(input: List<Row>, tree: Boolean, order: Comparator<Row>): List<Row> {
+    private fun Row.asSortVideo(): Video {
+        val title = item.title.ifBlank { "Video" }
+        return Video(
+            id = item.url.hashCode().toLong(),
+            path = path.trimEnd('/') + "/" + title, // Include the filename, not just the directory.
+            duration = duration,
+            uriString = item.url,
+            nameWithExtension = title,
+            width = 0,
+            height = 0,
+            size = bytes,
+            dateModified = date,
+        )
+    }
+
+    private fun localRows(input: List<Row>, tree: Boolean, sort: Sort): List<Row> {
         if (!tree && directory.isNotEmpty()) return input.filter { it.path == directory }
         val within = if (tree && directory.isNotEmpty()) input.filter { it.path.startsWith(directory) } else input
         val direct = if (tree) within.filter { it.path == directory || it.path.isEmpty() } else emptyList()
@@ -679,7 +692,12 @@ class LocalFragment : Fragment() {
             Row(StreamEntry(id = "folder:$path", url = "", title = path.trimEnd('/').substringAfterLast('/')),
                 children.sumOf { it.duration }, children.maxOf { it.date }, path = path,
                 bytes = children.sumOf { it.bytes }, members = children, folder = path)
-        }.sortedWith(order) + direct
+        }.map { row ->
+            row to Folder(row.item.title, row.folder.trimEnd('/'), row.date,
+                totalDuration = row.duration, totalSize = row.bytes)
+        }.sortedWith(compareBy(sort.folderComparator()) { pair: Pair<Row, Folder> -> pair.second }
+            .thenBy { it.first.item.id })
+            .map { it.first } + direct
     }
 
     private fun scan(c: Context, base: Uri, video: Boolean): List<Row> = runCatching {
@@ -773,7 +791,7 @@ class LocalFragment : Fragment() {
     private fun updatePresentation(folderAction: Boolean) {
         val state = store.state.value
         val settings = state.settings
-        val columns = if (directory.isEmpty() && settings.localLayout == "grid") {
+        val columns = if (settings.localLayout == "grid") {
             if (resources.configuration.screenWidthDp >= 600) 3 else 2
         } else 1
         val fields = settings.localFields
