@@ -171,4 +171,86 @@ change(ns + "state/MetadataState.kt", "    suspend fun observe() {", """    priv
     suspend fun observe() {""")
 subprocess.run(["git", "apply", str(root / "tools/nextplayer-network-quality.patch")], cwd=root, check=True)
 subprocess.run(["git", "apply", "--directory=.nextplayer", str(root / "tools/nextplayer-seek-preview.patch")], cwd=root, check=True)
+# Existing FiloraX Settings controls still govern the matching upstream buttons.
+change("core/model/src/main/java/dev/anilbeesetti/nextplayer/core/model/PlayerPreferences.kt",
+       "    val hidePlayerButtonsBackground: Boolean", "    val filoraxHiddenShortcuts: Set<String> = setOf(\"mute\"),\n    val hidePlayerButtonsBackground: Boolean")
+change(ns + "MediaPlayerControls.kt", "internal val LocalFiloraxNetworkPlayback",
+       "internal val LocalFiloraxHiddenShortcuts = staticCompositionLocalOf { setOf(\"mute\") }\ninternal val LocalFiloraxNetworkPlayback")
+change(ns + "MediaPlayerControls.kt", "        LocalFiloraxNetworkPlayback provides filoraxNetworkPlayback,",
+       "        LocalFiloraxNetworkPlayback provides filoraxNetworkPlayback,\n        LocalFiloraxHiddenShortcuts provides playerPreferences.filoraxHiddenShortcuts,")
+top = ns + "ui/controls/ControlsTopView.kt"
+bottom = ns + "ui/controls/ControlsBottomView.kt"
+change(top, "import androidx.compose.ui.Modifier", "import androidx.compose.ui.Modifier\nimport dev.anilbeesetti.nextplayer.feature.player.LocalFiloraxHiddenShortcuts")
+for key, handler in (("queue", "onPlaylistClick"), ("audio", "onAudioClick"), ("subtitles", "onSubtitleClick")):
+    change(top, f"                PlayerButton(onClick = {handler})",
+           f'                if ("{key}" !in LocalFiloraxHiddenShortcuts.current) PlayerButton(onClick = {handler})')
+change(bottom, "import androidx.compose.runtime.Composable", """import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
+import dev.anilbeesetti.nextplayer.feature.player.LocalFiloraxHiddenShortcuts
+import dev.anilbeesetti.nextplayer.feature.player.LocalFiloraxNetworkPlayback""")
+change(bottom, "    val timeButtonFocusRequester = remember { FocusRequester() }",
+       """    val timeButtonFocusRequester = remember { FocusRequester() }
+    val network = LocalFiloraxNetworkPlayback.current
+    val hidden = if (network) emptySet() else LocalFiloraxHiddenShortcuts.current
+    var volume by remember(player) { mutableFloatStateOf(player?.volume ?: 1f) }
+    var priorVolume by remember(player) { mutableFloatStateOf(1f) }
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onVolumeChanged(volumeValue: Float) { volume = volumeValue }
+        }
+        player?.addListener(listener)
+        onDispose { player?.removeListener(listener) }
+    }""")
+change(bottom, "                                append(positionText)", """                                if (network && player?.isCurrentMediaItemLive == true) append("LIVE  ·  ")
+                                append(positionText)""")
+change(bottom, "                        PlaybackSpeedButton(\n", '                        if (!network && "speed" !in hidden) PlaybackSpeedButton(\n')
+change(bottom, "                        if (!isTv) {", '                        if (!isTv && "rotate" !in hidden) {')
+change(bottom, "                PlayerButton(onClick = onLockControlsClick)", '                if ("lock" !in hidden) PlayerButton(onClick = onLockControlsClick)')
+change(bottom, "                PlayerButton(\n                    onClick = onVideoContentScaleClick,", '                if ("aspect" !in hidden) PlayerButton(\n                    onClick = onVideoContentScaleClick,')
+change(bottom, "                if (isPipSupported) {", '                if (isPipSupported && "pip" !in hidden) {')
+change(bottom, "                PlayerButton(onClick = onPlayInBackgroundClick)", '                if ("background" !in hidden) PlayerButton(onClick = onPlayInBackgroundClick)')
+change(bottom, """                LoopButton(player = player)
+                ShuffleButton(player = player)
+                if (useCompactControls) {
+                    PlaybackSpeedButton(
+                        player = player,
+                        onClick = onPlaybackSpeedClick,
+                    )
+                    RotateButton()
+                }""", """                if (!network && "repeat" !in hidden) LoopButton(player = player)
+                if (!network && "shuffle" !in hidden) ShuffleButton(player = player)
+                if ("mute" !in hidden && player != null && player.isCommandAvailable(Player.COMMAND_SET_VOLUME)) {
+                    PlayerButton(onClick = {
+                        if (volume > 0f) {
+                            priorVolume = volume
+                            player.volume = 0f
+                        } else {
+                            player.volume = priorVolume
+                        }
+                    }) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_volume),
+                            contentDescription = if (volume > 0f) "Mute" else "Unmute",
+                            tint = if (volume > 0f) androidx.compose.ui.graphics.Color.White
+                                else MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                if (useCompactControls) {
+                    if (!network && "speed" !in hidden) PlaybackSpeedButton(
+                        player = player,
+                        onClick = onPlaybackSpeedClick,
+                    )
+                    if ("rotate" !in hidden) RotateButton()
+                }""")
+# Preserve explicit selection when two playlist entries use the same URL.
+change(ns + "PlayerActivity.kt", """        val mediaItemIndexToPlay = playlist.indexOfFirst {
+            it == (mediaContentUri ?: uri).toString()
+        }.takeIf { it >= 0 } ?: 0""", """        val targetUri = (mediaContentUri ?: uri).toString()
+        val mediaItemIndexToPlay = intent.getIntExtra("filorax_queue_index", -1)
+            .takeIf { playlist.getOrNull(it) == targetUri }
+            ?: playlist.indexOf(targetUri).takeIf { it >= 0 }
+            ?: 0""")
 print(f"Prepared verified Next Player {pin} modules")

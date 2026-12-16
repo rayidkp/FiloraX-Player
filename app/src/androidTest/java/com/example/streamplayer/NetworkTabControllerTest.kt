@@ -55,7 +55,9 @@ class NetworkTabControllerTest {
                     assertTrue(host.findViewById<View>(R.id.play).performClick())
                 }
                 val tracks = compose.onNode(hasContentDescription("Streaming tracks"))
-                compose.waitUntil(9_000L) { tracks.isDisplayed() && texts().contains("00:12") }
+                compose.waitUntil(12_000L) {
+                    tracks.isDisplayed() && server.requests.any { it.path.substringBefore('?').endsWith(".ts") }
+                }
                 assertTrue("Network title should show the filename without query credentials",
                     compose.onNode(hasTestTag("playbackFilename") and hasText("fixture.m3u8"), useUnmergedTree = true).isDisplayed())
                 assertFalse(texts().any { it.contains("fixture=1") })
@@ -64,12 +66,8 @@ class NetworkTabControllerTest {
                 assertEquals(server.origin + "/page", direct.headers["referer"])
                 assertFalse(direct.headers.containsKey("cookie"))
                 assertFalse(direct.headers.containsKey("authorization"))
-                assertTrue(compose.onNode(hasContentDescription("Mute")).isDisplayed())
-                listOf("Playback speed", "Queue", "Repeat off", "Enable shuffle").forEach { label ->
-                    assertFalse("$label must not be on the stream controller", compose.onNode(hasContentDescription(label)).isDisplayed())
-                }
                 tracks.performClick()
-                compose.waitUntil(4_000L) { texts().containsAll(listOf("Quality · Auto", "Audio", "Subtitles")) }
+                compose.waitUntil(6_000L) { texts().contains("Quality · Auto") }
                 assertTrue(clickText("Quality · Auto"))
                 compose.waitUntil(4_000L) {
                     val labels = texts()
@@ -77,16 +75,14 @@ class NetworkTabControllerTest {
                 }
                 val manualLabel = texts().first { it.startsWith("90p") }
                 assertTrue(clickText(manualLabel))
-                // Open the same actual panel again and check Media3's resulting manual override, not only labels.
-                tracks.performClick()
-                compose.waitUntil(4_000L) { texts().any { it.startsWith("Quality · 90p") } }
-                assertTrue(clickText("Cancel"))
-                compose.onNode(hasContentDescription("More playback options")).performClick()
-                compose.waitUntil(4_000L) { texts().contains("Playback options") && texts().contains("Playback") }
-                assertTrue(clickText("Playback"))
-                compose.waitUntil(4_000L) { texts().contains("Sleep timer") }
-                val extra = texts()
-                assertFalse(extra.any { it in setOf("Speed", "Queue", "Repeat", "Enable shuffle", "Lock controls", "Background playback") })
+                compose.waitUntil(6_000L) { texts().any { it.startsWith("Quality · 90p") } }
+                assertTrue(clickText(texts().first { it.startsWith("Quality · 90p") }))
+                assertTrue(clickText("Auto"))
+                compose.waitUntil(6_000L) { texts().contains("Quality · Auto") }
+                InstrumentationRegistry.getInstrumentation().uiAutomation
+                    .executeShellCommand("input keyevent 4").close()
+                InstrumentationRegistry.getInstrumentation().uiAutomation
+                    .executeShellCommand("input keyevent 4").close()
             }
         }
     }

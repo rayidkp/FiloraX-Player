@@ -19,6 +19,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -43,6 +44,7 @@ class MainActivity : AppCompatActivity() {
     private var selectedTab = R.id.tab_local
     private var resumePrompt: Dialog? = null
     private var launchPendingUntil = 0L
+    private var preparingPlayback: Job? = null
     private var pausedForLaunch = false
     private lateinit var appliedAppearance: AppearanceSnapshot
     private var appearanceRelaunchRequested = false
@@ -312,7 +314,7 @@ class MainActivity : AppCompatActivity() {
         repeatMode: Int = 0, offerResume: Boolean = true, fromNetworkTab: Boolean = false, explicitQueue: Boolean = false,
         launchGuard: () -> Boolean = { true }, onStarted: () -> Unit = {},
     ) {
-        if (resumePrompt != null || SystemClock.elapsedRealtime() < launchPendingUntil || isFinishing) return
+        if (resumePrompt != null || preparingPlayback?.isActive == true || SystemClock.elapsedRealtime() < launchPendingUntil || isFinishing) return
         val item = entries.getOrNull(startIndex) ?: return
         if (entries.any { !isOrdinaryEntry(it) }) {
             Toast.makeText(this, "Invalid media URL", Toast.LENGTH_SHORT).show()
@@ -324,7 +326,7 @@ class MainActivity : AppCompatActivity() {
             if (SystemClock.elapsedRealtime() < launchPendingUntil || isFinishing) return@launch
             // One video launch during the transition; resume prompts use a separate guard.
             launchPendingUntil = SystemClock.elapsedRealtime() + 1400L
-            lifecycleScope.launch {
+            preparingPlayback = lifecycleScope.launch {
                 val request = nextPlayerIntent(entries, startIndex, whenMs, shuffle, repeatMode, explicitQueue, fromNetworkTab)
                 lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
                 if (!isFinishing && !isDestroyed && launchGuard()) {

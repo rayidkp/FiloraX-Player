@@ -121,6 +121,7 @@ internal class FiloraXPreferences(context: Context, initial: AppSettings) : Pref
             seekIncrement = interaction.seekSeconds,
             useMaterialYouControls = interaction.material3Controls,
             hidePlayerButtonsBackground = !interaction.material3Controls,
+            filoraxHiddenShortcuts = settings.hiddenPlayerShortcuts,
             useSystemCaptionStyle = settings.subtitlePreferences.useSystemStyle,
             subtitleTextSize = settings.subtitlePreferences.sizeSp,
             subtitleTextArgb = when (settings.subtitlePreferences.color) {

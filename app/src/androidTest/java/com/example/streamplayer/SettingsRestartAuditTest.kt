@@ -184,6 +184,18 @@ class SettingsRestartAuditTest {
 
     @OptIn(UnstableApi::class)
     private fun verifyPlayerEffects() {
+        val app = runner.targetContext.applicationContext as FiloraXApplication
+        eventually("The actual Next Player preferences observe saved FiloraX settings after process restart") {
+            val prefs = app.playerPreferences.playerPreferences.value
+            prefs.defaultPlaybackSpeed == 1.25f &&
+                prefs.useMaterialYouControls && prefs.preferredSubtitleLanguage == "en" &&
+                prefs.preferredAudioLanguage == "ml" && prefs.subtitleTextSize == 32 &&
+                prefs.subtitleBackground && prefs.seekIncrement == 15 &&
+                !prefs.enableBrightnessSwipeGesture && !prefs.enableVolumeSwipeGesture &&
+                !prefs.useSeekControls && !prefs.useZoomControls &&
+                prefs.playerScreenOrientation == dev.anilbeesetti.nextplayer.core.model.ScreenOrientation.PORTRAIT
+        }
+
         val context = runner.targetContext
         val file = File.createTempFile("restart-audit-", ".wav", context.cacheDir)
         try {

@@ -48,6 +48,7 @@ internal suspend fun MainActivity.nextPlayerIntent(
         putExtra("video_list", sourceUris.toTypedArray())
         putExtra("video_list.name", titles)
         putExtra("video_list_is_explicit", explicitQueue)
+        putExtra("filorax_queue_index", startIndex)
         putExtra("filorax_network", network)
         putExtra("filorax_shuffle", shuffle)
         putExtra("filorax_repeat", repeat)
